@@ -628,36 +628,20 @@ class TargetFilePool {
       // The PS4 drive loses the part of a write that starts inside a block: from where the write starts to the
       // block's end, the file later reads back as whatever the drive held there before (bytes of a deleted file;
       // Fallout: New Vegas, the same file in each language folder, ending on a 32 KB boundary). So every write here
-      // starts on a 64 KB boundary: the bytes already in the file before the slice, back to the boundary, are read
-      // and written again with it, and a gap past the file's end is filled with zeros the same way. A write that
-      // ends inside a block the file already holds more of takes the rest of that block along too. The file never
-      // has a hole, and its slices are written one at a time, so its end can't move during a write.
-      std::lock_guard<std::mutex> file_lock(file_mu_[file_index % kFileLocks]);
-      const off_t end_now = ::lseek(fd, 0, SEEK_END);
-      if (end_now < 0) {
+      // covers whole 64 KB blocks (the file's last one up to its end): the file's bytes around the slice in its
+      // first and last block are read and written again with it. The file has its full size from its first open,
+      // so no write grows it (the Steam installer's files are sized the same way and its writes start on 1 MB
+      // steps). A write claims its blocks first and waits only for a write that claimed one of them.
+      const std::uint64_t file_size = entries_[file_index].size;
+      const std::uint64_t from = file_offset & ~(kWriteAlign - 1);
+      const std::uint64_t to = std::min(file_size, (file_offset + size + kWriteAlign - 1) & ~(kWriteAlign - 1));
+      if (file_offset + size > file_size) {
         ok = false;
-        write_err = errno;
+        write_err = EINVAL;
       } else {
-        std::uint64_t end = static_cast<std::uint64_t>(end_now);
-        // A long gap first: whole 1 MB runs of zeros up to the block the slice starts in.
-        const std::uint64_t slice_block = file_offset & ~(kWriteAlign - 1);
-        if (end < file_offset) {
-          gap_fills_.fetch_add(1);
-          gap_fill_bytes_.fetch_add(file_offset - end);
-        }
-        std::uint64_t at = end & ~(kWriteAlign - 1);
-        while (ok && end < slice_block) {
-          const std::uint64_t n = std::min<std::uint64_t>(kGapRun, slice_block - at);
-          ok = WriteAligned(fd, at, n, end, nullptr, 0, 0, &write_err);
-          at += n;
-          if (ok) end = std::max(end, at);
-        }
-        if (ok) {
-          const std::uint64_t from = std::min(file_offset, end) & ~(kWriteAlign - 1);
-          std::uint64_t to = file_offset + size;
-          if (to < end) to = std::min(end, (to + kWriteAlign - 1) & ~(kWriteAlign - 1));
-          ok = WriteAligned(fd, from, to - from, end, data, file_offset, size, &write_err);
-        }
+        ClaimBlocks(file_index, from, to);
+        ok = WriteAligned(fd, from, to - from, file_size, data, file_offset, size, &write_err);
+        ReleaseBlocks(file_index, from, to);
       }
     }
     {
@@ -748,22 +732,53 @@ class TargetFilePool {
   std::uint64_t gap_fill_bytes() const { return gap_fill_bytes_.load(); }
 
  private:
-  static constexpr std::size_t kFileLocks = 64;
-  std::mutex file_mu_[kFileLocks];
   std::atomic<std::uint64_t> gap_fills_{0};
   std::atomic<std::uint64_t> gap_fill_bytes_{0};
   static constexpr std::uint64_t kWriteAlign = 64 * 1024;
-  static constexpr std::uint64_t kGapRun = 1024 * 1024;
-  // Writes [from, from + length) in one pwrite: the file's own bytes below `end`, zeros past it, and `data` over
-  // [data_at, data_at + data_size) when given.
+  // Writes [from, from + length) in one pwrite: `data` over [data_at, data_at + data_size), the file's own bytes
+  // (below `end`; zeros past it) around it.
   static bool WriteAligned(int fd, std::uint64_t from, std::uint64_t length, std::uint64_t end, const std::uint8_t* data,
                            std::uint64_t data_at, std::size_t data_size, int* out_errno) {
     std::vector<std::uint8_t> block(static_cast<std::size_t>(length), 0);
-    const std::uint64_t have = end > from ? std::min(end, from + length) - from : 0;
-    if (have && !ReadAllPread(fd, block.data(), static_cast<std::size_t>(have), from, out_errno)) return false;
-    if (data) std::memcpy(block.data() + (data_at - from), data, data_size);
+    const auto read_back = [&](std::uint64_t at, std::uint64_t until) {
+      until = std::min(until, end);
+      return at >= until || ReadAllPread(fd, block.data() + (at - from), static_cast<std::size_t>(until - at), at,
+                                         out_errno);
+    };
+    if (!read_back(from, data_at) || !read_back(data_at + data_size, from + length)) return false;
+    std::memcpy(block.data() + (data_at - from), data, data_size);
     return WriteAllPwrite(fd, block.data(), block.size(), from, out_errno);
   }
+
+  // The blocks writes in flight hold, per file: [from, to) each.
+  std::mutex claims_mu_;
+  std::condition_variable claims_cv_;
+  std::unordered_map<std::size_t, std::vector<std::pair<std::uint64_t, std::uint64_t>>> claims_;
+
+  void ClaimBlocks(std::size_t file_index, std::uint64_t from, std::uint64_t to) {
+    std::unique_lock<std::mutex> lock(claims_mu_);
+    // Looked up afresh after each wait: a release erases a file's entry once its last claim goes.
+    claims_cv_.wait(lock, [&] {
+      const auto found = claims_.find(file_index);
+      if (found == claims_.end()) return true;
+      for (const auto& [f, t] : found->second)
+        if (f < to && from < t) return false;
+      return true;
+    });
+    claims_[file_index].emplace_back(from, to);
+  }
+
+  void ReleaseBlocks(std::size_t file_index, std::uint64_t from, std::uint64_t to) {
+    {
+      std::lock_guard<std::mutex> lock(claims_mu_);
+      auto& claimed = claims_[file_index];
+      const auto it = std::find(claimed.begin(), claimed.end(), std::make_pair(from, to));
+      if (it != claimed.end()) claimed.erase(it);
+      if (claimed.empty()) claims_.erase(file_index);
+    }
+    claims_cv_.notify_all();
+  }
+
   int AcquireLocked(std::size_t file_index, Error* out_err) {
     const auto found = open_fds_.find(file_index);
     if (found != open_fds_.end()) {
@@ -801,6 +816,15 @@ class TargetFilePool {
       return -1;
     }
     (void)::fchmod(fd, mode);
+    // The file takes its full size at once (as the Steam installer's do): no write ever grows it, so writes to
+    // different parts of it don't wait for each other (WriteSlice).
+    const off_t size_now = ::lseek(fd, 0, SEEK_END);
+    if (size_now < 0 || (static_cast<std::uint64_t>(size_now) != entry.size &&
+                         ::ftruncate(fd, static_cast<off_t>(entry.size)) != 0)) {
+      *out_err = WriteErrorFromErrno(errno);
+      (void)::close(fd);
+      return -1;
+    }
     prepared_[file_index] = true;
     open_fds_[file_index] = fd;
     lru_.push_back(file_index);
