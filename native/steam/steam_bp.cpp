@@ -257,8 +257,8 @@ void DrawCover(Painter& p, const Cover& cover, float x, float y, float w, float 
     p.Text(chip_x + 8, y + 12, 14, kInk, cover.drive);
     chip_x += bw + 6;
   }
-  if (cover.non_steam || cover.epic) {
-    const std::string text = cover.epic ? "EPIC" : "LOCAL";
+  if (cover.non_steam || cover.epic || cover.gog) {
+    const std::string text = cover.epic ? "EPIC" : cover.gog ? "GOG" : "LOCAL";
     const float size = w > 150 ? 12 : 11, bw = p.Width(size, text) + 14;
     if (chip_x + bw < x + w - 30) {
       sd_round(c, chip_x, y + 8, bw, 26, 6, 0xd1050708);

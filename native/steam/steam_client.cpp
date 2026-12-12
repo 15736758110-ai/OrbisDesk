@@ -87,6 +87,9 @@
 // The Epic Games Store (native/epic): only inside OrbisDesk, where its games can be added to the library
 #define EPIC_STORE 1
 #define EPIC_DIR "/data/orbisdesk/epic"
+// GOG (native/gog): the same, beside Epic
+#define GOG_STORE 1
+#define GOG_DIR "/data/orbisdesk/gog"
 #elif !defined(STEAM_HOST)
 #include <orbis/Sysmodule.h>
 #include <orbis/libkernel.h>
@@ -101,6 +104,10 @@
 #ifdef ORBISDESK_EPIC  // host checks of the Epic glue
 #define EPIC_STORE 1
 #define EPIC_DIR "epic-data"
+#endif
+#ifdef ORBISDESK_GOG  // host checks of the GOG glue
+#define GOG_STORE 1
+#define GOG_DIR "gog-data"
 #endif
 #define STEAM_LOG "steam-client.txt"
 #define STEAM_LOG_PREVIOUS "steam-client.prev.txt"
@@ -119,6 +126,13 @@
 #include "epic_install.h"
 #include "epic_launch.h"
 #include "epic_details.h"
+#include "platform/secret.h"
+#endif
+#ifdef GOG_STORE
+#include "gog_account.h"
+#include "gog_details.h"
+#include "gog_install.h"
+#include "gog_signin.h"
 #include "platform/secret.h"
 #endif
 
@@ -446,6 +460,10 @@ struct Game {
   bool epic = false;
   std::string epic_id;     // the catalog item ID
   std::string epic_cover;  // its portrait art on an Epic image host, or empty
+  // A GOG game (native/gog, gog_ui.inc.cpp): listed under GOG. `app` is GogAppId(gog_id), beside Epic's range.
+  bool gog = false;
+  std::uint64_t gog_id = 0;  // the product ID
+  std::string gog_cover;     // its portrait art on GOG's image host, or empty
 };
 
 struct Library {

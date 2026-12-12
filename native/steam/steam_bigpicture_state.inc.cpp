@@ -131,6 +131,8 @@ struct Download {
   // an Epic game (native/epic/epic_ui.inc.cpp, StartEpicInstall): plan, precheck and storage's library are unused
   bool epic = false;
   bool epic_update = false;  // an Epic game's update (StartEpicUpdate), not its install
+  // a GOG game (native/gog/gog_ui.inc.cpp, StartGogInstall): as an Epic game's
+  bool gog = false;
   std::uint32_t app = 0;
   std::string name, root, drive;
   orbisdesk::GameStorage storage;

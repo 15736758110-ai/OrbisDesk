@@ -88,6 +88,7 @@ struct Cover {
   bool favorite = false;
   bool non_steam = false;  // a game added from the console: the LOCAL chip
   bool epic = false;       // an Epic Games Store game (native/epic): the EPIC chip
+  bool gog = false;        // a GOG game (native/gog): the GOG chip
 };
 void DrawCover(Painter& p, const Cover& cover, float x, float y, float w, float h, bool focus, bool foot = true);
 

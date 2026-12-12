@@ -83,7 +83,7 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   if (!download || !download->done.load()) return false;
   if (download->threaded) pthread_join(download->runner, nullptr);
   const auto& result = download->result;
-  const bool steam_client = download->steam_client, epic = download->epic;
+  const bool steam_client = download->steam_client, epic = download->epic || download->gog;
   // a paused game (Pause on its page, Square in Downloads) leaves the queue waiting: the user stopped the downloads
   const bool next_game = start_queued && !steam_client && !result.canceled && !queued_installs.empty();
   const bool next_queued = start_queued && (steam_client_queued || next_game);
@@ -146,14 +146,15 @@ struct GameInfo {
 enum LibraryViewIndex { kViewAll, kViewInstalled, kViewFixed };
 
 // The stores a library game comes from: a view of its own each, and Library's store filter (Square on the views),
-// which narrows All Games, Installed, Favorites and the drives to one store. A new store (GOG) is one more row here.
-enum GameStore { kStoreSteam, kStoreEpic, kStoreLocal, kStores };
+// which narrows All Games, Installed, Favorites and the drives to one store. A new store is one more row here.
+enum GameStore { kStoreSteam, kStoreEpic, kStoreGog, kStoreLocal, kStores };
 struct StoreRow {
   const char* view;    // its view in Library's column
   const char* filter;  // its name in the store filter
 };
-constexpr StoreRow kStoreRows[kStores] = {{"Steam", "STEAM"}, {"Epic Games", "EPIC"}, {"Local", "LOCAL"}};
+constexpr StoreRow kStoreRows[kStores] = {{"Steam", "STEAM"}, {"Epic Games", "EPIC"}, {"GOG", "GOG"}, {"Local", "LOCAL"}};
 constexpr char kEpicView[] = "Epic Games";
+constexpr char kGogView[] = "GOG";
 constexpr char kLocalView[] = "Local";
 
 struct Shell {
@@ -203,15 +204,25 @@ std::string EpicSettingValue();
 void EpicSettingText(bp::SettingsView* view);
 void EpicGameInfo(Shell& shell, const Game& game, GameInfo* info);
 void EpicResume(Shell& shell, const Game& game);
+// GOG (native/gog/gog_ui.inc.cpp, included beside Epic's)
+bool GogAvailable();
+bool GogListShown();
+void GogRefresh();
+std::string GogSubtitle();
+std::string GogSettingValue();
+void GogSettingText(bp::SettingsView* view);
+void GogGameInfo(Shell& shell, const Game& game, GameInfo* info);
+void GogResume(Shell& shell, const Game& game);
 
 GameStore StoreOf(const Game& game) {
-  return game.epic ? kStoreEpic : game.non_steam ? kStoreLocal : kStoreSteam;
+  return game.epic ? kStoreEpic : game.gog ? kStoreGog : game.non_steam ? kStoreLocal : kStoreSteam;
 }
 
 void RefreshGame(Shell& shell, const Game& game) {
   GameInfo info;
-  if (game.epic) {  // installed when its drive's Epic folder holds it (epic_ui.inc.cpp)
-    EpicGameInfo(shell, game, &info);
+  if (game.epic || game.gog) {  // installed when its drive's Epic or GOG folder holds it (epic_ui, gog_ui.inc.cpp)
+    if (game.epic) EpicGameInfo(shell, game, &info);
+    else GogGameInfo(shell, game, &info);
     shell.info[game.app] = info;
     return;
   }
@@ -293,6 +304,7 @@ bp::Cover CoverFor(Shell& shell, const Game& game) {
   cover.favorite = shell.favorites.count(game.app) != 0;
   cover.non_steam = game.non_steam;
   cover.epic = game.epic;
+  cover.gog = game.gog;
   return cover;
 }
 
@@ -333,6 +345,7 @@ std::vector<int> FilterStores(Shell& shell) {
   bool has[kStores] = {};
   for (const auto& game : shell.library.games) has[StoreOf(game)] = true;
   if (has[kStoreEpic] || EpicListShown()) stores.push_back(kStoreEpic);
+  if (has[kStoreGog] || GogListShown()) stores.push_back(kStoreGog);
   if (has[kStoreLocal]) stores.push_back(kStoreLocal);
   return stores;
 }
@@ -354,6 +367,7 @@ LibraryViews Views(Shell& shell) {
     if (info.installed && !info.drive_short.empty()) drives[info.drive_short].push_back(&game);
   }
   const bool shown[kStores] = {true, EpicListShown() || !stores[kStoreEpic].empty(),
+                               GogListShown() || !stores[kStoreGog].empty(),
                                InOrbisDesk() || !stores[kStoreLocal].empty()};
   for (int store = 0; store < kStores; ++store) {
     if (!shown[store]) continue;
@@ -2527,6 +2541,7 @@ int ApplyPendingLaunchMode(const Game& game, bool with_default) {
 
 #include "steam_nonsteam_ui.inc.cpp"
 #include "epic_ui.inc.cpp"  // native/epic: the Epic Games Store
+#include "gog_ui.inc.cpp"   // native/gog: GOG
 
 // One queued game, from the queue's front or Cross in Downloads: its saved choices, no pages of its own. Whatever
 // stops it before its download starts (no plan, the drive or a move, a failed check) takes it out of the queue with
@@ -2538,6 +2553,8 @@ void RunQueuedInstall(Shell& shell, const Game& game) {
   bool skipped = false;
   if (has_options && game.epic) {
     skipped = !EpicRunQueued(shell, game, saved->second.storage_id);  // epic_ui.inc.cpp: nothing asked
+  } else if (has_options && game.gog) {
+    skipped = !GogRunQueued(shell, game, saved->second.storage_id);  // gog_ui.inc.cpp: nothing asked
   } else if (has_options) {
     const QueuedInstallOptions options = saved->second;
     InstallGame(shell.context, shell.session, shell.library, game, shell.installs, options.language, false, false,
@@ -2560,7 +2577,8 @@ void StartNextQueuedInstall(Shell& shell) {
   const std::uint32_t app = queued_installs.front();
   const auto found = std::find_if(shell.library.games.begin(), shell.library.games.end(),
                                   [app](const Game& game) { return game.app == app && !game.non_steam; });
-  if (found == shell.library.games.end() && EpicQueueWaiting(app)) return;  // Epic's list is still being read
+  if (found == shell.library.games.end() && (EpicQueueWaiting(app) || GogQueueWaiting(app)))
+    return;  // Epic's or GOG's list is still being read
   queued_install_auto_start = false;
   if (found == shell.library.games.end()) RemoveQueuedInstall(app);
   else RunQueuedInstall(shell, *found);
@@ -2740,6 +2758,10 @@ void GameScreen(Shell& shell, const Game& game) {
   }
   if (game.epic) {
     EpicGameScreen(shell, game);
+    return;
+  }
+  if (game.gog) {
+    GogGameScreen(shell, game);
     return;
   }
   int focus = 0;
@@ -2972,9 +2994,9 @@ void DrawTab(Shell& shell) {
       bp::LibraryView view;
       view.frame = FrameFor(shell, bp::kLibrary);
       std::size_t non_steam = 0, epic = 0;
-      for (const auto& game : shell.library.games) non_steam += game.non_steam, epic += game.epic;
+      for (const auto& game : shell.library.games) non_steam += game.non_steam, epic += game.epic || game.gog;
       view.subtitle = std::to_string(shell.library.games.size() - non_steam - epic) + " STEAM GAMES WITH WINDOWS CONTENT \xc2\xb7 " +
-                      std::to_string(shell.library.owned) + " OWNED" + EpicSubtitle() +
+                      std::to_string(shell.library.owned) + " OWNED" + EpicSubtitle() + GogSubtitle() +
                       (non_steam ? " \xc2\xb7 " + std::to_string(non_steam) + " LOCAL" : "");
       if (shell.library_refresh_asked) view.subtitle += " \xc2\xb7 ASKING STEAM AGAIN...";
       else if (!shell.library_refresh_note.empty()) view.subtitle += " \xc2\xb7 " + shell.library_refresh_note;
@@ -3006,6 +3028,7 @@ void DrawTab(Shell& shell) {
       view.empty = shell.lib_view == kViewInstalled ? "NO GAME" + narrowed + " IS INSTALLED YET."
                    : shown == "Favorites"           ? "NO FAVORITES" + narrowed + " YET. SQUARE ON A GAME MAKES IT ONE."
                    : shown == kEpicView             ? "NO EPIC GAMES YET. SIGN IN UNDER SETTINGS \xe2\x80\xba EPIC GAMES ACCOUNT."
+                   : shown == kGogView              ? "NO GOG GAMES YET. SIGN IN UNDER SETTINGS \xe2\x80\xba GOG ACCOUNT."
                    : shown == kLocalView            ? "NO LOCAL GAMES YET."
                                                     : "NO GAMES" + narrowed + " WITH WINDOWS CONTENT.";
       Present([&](bp::Painter& p) { bp::DrawLibrary(p, view); });
@@ -3161,6 +3184,10 @@ void DrawTab(Shell& shell) {
         view.rows.push_back({"Epic Games account", EpicSettingValue(), false, true});
         kinds.push_back(10);
       }
+      if (GogAvailable()) {
+        view.rows.push_back({"GOG account", GogSettingValue(), false, true});
+        kinds.push_back(13);
+      }
       view.rows.push_back({"Steam account", shell.session.account_name.empty() ? "SIGN OUT" : shell.session.account_name, false, false});
       kinds.push_back(4);
       if (shell.set_row >= static_cast<int>(view.rows.size())) shell.set_row = 0;
@@ -3207,6 +3234,9 @@ void DrawTab(Shell& shell) {
           break;
         case 10:
           EpicSettingText(&view);
+          break;
+        case 13:
+          GogSettingText(&view);
           break;
         default:
           view.lead = "Signing out deletes the saved Steam session from this console.";
@@ -3259,6 +3289,8 @@ ShellExit TabButton(Shell& shell, unsigned button) {
           trace_note("PWSTEAM library store_filter=%s", FilterName(shell.store_filter));
         } else if (button == STEAM_UI_TRIANGLE && views.names[static_cast<std::size_t>(shell.lib_view)] == kEpicView)
           EpicRefresh();
+        else if (button == STEAM_UI_TRIANGLE && views.names[static_cast<std::size_t>(shell.lib_view)] == kGogView)
+          GogRefresh();
         else if (button == STEAM_UI_TRIANGLE) AskLibraryRefresh(shell);
         else if (button == STEAM_UI_CIRCLE) return Back(shell);
       } else {
@@ -3328,6 +3360,10 @@ ShellExit TabButton(Shell& shell, unsigned button) {
                  Info(shell, *rows[static_cast<std::size_t>(s)]).paused) {
           EpicResume(shell, *rows[static_cast<std::size_t>(s)]);
           RefreshGame(shell, *rows[static_cast<std::size_t>(s)]);
+        } else if (s < n && rows[static_cast<std::size_t>(s)] && rows[static_cast<std::size_t>(s)]->gog &&
+                   Info(shell, *rows[static_cast<std::size_t>(s)]).paused) {
+          GogResume(shell, *rows[static_cast<std::size_t>(s)]);
+          RefreshGame(shell, *rows[static_cast<std::size_t>(s)]);
         } else if (s < n && rows[static_cast<std::size_t>(s)] && Info(shell, *rows[static_cast<std::size_t>(s)]).paused) {
           InstallGame(shell.context, shell.session, shell.library, *rows[static_cast<std::size_t>(s)], shell.installs, "", false);
           RefreshGame(shell, *rows[static_cast<std::size_t>(s)]);
@@ -3378,6 +3414,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       kinds.push_back(2);
       if (InOrbisDesk()) kinds.push_back(3), kinds.push_back(5), kinds.push_back(6), kinds.push_back(7);
       if (EpicAvailable()) kinds.push_back(10);
+      if (GogAvailable()) kinds.push_back(13);
       kinds.push_back(4);
       const int n = static_cast<int>(kinds.size());
       int& row = shell.set_row;
@@ -3445,6 +3482,8 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         }
       } else if (kind == 10 && button == STEAM_UI_CROSS) {
         EpicAccountScreen(shell);
+      } else if (kind == 13 && button == STEAM_UI_CROSS) {
+        GogAccountScreen(shell);
       } else if (kind == 4 && button == STEAM_UI_CROSS) {
         if (DownloadRunning()) StorageMessage("SIGN OUT\nPAUSE THE DOWNLOAD FIRST.");
         else if (ConfirmSignOut()) return kSignOut;
@@ -3460,9 +3499,9 @@ ShellExit TabButton(Shell& shell, unsigned button) {
 void StartCovers(Shell& shell) {
   std::vector<std::uint32_t> apps;
   for (const auto& game : shell.library.games)
-    if (!game.non_steam && !game.epic && Info(shell, game).installed) apps.push_back(game.app);
+    if (!game.non_steam && !game.epic && !game.gog && Info(shell, game).installed) apps.push_back(game.app);
   for (const auto& game : shell.library.games)
-    if (!game.non_steam && !game.epic && !Info(shell, game).installed) apps.push_back(game.app);
+    if (!game.non_steam && !game.epic && !game.gog && !Info(shell, game).installed) apps.push_back(game.app);
   shell.covers.Start(kArtDir, apps, ArtFetch(shell), [] { steam_ui_poke(); }, note);
 }
 
@@ -3476,12 +3515,13 @@ void TakeLibraryRefresh(Shell& shell) {
   if (complete) {
     std::set<std::uint32_t> before, after;
     for (const auto& game : shell.library.games)
-      if (!game.non_steam && !game.epic) before.insert(game.app);
+      if (!game.non_steam && !game.epic && !game.gog) before.insert(game.app);
     for (const auto& game : library_refresh->result.games) after.insert(game.app);
     for (const auto app : after) added += before.count(app) == 0;
     shell.library = std::move(library_refresh->result);
     MergeNonSteam(&shell.library);
     MergeEpic(&shell.library);
+    MergeGog(&shell.library);
     shell.info.clear();
     Refresh(shell);
     if (before != after) StartCovers(shell);
@@ -3529,6 +3569,8 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
        library.games.size(), shell.favorites.size());
   StartEpic(shell);
   MergeEpic(&shell.library);
+  StartGog(shell);
+  MergeGog(&shell.library);
   Refresh(shell);
   StartCovers(shell);
   // Big Picture's own start: the client in front of a desktop without a shell
@@ -3541,10 +3583,12 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
     StartNextQueuedInstall(shell);
     TakeLibraryRefresh(shell);
     TakeEpic(shell);
+    TakeGog(shell);
     if (shell.nonsteam_dirty) {
       shell.nonsteam_dirty = false;
       MergeNonSteam(&shell.library);
       MergeEpic(&shell.library);
+      MergeGog(&shell.library);
       shell.info.clear();
       Refresh(shell);
     }
@@ -3574,6 +3618,7 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
   if (exit == kSignOut && DownloadRunning()) PauseDownload(installs);
   shell.covers.Stop();
   StopEpicCovers();
+  StopGogCovers();
   background_installs = false;
   picker_default_id = nullptr;
   trace_note("PWSTEAM bigpicture close reason=%s", exit == kSignOut ? "sign_out" : "leave");

@@ -117,6 +117,12 @@ GOG_PROTOCOL=['api','auth','chunk_fetch','content','dependencies','depot_reader'
 shutil.copytree(ROOT/'native/gog/playden/gog',src/'gog')
 shutil.copyfile(ROOT/'native/gog/shim/gog/session.h',src/'gog/session.h')
 shutil.copyfile(ROOT/'native/gog/shim/stores/game_details.h',src/'stores/game_details.h')
+# the phone sign-in page's web server and GOG relay (native/gog/gog_signin.h), with the page as a C++ string
+GOG_WEB=['http','router','server','gog_relay']
+shutil.copytree(ROOT/'native/gog/playden/web',src/'web',ignore=shutil.ignore_patterns('page'))
+page=(ROOT/'native/gog/playden/web/page/gog.html').read_text()
+if ')ODPAGE"' in page:raise SystemExit('gog.html holds the raw string delimiter')
+(src/'web/gog_page.inc').write_text('constexpr char kGogPage[] = R"ODPAGE('+page+')ODPAGE";\n')
 (work/'third_party').mkdir();shutil.copyfile(STB[0],work/'third_party/stb_image.h')
 shutil.copyfile(STBTT[0],work/'third_party/stb_truetype.h')
 shutil.copyfile(STBIW[0],work/'third_party/stb_image_write.h')
@@ -131,7 +137,8 @@ target=['--target=x86_64-pc-freebsd12-elf','-D__ORBIS__','-fPIC','-funwind-table
 include=['-D_GNU_SOURCE','-D__PS4__','-D__OPENORBIS__','-D__BSD_VISIBLE','-D_BSD_SOURCE','-isysroot',SDK,
          '-isystem',VK/'sysroot/libc-overlay-wine',
          '-isystem',SDK/'include','-I',src,'-I',PLAYDEN_PS4/'src','-I',PLAYDEN_PS4/'third_party/miniz',
-         '-I',deps/'include','-I',work/'third_party','-I',QRDIR,'-I',ROOT/'native/steam','-I',ROOT/'native/epic']
+         '-I',deps/'include','-I',work/'third_party','-I',QRDIR,'-I',ROOT/'native/steam','-I',ROOT/'native/epic',
+         '-I',ROOT/'native/gog']
 cc=['clang',*target,*include]
 cxx=['clang++-19',*target,'-nostdinc++','-isystem',VK/'sysroot/include/c++/v1',*include,'-std=c++17','-D_DEFAULT_SOURCE',
      '-DPLAYDEN_PLATFORM_PS5=1','-include',ROOT/'native/steam/orbis/orbis_net_fix.h']
@@ -149,6 +156,9 @@ compile(cxx,src/'installs/install_record.cpp',name='playden_install_record',extr
 compile(cxx,src/'stores/epic_update.cpp',name='epic_update',extra=('-include',PS4_STAT))
 compile(cxx,ROOT/'native/epic/shim/ps4_stat.cpp',strict=True)
 for name in ('epic_session','epic_library','epic_account','epic_install','epic_launch','epic_details'):compile(cxx,ROOT/'native/epic'/(name+'.cpp'),strict=True)
+for name in GOG_WEB:compile(cxx,src/'web'/(name+'.cpp'),name='web_'+name)
+for name in ('gog_session','gog_library','gog_account','gog_signin','gog_install','gog_details'):
+    compile(cxx,ROOT/'native/gog'/(name+'.cpp'),strict=True,extra=('-include',PS4_STAT))
 compile(cxx,ROOT/'native/steam/orbis/storage_none.cpp')
 compile(cc,QRDIR/'qrcodegen.c')
 compile(cc,ROOT/'native/steam/steam_tls.c',strict=True)
