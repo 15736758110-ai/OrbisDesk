@@ -110,6 +110,13 @@ shutil.copytree(ROOT/'native/epic/playden/stores',src/'stores')
 # stand-ins for the two Playden headers the installer needs that this Playden copy doesn't have (native/epic/shim)
 shutil.copyfile(ROOT/'native/epic/shim/epic/session.h',src/'epic/session.h')
 shutil.copyfile(ROOT/'native/epic/shim/platform/owned_heap.h',src/'platform/owned_heap.h')
+# the GOG protocol and installer: newer Playden files kept in native/gog/playden (SOURCE.md), with OrbisDesk stand-ins
+# for the two Playden headers they include that this Playden copy doesn't have (native/gog/shim)
+GOG_PROTOCOL=['api','auth','chunk_fetch','content','dependencies','depot_reader','hash','http','inflate','info_file',
+              'installer','install_script','languages','manifest_v1','path_rules','plan_file','update_diff','user']
+shutil.copytree(ROOT/'native/gog/playden/gog',src/'gog')
+shutil.copyfile(ROOT/'native/gog/shim/gog/session.h',src/'gog/session.h')
+shutil.copyfile(ROOT/'native/gog/shim/stores/game_details.h',src/'stores/game_details.h')
 (work/'third_party').mkdir();shutil.copyfile(STB[0],work/'third_party/stb_image.h')
 shutil.copyfile(STBTT[0],work/'third_party/stb_truetype.h')
 shutil.copyfile(STBIW[0],work/'third_party/stb_image_write.h')
@@ -137,6 +144,7 @@ compile(cxx,src/'library/store.cpp')
 # stat/fstat/lstat through the kernel's own struct stat (native/epic/shim/ps4_stat.h: the SDK's is not the kernel's)
 PS4_STAT=ROOT/'native/epic/shim/ps4_stat.h'
 for name in EPIC_PROTOCOL:compile(cxx,src/'epic'/(name+'.cpp'),name='epic_'+name,extra=('-include',PS4_STAT))
+for name in GOG_PROTOCOL:compile(cxx,src/'gog'/(name+'.cpp'),name='gog_'+name,extra=('-include',PS4_STAT))
 compile(cxx,src/'installs/install_record.cpp',name='playden_install_record',extra=('-include',PS4_STAT))
 compile(cxx,src/'stores/epic_update.cpp',name='epic_update',extra=('-include',PS4_STAT))
 compile(cxx,ROOT/'native/epic/shim/ps4_stat.cpp',strict=True)
@@ -375,6 +383,7 @@ desktop=work/'prefix/users/orbis/Desktop';desktop.mkdir(parents=True)
 (desktop/'Open Steam Client.lnk').write_bytes(shortcut('C:\\orbis\\steam-open.exe','Open Steam Client','C:\\orbis'))
 
 sources=[*sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/epic').rglob('*') if p.is_file()),
+         *sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/gog').rglob('*') if p.is_file()),
          'native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp','native/steam/steam_bigpicture.inc.cpp',
          'native/steam/steam_bigpicture_state.inc.cpp','native/steam/steam_library_cache.inc.cpp','native/steam/steam_bp.cpp','native/steam/steam_bp.h',
          'native/steam/steam_covers.cpp','native/steam/steam_covers.h','native/steam/steam_nonsteam.cpp',
