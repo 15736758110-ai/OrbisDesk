@@ -31,6 +31,14 @@ last whole block, with the file's own bytes around it read back and written agai
 workers never write the same block at once. The Epic installer follows the same rules
 (`native/epic/playden/epic/installer.cpp`). Keep this change when updating from Playden.
 
+`web/` is Playden's small HTTP server, its router, its GOG relay (`http`, `router`, `server`, `gog_relay`) and the phone
+page (`web/page/gog.html`). The console serves the page for signing in from a phone (`native/gog/gog_signin.cpp`).
+The wording names the PS4 and OrbisDesk instead of the PS5 and Playden. The page's `@font-face` lines are removed,
+because the console serves no fonts. The build turns the page into `web/gog_page.inc`.
+
+`tests/gog` holds Playden's GOG test stubs (`gog_stub_transport.h`, `gog_cdn_stub.h`, `gog_synthetic_game.h`) and four of
+its fixtures, from the same commit. They are synthetic data only, and `tests/gog_host.cpp` runs against them.
+
 `tools/build-steam-hosted.py` copies this folder and the stand-ins into its Playden build tree and compiles the `.cpp`
 files with the Steam client.
 

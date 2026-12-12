@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Installing a GOG game: Playden's installer (native/gog/playden/gog/installer.h) downloads the game's Windows build
+// (gen 2 chunks, or byte ranges of an older gen 1 build) with its owned DLC into <drive's GOG folder>/<product ID>.
+// Then, as Playden's install runner does (playden-ps5 src/stores/gog_install.cpp, GPL-3.0-or-later):
+// 1. the base product's goggame-<id>.info gives the program Play starts (its primary play task);
+// 2. each product's goggame-<id>.script runs once: support files copied into the game's folder, INI values set;
+// 3. the scripts' registry values become the game's registry.seed (docs/STEAM_REGISTRY_SEEDS.md), which Play applies
+//    on the game's first start;
+// 4. OrbisDesk's record, .orbisdesk-gog, is written last, and the installer's journal folder goes.
+//
+// The GOG folder of a drive sits beside its Steam and Epic folders: /data/orbisdesk/gog-games on the internal drive
+// and "<drive>/GOG Games" on a USB drive.
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "gog/http.h"
+#include "gog_account.h"
+
+namespace orbisdesk::gog {
+
+constexpr char kInternalGogGames[] = "/data/orbisdesk/gog-games";
+constexpr char kExternalGogGames[] = "GOG Games";  // on a USB drive, beside "Steam Games" and "Epic Games"
+constexpr char kInstallRecordName[] = ".orbisdesk-gog";
+
+// The GOG folder on the USB drive mounted at `usb_mount`, or on the internal drive when it is empty.
+std::string GogGamesDir(const std::string& usb_mount);
+// A game's folder in that GOG folder.
+std::string GogGameRoot(const std::string& usb_mount, std::uint64_t product_id);
+
+// What .orbisdesk-gog holds: the installed build and how to start it.
+struct InstallRecord {
+  std::uint64_t product_id = 0;
+  std::string title;
+  int generation = 2;      // 1: an older build, byte ranges of main.bin; 2: chunks
+  std::string build_id;    // GOG's builds item
+  std::string meta_id;     // gen 2: the build meta's MD5; gen 1: repository.json's
+  std::string language;    // the GOG code installed ("en-US")
+  // The primary play task: game-relative with '/' separators, its folder ("" for the game's folder) and arguments.
+  std::string launch_exe, launch_working_dir, launch_arguments;
+  std::uint64_t install_bytes = 0;
+  std::size_t files = 0;
+  std::int64_t installed_at = 0;
+  std::vector<std::uint64_t> products;  // the base game and the DLC installed with it
+  // The redistributables the build names (Visual C++, DirectX, PhysX...): the program of each, game-relative, and its
+  // arguments, as the installer's redist list has them. Play runs none of them yet.
+  struct Redist {
+    std::string id, program, arguments;
+  };
+  std::vector<Redist> redist;
+  std::size_t registry_values = 0;  // in registry.seed
+};
+
+std::string EncodeInstallRecord(const InstallRecord& record);
+std::optional<InstallRecord> DecodeInstallRecord(const std::string& text);
+std::optional<InstallRecord> ReadInstallRecord(const std::string& root);
+bool WriteInstallRecord(const std::string& root, const InstallRecord& record);
+
+struct InstallJob {
+  std::uint64_t product_id = 0;
+  std::string title;
+  std::string root;      // GogGameRoot(...): absolute, created when missing
+  std::string language;  // a Steam language code ("english"); GOG's nearest is installed
+  std::string windows_root;  // the root as Windows sees it ("D:\GOG Games\1207658924"): {app} in scripts and seeds
+};
+
+// The bytes in place and the bytes the install needs, as files are placed (from the installer's threads).
+using InstallProgressFn = std::function<void(std::uint64_t done, std::uint64_t total)>;
+
+struct InstallOutcome {
+  enum class Error { kNone, kCanceled, kSignedOut, kNetwork, kCorrupt, kNoSpace, kStorage, kProtocol, kNoBuild, kNotOwned };
+  Error error = Error::kProtocol;
+  InstallRecord record;  // kNone: what was written to .orbisdesk-gog
+  bool record_saved = false;
+  std::size_t scripts = 0, script_failures = 0;
+};
+const char* InstallErrorName(InstallOutcome::Error error);
+// A sentence for the player about why an install stopped (kNone: empty).
+std::string InstallErrorText(InstallOutcome::Error error);
+
+struct InstallHooks {
+  // A fresh HTTP client for each of the installer's workers (ClientTransport(CA text) on the console).
+  std::function<playden::gog::Transport()> make_transport;
+  std::function<std::uint64_t(const std::string& path)> free_bytes;  // default: statvfs
+  std::function<void(const std::string&)> log;                       // lines start with PWGOG, no secrets
+  std::function<std::int64_t()> unix_seconds;                        // default: time()
+  int parallel = 8;
+};
+
+// Installs (or resumes) `job` for the signed-in `account`. Blocks until it ends; `cancel` stops it and keeps what was
+// verified for the next run.
+InstallOutcome RunInstall(Account& account, const InstallJob& job, const InstallHooks& hooks,
+                          const std::atomic<bool>& cancel, const InstallProgressFn& progress = {});
+
+// A stopped install's folder: the installer's journal is there and the record isn't.
+bool IsPartialInstall(const std::string& root);
+
+}  // namespace orbisdesk::gog
