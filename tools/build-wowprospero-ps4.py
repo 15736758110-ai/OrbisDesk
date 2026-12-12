@@ -67,7 +67,7 @@ for name in dbt:
              '        regs[2] &= ~((1u << 11) | (1u << 16) | (1u << 21));   /* XOP, FMA4, TBM */\n    }\n'
              '    /* The per-EXE identity is shared with native WoW64; feature masking above remains unchanged. */\n'
              '    extern void pw_cpu_profile_apply_cpuid(uint32_t,uint32_t,uint32_t[4]);\n'
-             '    pw_cpu_profile_apply_cpuid(leaf,subleaf,regs);\n}']))
+             '    pw_cpu_profile_apply_cpuid(leaf,subleaf,regs);\n}'),]))
     run(['clang',*dbt_flags,'-I'+str(ROOT/'platform/ps4'),'-c',source,'-o',obj])
 
 # PE side: wowprospero.dll, as tools/build_wowprospero.sh links it.
