@@ -681,6 +681,7 @@ static int profile_rows_count,profile_row,profile_scroll,profile_default_pad;
 static char edit_program[64],profile_name[64];
 static int profile_caret;
 static void reset_choices(void);
+static void init(void);
 
 /* overlay.ini: cursor, stretch, fpslimit, framegen; 04.26: pad (a TYPE_, -1 without a line) */
 static struct {char name[64];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse;char cpuid[24];} cursor_saved[CURSOR_SAVED];
