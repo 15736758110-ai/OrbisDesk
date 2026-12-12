@@ -170,6 +170,16 @@ if not text.startswith('SECTIONS\n{'):raise SystemExit('unexpected SDK link.x st
 text='SECTIONS\n{\n\t. = 0x%x;\n\tHIDDEN(__dso_handle = .);\n'%EBOOT_BASE+text[len('SECTIONS\n{'):]
 link_script.write_text(text)
 command=base['bootstrap_command'].copy();command[command.index('-o')+1]=str(work/'wine.elf')
+# The CPU-profile runtime and its HDE32 decoder are linked into the proven boot
+# probe, but the hardware image builds its own copies with the final hardware
+# flags below. Older cached link reports can also retain copies from the boot
+# work directory, so remove every inherited copy before adding the hardware
+# objects. Otherwise a reused build workspace links the same global symbols
+# twice (or mixes objects built with different flags).
+command=[arg for arg in command if not (
+    pathlib.PurePosixPath(arg).name in ('pw_cpu_profile_runtime.o','hde32.o')
+    and '/build/' in arg
+)]
 system_original=str(ROOT/'build/wine-boot/system.o')
 if command.count(system_original)!=1:raise SystemExit('Expected one proven Wine system object in link')
 command=[str(ROOT/telemetry_build['object']) if arg==system_original else arg for arg in command]
