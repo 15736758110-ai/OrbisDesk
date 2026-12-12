@@ -14,7 +14,8 @@ for name in ['pw_wine_platform','pw_vm_ps4_kernel','pw_wine_signals','pw_wine_fs
     obj=work/(name+'.o');subprocess.run([*flags,'-c',str(ROOT/'platform/ps4'/(name+'.c')),'-o',str(obj)],check=True);objects.append(obj)
 # The shared CPU identity runtime serves the WoW64 translator and native CPUID trap handler.
 # Keep the strict boot link aware of both this object and its bounded HDE32 decoder dependency.
-hde32=work/'hde32.o';cpu_profile=work/'pw_cpu_profile_runtime.o'
+probe_work=ROOT/'build/wine-boot-cpu-probe';probe_work.mkdir(parents=True,exist_ok=True)
+hde32=probe_work/'hde32.o';cpu_profile=probe_work/'pw_cpu_profile_runtime.o'
 subprocess.run([*flags,'-I'+str(ROOT/'third_party/hde32'),'-c',str(ROOT/'third_party/hde32/hde32.c'),'-o',str(hde32)],check=True)
 subprocess.run([*flags,'-I'+str(ROOT/'third_party/hde32'),'-c',str(ROOT/'platform/ps4/pw_cpu_profile_runtime.c'),'-o',str(cpu_profile)],check=True)
 objects += [cpu_profile,hde32]
