@@ -273,12 +273,16 @@ const char* ReadLaunch(const std::string& folder, std::uint64_t product, Install
   return info ? "ok" : info_path ? "unreadable" : "missing";
 }
 
-// The redistributables the build at `root` names, for the page (Play runs none yet).
-std::vector<InstallRecord::Redist> RedistOf(const std::string& root) {
+// The redistributables the build at `root` names: Play runs the ones the prefix lacks (gog_redist.h), the page shows
+// them all, with why the installer's list skipped any. `refused`: the list itself was refused.
+std::vector<InstallRecord::Redist> RedistOf(const std::string& root, bool* refused = nullptr) {
   std::vector<InstallRecord::Redist> out;
   const auto redist = pg::ReadRedistList(root);
-  for (const auto& entry : redist.entries)
-    if (entry.package) out.push_back({entry.id, entry.program, entry.arguments});
+  if (refused) *refused = redist.status == pg::RedistList::Status::kRefused;
+  for (const auto& entry : redist.entries) {
+    if (entry.package) out.push_back({entry.id, entry.program, entry.arguments, ""});
+    else out.push_back({entry.id, "", "", pg::RedistSkipName(entry.skip)});
+  }
   return out;
 }
 
@@ -326,8 +330,11 @@ std::string EncodeInstallRecord(const InstallRecord& r) {
   line("installed_at", std::to_string(r.installed_at));
   line("registry_values", std::to_string(r.registry_values));
   for (const auto product : r.products) line("product", std::to_string(product));
-  // redist=<id>\t<program>\t<arguments>
-  for (const auto& redist : r.redist) line("redist", redist.id + "\t" + redist.program + "\t" + redist.arguments);
+  // redist=<id>\t<program>\t<arguments>, redist_skip=<id>\t<reason>
+  for (const auto& redist : r.redist) {
+    if (redist.skip.empty()) line("redist", redist.id + "\t" + redist.program + "\t" + redist.arguments);
+    else line("redist_skip", redist.id + "\t" + redist.skip);
+  }
   return out;
 }
 
@@ -364,7 +371,11 @@ std::optional<InstallRecord> DecodeInstallRecord(const std::string& text) {
       const auto tab = value.find('\t');
       const auto tab2 = tab == std::string::npos ? tab : value.find('\t', tab + 1);
       if (tab2 != std::string::npos)
-        r.redist.push_back({value.substr(0, tab), value.substr(tab + 1, tab2 - tab - 1), value.substr(tab2 + 1)});
+        r.redist.push_back({value.substr(0, tab), value.substr(tab + 1, tab2 - tab - 1), value.substr(tab2 + 1), ""});
+    } else if (key == "redist_skip") {
+      const auto tab = value.find('\t');
+      if (tab != std::string::npos && tab > 0 && tab + 1 < value.size())
+        r.redist.push_back({value.substr(0, tab), "", "", value.substr(tab + 1)});
     }
   }
   if (r.product_id == 0) return std::nullopt;
@@ -488,8 +499,10 @@ InstallOutcome RunInstall(Account& account, const InstallJob& job, const Install
     record.registry_values = 0;
   }
 
-  // the redistributables the build names, for the page (Play runs none yet)
-  record.redist = RedistOf(job.root);
+  // the redistributables the build names (RedistOf)
+  bool redist_refused = false;
+  record.redist = RedistOf(job.root, &redist_refused);
+  if (redist_refused) log(game + " step=redist result=refused");
 
   // 4. the record, last
   result.record_saved = WriteInstallRecord(job.root, record);

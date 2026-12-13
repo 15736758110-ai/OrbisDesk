@@ -8,7 +8,8 @@
 // games then join the library under Library > GOG, with their GOG covers. A game's page installs it into its own GOG
 // Games folder on the chosen drive (native/gog/gog_install.h), as a download under Downloads; once installed, the page
 // plays it: the program of the game's primary play task, after the registry values its install scripts set (applied
-// once, through the registry seed Play already uses for imported games). When GOG has another build, or the account
+// once, through the registry seed Play already uses for imported games) and the redistributables its build names that
+// the Wine prefix lacks (run once, by steam-open: native/gog/gog_redist.h). When GOG has another build, or the account
 // owns other DLC, the page updates the game: only the files that changed are downloaded, beside it, and put in place
 // once it isn't running.
 //
@@ -639,7 +640,8 @@ std::atomic<std::uint32_t> gog_playing_app{0};
 
 // Starts the installed game's program and waits until it ends, as Play does for a Steam game. A game whose install
 // scripts set registry values starts through steam-open the first time, which writes them into the prefix first
-// (docs/STEAM_REGISTRY_SEEDS.md), as an imported game's seed is applied.
+// (docs/STEAM_REGISTRY_SEEDS.md), as an imported game's seed is applied. So does a game with redistributables the
+// prefix lacks (og::PlanRedists): steam-open runs them before the game, once, and writes what came of each beside it.
 bool GogPlay(Shell& shell, const Game& game) {
   orbisdesk::GameStorage storage;
   const std::string root = GogFindRoot(shell, game, true, &storage);
@@ -667,24 +669,54 @@ bool GogPlay(Shell& shell, const Game& game) {
   entry.directory = orbisdesk::StorageWindowsPath(root, program.folder);
   entry.arguments = program.arguments;
   entry.chosen = program.chosen;
-  if (RegistrySeedArmed(root)) {
-    // the launch plan steam-open --play reads (PrepareNonSteamRegistrySeed's): the seed, then the game
-    const std::string seed = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedPath(root));
-    const std::string seed_state = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedStatePath(root));
+  // the redistributables still to run in this prefix; a plan that can't be written leaves them for the next Play
+  const auto steps = og::PlanRedists(*record);
+  const std::string prefix_id = orbisdesk::RegistrySeedPrefixId();
+  auto pending = og::PendingRedists(steps, og::ReadRedistDone(root), prefix_id);
+  for (const auto& step : steps)
+    note("PWGOG play redist id=%s action=%s", step.id.c_str(), step.run ? "run" : ("skip reason=" + step.reason).c_str());
+  const std::string windows_root = orbisdesk::StorageWindowsPath(root, "");
+  if (!pending.empty() &&
+      (windows_root.empty() || !og::WriteRedistPlan(root, og::RedistPlanText(pending, windows_root)))) {
+    note("PWGOG play redist plan=failed errno=%d", errno);
+    pending.clear();
+  }
+  const bool seed = RegistrySeedArmed(root);
+  if (seed || !pending.empty()) {
+    // the launch plan steam-open --play reads (PrepareNonSteamRegistrySeed's): the seed, the redistributables, then
+    // the game
     const std::string plan_base = std::string(kLaunchPlanDir) + "/" + std::to_string(game.app);
     const std::string command = "\"" + entry.image + "\"" + (entry.arguments.empty() ? "" : " " + entry.arguments);
-    const std::string plan = "state=ok\nimage=" + entry.image + "\ncommand=" + command + "\ndirectory=" +
-                             entry.directory + "\nini=0\nchosen=" + (entry.chosen ? "1" : "0") +
-                             "\nregistry_seed=" + seed + "\nregistry_state=" + seed_state + "\n";
-    if (seed.empty() || seed_state.empty() || (mkdir(kLaunchPlanDir, 0777) && errno != EEXIST) ||
-        !WriteText(plan_base + ".plan", plan, 0644)) {
-      StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S REGISTRY VALUES COULD NOT BE PREPARED.");
-      return false;
+    std::string plan = "state=ok\nimage=" + entry.image + "\ncommand=" + command + "\ndirectory=" + entry.directory +
+                       "\nini=0\nchosen=" + (entry.chosen ? "1" : "0") + "\n";
+    bool written = true;
+    if (seed) {
+      const std::string seed_path = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedPath(root));
+      const std::string seed_state = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedStatePath(root));
+      written = !seed_path.empty() && !seed_state.empty();
+      plan += "registry_seed=" + seed_path + "\nregistry_state=" + seed_state + "\n";
     }
-    entry.image = "C:\\orbis\\steam-open.exe";
-    entry.arguments = "--play " + std::to_string(game.app);
-    entry.directory = "C:\\orbis";
-    note("PWGOG play registry_seed=1 values=%zu", record->registry_values);
+    if (!pending.empty()) {
+      const std::string redist_plan = orbisdesk::UnixToWindows(root + "/" + og::kRedistPlanName);
+      const std::string redist_done = orbisdesk::UnixToWindows(root + "/" + og::kRedistDoneName);
+      written = written && !redist_plan.empty() && !redist_done.empty();
+      plan += "redist_plan=" + redist_plan + "\nredist_done=" + redist_done + "\n";
+    }
+    if (!written || (mkdir(kLaunchPlanDir, 0777) && errno != EEXIST) || !WriteText(plan_base + ".plan", plan, 0644)) {
+      if (seed) {
+        StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S REGISTRY VALUES COULD NOT BE PREPARED.");
+        return false;
+      }
+      // only redistributables: the game starts without them, and the next Play tries again
+      note("PWGOG play redist launch_plan=failed errno=%d", errno);
+      pending.clear();
+    } else {
+      entry.image = "C:\\orbis\\steam-open.exe";
+      entry.arguments = "--play " + std::to_string(game.app);
+      entry.directory = "C:\\orbis";
+      note("PWGOG play registry_seed=%d values=%zu redist_run=%zu", seed, seed ? record->registry_values : 0,
+           pending.size());
+    }
   }
   note("PWGOG play start generation=%d chosen=%d", record->generation, program.chosen);
   gog_playing_app = game.app;
@@ -692,6 +724,19 @@ bool GogPlay(Shell& shell, const Game& game) {
   gog_playing_app = 0;
   note("PWGOG play end started=%d ended=%d seconds=%lld state=%d value=%u", outcome.started, outcome.ended,
        static_cast<long long>(outcome.seconds), outcome.state, outcome.value);
+  // what steam-open wrote for each redistributable it ran (Z:\orbisdesk\steam\gog-redist.txt has its own lines)
+  if (!pending.empty()) {
+    const auto done = og::ReadRedistDone(root);
+    for (const auto& step : pending) {
+      const og::RedistResult* result = nullptr;
+      if (done)
+        if (const auto found = done->results.find(step.id); found != done->results.end()) result = &found->second;
+      if (result)
+        note("PWGOG play redist id=%s result=%s code=%u", step.id.c_str(), result->result.c_str(), result->code);
+      else
+        note("PWGOG play redist id=%s result=none", step.id.c_str());
+    }
+  }
   return outcome.ended;
 }
 
@@ -941,6 +986,10 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
       if (record->registry_values)
         view.facts.push_back({"REGISTRY", std::to_string(record->registry_values) + " values  \xc2\xb7  " +
                                               (RegistrySeedArmed(root) ? "set at the next start" : "set")});
+      // GOG's redistributables: run once on the first start, or not needed in OrbisDesk's Wine (og::ChooseRedist)
+      const std::string redist = og::RedistSummary(og::PlanRedists(*record), og::ReadRedistDone(root),
+                                                   orbisdesk::RegistrySeedPrefixId());
+      if (!redist.empty()) view.facts.push_back({"REDISTRIBUTABLES", redist});
       if (pending == og::UpdateStep::kApplying) {
         view.note = "An update was stopped while its files were going in place. Finish update completes it from what "
                     "was downloaded, without the network; the game can't be played until then.";

@@ -15,6 +15,11 @@ Not copied: `gog/session.*`, `gog/session_store.*`, `gog/product_cache.*` and `g
 session and the library itself (`native/gog`), as it does for Epic. Playden's are built on a newer `Storage` than
 OrbisDesk's Playden copy has.
 
+Nor is what Playden's Play does with the redistributables `gog/dependencies.*` lists (`src/runtime/redist_install.*`,
+`msi_package.*`, `burn_bundle.*`, `RuntimeHost::GogRedistStep`). The PS5 can't start installers, so Playden installs
+Windows Installer packages into the bottle itself. OrbisDesk's Wine can start them: `native/gog/gog_redist.h` chooses
+which run, and steam-open runs them on the first Play.
+
 `native/gog/shim` has OrbisDesk stand-ins for two headers the copied files include:
 - `gog/session.h` holds only `AccessToken`; the installer gets its tokens through `Installer::Options::token`.
 - `stores/game_details.h` holds only `LaunchOption`, which `gog/info_file.h` returns.
@@ -49,8 +54,10 @@ page (`web/page/gog.html`). The console serves the page for signing in from a ph
 The wording names the PS4 and OrbisDesk instead of the PS5 and Playden. The page's `@font-face` lines are removed,
 because the console serves no fonts. The build turns the page into `web/gog_page.inc`.
 
-`tests/gog` holds Playden's GOG test stubs (`gog_stub_transport.h`, `gog_cdn_stub.h`, `gog_synthetic_game.h`) and four of
-its fixtures, from the same commit. They are synthetic data only, and `tests/gog_host.cpp` runs against them.
+`tests/gog` holds Playden's GOG test stubs (`gog_stub_transport.h`, `gog_cdn_stub.h`, `gog_synthetic_game.h`) and five of
+its fixtures (`fixtures/gog`), from the same commit. They are synthetic data, except `dependencies-open-link.json`: GOG's
+public, unsigned answer naming the dependency store's CDN addresses, with no account data. `tests/gog_host.cpp` runs
+against them.
 
 `tools/build-steam-hosted.py` copies this folder and the stand-ins into its Playden build tree and compiles the `.cpp`
 files with the Steam client.

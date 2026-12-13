@@ -6,7 +6,8 @@
 // 2. each product's goggame-<id>.script runs once: support files copied into the game's folder, INI values set;
 // 3. the scripts' registry values become the game's registry.seed (docs/STEAM_REGISTRY_SEEDS.md), which Play applies
 //    on the game's first start;
-// 4. OrbisDesk's record, .orbisdesk-gog, is written last, and the installer's journal folder goes.
+// 4. OrbisDesk's record, .orbisdesk-gog, is written last, with the redistributables the build names (downloaded
+//    under .playden-gog/redist/, run by the first Play: gog_redist.h), and the installer's journal folder goes.
 //
 // An installed game is updated (RunUpdate) to GOG's live build the same way, after Playden's GogInstallRunner::Update:
 // only the files that changed are staged beside the game, then put in place by Playden's stores/gog_update.h.
@@ -51,9 +52,11 @@ struct InstallRecord {
   std::int64_t installed_at = 0;
   std::vector<std::uint64_t> products;  // the base game and the DLC installed with it
   // The redistributables the build names (Visual C++, DirectX, PhysX...): the program of each, game-relative, and its
-  // arguments, as the installer's redist list has them. Play runs none of them yet.
+  // arguments, as the installer's redist list has them, or why the list skips it (`skip`: missing, no_program,
+  // refused). Play runs the ones the Wine prefix lacks, once (gog_redist.h).
   struct Redist {
     std::string id, program, arguments;
+    std::string skip;
   };
   std::vector<Redist> redist;
   std::size_t registry_values = 0;  // in registry.seed
