@@ -225,6 +225,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 
 - [CI.md](CI.md) — Running CI and measuring the platform matrix
 - [COMPATIBILITY_REPORTS.md](COMPATIBILITY_REPORTS.md) — Compatibility reports and site
+- [CPU-IDENTITY-PROFILES.md](CPU-IDENTITY-PROFILES.md) — Per-game CPU identity profiles
 - [DESKTOP_BACKGROUND.md](DESKTOP_BACKGROUND.md) — Desktop background dialog: your own pictures as wallpaper (draft)
 - [FILE_DATES.md](FILE_DATES.md) — File dates before 1980
 - [FPS_LIMIT.md](FPS_LIMIT.md) — FPS limit (per program)
