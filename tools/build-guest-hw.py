@@ -1341,6 +1341,49 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
         len = WideCharToMultiByte( CP_UTF8, 0, dir, -1, text + n, sizeof(text) - n - 2, NULL, NULL );
         n += len > 0 ? len - 1 : 0; text[n++] = '\\n';
 
+        /* 06.29 (hardware, 06.27 runs 0312-0313: Prince of Persia's launcher from its tile sat on "shell" while the
+         * title's windows were on "Default", so it got no key and could not find the game's window): the caller's
+         * desktop, "WinSta0\\\\name", beside the job, for the new process's startup information
+         * (native/pop_wine_child.c job_read_desktop). Written before the request the watcher acts on; with none
+         * the new process takes "shell", as before. user32 is the title's own, already loaded. */
+        {
+            HMODULE user32 = GetModuleHandleW( L"user32.dll" );
+            HANDLE (WINAPI *get_thread_desktop)( DWORD ) =
+                user32 ? (void *)GetProcAddress( user32, "GetThreadDesktop" ) : NULL;
+            HANDLE (WINAPI *get_station)( void ) = user32 ? (void *)GetProcAddress( user32, "GetProcessWindowStation" ) : NULL;
+            BOOL (WINAPI *get_info)( HANDLE, int, void *, DWORD, DWORD * ) =
+                user32 ? (void *)GetProcAddress( user32, "GetUserObjectInformationW" ) : NULL;
+            WCHAR station[32], desk[32], path[96], line[72];
+            char utf8[80];
+            HANDLE out, hdesk = get_thread_desktop ? get_thread_desktop( GetCurrentThreadId() ) : 0;
+            HANDLE hsta = get_station ? get_station() : 0;
+            DWORD size, put = 0;
+            int bytes;
+
+            if (get_info && hdesk && hsta && get_info( hsta, 2 /* UOI_NAME */, station, sizeof(station), &size ) &&
+                get_info( hdesk, 2 /* UOI_NAME */, desk, sizeof(desk), &size ) && station[0] && desk[0])
+            {
+                lstrcpyW( line, station ); lstrcatW( line, L"\\\\" ); lstrcatW( line, desk );
+                lstrcpyW( path, L"Z:\\\\orbisdesk\\\\process-p014\\\\desktop-" );
+                {
+                    WCHAR digits[12]; int d = 0, s = lstrlenW( path ); DWORD v = token;
+                    do { digits[d++] = '0' + v % 10; v /= 10; } while (v);
+                    while (d) path[s++] = digits[--d];
+                    path[s] = 0;
+                }
+                bytes = WideCharToMultiByte( CP_UTF8, 0, line, -1, utf8, sizeof(utf8), NULL, NULL );
+                out = bytes > 1 ? CreateFileW( path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL )
+                                : INVALID_HANDLE_VALUE;
+                if (out != INVALID_HANDLE_VALUE)
+                {
+                    WriteFile( out, utf8, bytes - 1, &put, NULL );
+                    CloseHandle( out );
+                }
+                ERR( "PWSEP separate_desktop %s token=%lu written=%lu\\n", debugstr_w(line), token, put );
+            }
+            else ERR( "PWSEP separate_desktop unknown token=%lu\\n", token );
+        }
+
         file = CreateFileW( request_name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
         if (file == INVALID_HANDLE_VALUE)
         {
