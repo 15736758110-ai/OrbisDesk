@@ -1569,12 +1569,15 @@ void CloudNotice(const std::string& title, const std::string& text, bool warning
 // Playden's CloudSync is also the protocol implementation here. OrbisDesk has one shared Wine prefix
 // (not a bottle per game), and CloudSync's mapping patch maps Windows saves to its `orbis` user.
 // A game has a private persistent baseline/backup directory even if its files live on USB.
-bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify_success, bool notify_errors = true) {
+bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify_success, bool notify_errors = true,
+                   bool* allow_post_play_sync = nullptr) {
+  if (allow_post_play_sync) *allow_post_play_sync = false;
   // gbe_fork plays as this account, so the emulator modes' saves are where Cloud (and the game on a PC) look
   if (!game.non_steam)
     orbisdesk::SetEmulatorAccount("/data/wine-prefix/drive_c/users/orbis", shell.session.steam_id, note);
   if (game.non_steam || !game.info.cloud.declared) {
     if (!game.non_steam) note("PWSTEAM cloud skip app=%u reason=no-declaration", game.app);
+    if (allow_post_play_sync) *allow_post_play_sync = true;
     return true;
   }
   if (download && !download->done.load()) {
@@ -1622,6 +1625,7 @@ bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify
     case steam::cloud::PlanStatus::kUpToDate:
       if (notify_success)
         CloudNotice("SAVES UP TO DATE", plan.message);
+      if (allow_post_play_sync) *allow_post_play_sync = true;
       return true;
     case steam::cloud::PlanStatus::kReady:
       break;
@@ -1668,12 +1672,14 @@ bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify
   });
   note("PWSTEAM cloud apply app=%u ok=%d downloaded=%zu uploaded=%zu removed_local=%zu removed_remote=%zu",
        game.app, result.ok, result.downloaded, result.uploaded, result.removed_local, result.removed_remote);
+  if (!result.detail.empty()) note("PWSTEAM cloud detail app=%u %s", game.app, result.detail.c_str());
   if (!result.ok) {
     if (notify_errors) CloudNotice("CLOUD SYNC FAILED", result.message, true);
     if (!before_play) return false;
     return CloudChoice("CLOUD SYNC FAILED", result.message + "\n\nPlay without syncing?",
                        {"PLAY WITHOUT SYNC", "CANCEL"}) == 0;
   }
+  if (allow_post_play_sync) *allow_post_play_sync = true;
   if (notify_success) {
     CloudNotice("CLOUD SAVES SYNCED", result.message + "\n\nDOWNLOADED: " + std::to_string(result.downloaded) +
                                               "  UPLOADED: " + std::to_string(result.uploaded));
@@ -1684,7 +1690,8 @@ bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify
 // After a start from Play: the last run on the page, and, when the game closed within 30 s, a word and the way to
 // another launch mode (every mode, the approved review's decision 4).
 void AfterPlay(Shell& shell, const Game& game, const std::string& root, const orbisdesk::InstalledRecord& record,
-               const LaunchOutcome& outcome) {
+               const LaunchOutcome& outcome, bool allow_post_play_sync = true,
+               const char* post_play_sync_skip_reason = "play-without-sync") {
   if (!outcome.started) ReleaseSteamHost();
   auto state = ReadColdClient(root);
   state.last_seconds = outcome.seconds;
@@ -1693,7 +1700,9 @@ void AfterPlay(Shell& shell, const Game& game, const std::string& root, const or
   const int mode = CurrentLaunchMode(root);
   note("PWSTEAM play ended mode=%s started=%d ended=%d reply=%d code=%u seconds=%lld", kModeNames[mode], outcome.started,
        outcome.ended, outcome.state, outcome.value, outcome.seconds);
-  if (outcome.started && outcome.ended) SyncCloudGame(shell, game, false, false, true);
+  if (outcome.started && outcome.ended && allow_post_play_sync) SyncCloudGame(shell, game, false, false, true);
+  else if (outcome.started && outcome.ended)
+    note("PWSTEAM cloud post-play skipped app=%u reason=%s", game.app, post_play_sync_skip_reason);
   if (!outcome.started || !outcome.ended || outcome.seconds >= 30) return;
   int focus = 0;
   for (;;) {
@@ -1836,7 +1845,8 @@ bool ServeOnlineRequest(Shell& shell) {
     }
     return fail(game->name + "\nANOTHER GAME STARTED FROM STEAM IS STILL RUNNING. CLOSE IT FIRST.");
   }
-  if (!SyncCloudGame(shell, *game, true, false)) {
+  bool allow_post_play_sync = false;
+  if (!SyncCloudGame(shell, *game, true, false, true, &allow_post_play_sync)) {
     note("PWSTEAM online request canceled app=%u reason=cloud-gate", request.app);
     return fail("");
   }
@@ -1850,7 +1860,7 @@ bool ServeOnlineRequest(Shell& shell) {
     shell.online_token = 0;
     OnlineReply(request.token, "failed");
   }
-  AfterPlay(shell, *game, root, record, outcome);
+  AfterPlay(shell, *game, root, record, outcome, allow_post_play_sync);
   return outcome.ended && close_after && !DownloadRunning();  // a download keeps the client open
 }
 
@@ -1961,13 +1971,14 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     seeded.arguments = "--play " + std::to_string(game.app);
     seeded.directory = "C:\\orbis";
     const auto outcome = LaunchAndWait(shell, game, seeded);
-    AfterPlay(shell, game, root, record, outcome);
+    AfterPlay(shell, game, root, record, outcome, false, "delegated-cloud-sync");
     return outcome.ended;
   }
   if (CurrentLaunchMode(root) == kModeOnline) {
     // the same Cloud check as the other modes, before the host signs in (AfterPlay syncs again once it ends)
     trace_note("PWSTEAM play online cloud begin app=%u", game.app);
-    const bool cloud_ok = SyncCloudGame(shell, game, true, false);
+    bool allow_post_play_sync = false;
+    const bool cloud_ok = SyncCloudGame(shell, game, true, false, true, &allow_post_play_sync);
     trace_note("PWSTEAM play online cloud end app=%u ok=%d", game.app, cloud_ok);
     if (!cloud_ok) {
       note("PWSTEAM play canceled app=%u reason=cloud-gate mode=online", game.app);
@@ -1980,7 +1991,7 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     }
     trace_note("PWSTEAM play online host ready app=%u", game.app);
     const auto outcome = LaunchAndWait(shell, game, with_arguments(entry), false);
-    AfterPlay(shell, game, root, record, outcome);
+    AfterPlay(shell, game, root, record, outcome, allow_post_play_sync);
     return outcome.ended;
   }
   RemoveLegacySteamDll(root);  // another mode: the copy Online made goes
@@ -1999,7 +2010,8 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
   // whether Play starts the executable chosen on the page (EXECUTABLE) or Steam's entry
   note("PWSTEAM play entry app=%u chosen=%d chosen_missing=%d coldclient=%d", game.app, entry.chosen, entry.chosen_missing,
        full_emulation);
-  if (!SyncCloudGame(shell, game, true, false)) {
+  bool allow_post_play_sync = false;
+  if (!SyncCloudGame(shell, game, true, false, true, &allow_post_play_sync)) {
     note("PWSTEAM play canceled app=%u reason=cloud-gate", game.app);
     return false;
   }
@@ -2009,7 +2021,7 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
       return false;
     }
     const auto outcome = LaunchAndWait(shell, game, with_arguments(entry));
-    AfterPlay(shell, game, root, record, outcome);
+    AfterPlay(shell, game, root, record, outcome, allow_post_play_sync);
     return outcome.ended;
   }
   orbisdesk::LaunchEntry loader;
@@ -2019,7 +2031,7 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     return false;
   }
   const auto outcome = LaunchAndWait(shell, game, loader);
-  AfterPlay(shell, game, root, record, outcome);
+  AfterPlay(shell, game, root, record, outcome, allow_post_play_sync);
   return outcome.ended;
 }
 

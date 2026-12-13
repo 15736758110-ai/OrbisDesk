@@ -1211,11 +1211,11 @@ text=text[:overrides]+'"dxgi"="native,builtin"\n'+text[overrides:]
 # its default list (pulse, alsa, oss, coreaudio) has none that exists here.
 if '[Software\\\\Wine\\\\Drivers]' in text:raise SystemExit('user.reg: unexpected Drivers key')
 text+='\n[Software\\\\Wine\\\\Drivers] 1793390636\n#time=1dd68a9cb52bf36\n"Audio"="ps4"\n'
-# DMC HD Collection (05.54): the PS4 runtime ships the FFmpeg-backed winedmo ASF reader, not Wine's
-# GStreamer byte-stream handler. A fresh prefix must therefore route ASF files to winedmo even when
-# no per-title setting exists; otherwise MFCreateSourceReaderFromURL selects an unavailable GStreamer
-# handler and DMC dereferences a null source reader. Existing prefixes receive this build-owned key
-# through upload-hardware.py's normal user.reg merge.
+# The PS4 runtime ships FFmpeg-backed winedmo readers for ASF/WMV and MP4/H.264, not Wine's
+# GStreamer byte-stream handler. A fresh prefix must therefore route these formats to winedmo even
+# when no per-title setting exists; otherwise MFCreateSourceReaderFromURL selects an unavailable
+# GStreamer handler. Existing prefixes receive this build-owned key through upload-hardware.py's
+# normal user.reg merge.
 if '[Software\\\\Wine\\\\MediaFoundation]' in text:
     raise SystemExit('user.reg: unexpected MediaFoundation key')
 text+='\n[Software\\\\Wine\\\\MediaFoundation] 1793390636\n#time=1dd68a9cb52bf36\n"DisableGstByteStreamHandler"=dword:00000001\n'
