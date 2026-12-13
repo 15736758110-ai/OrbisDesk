@@ -8,7 +8,9 @@
 // games then join the library under Library > GOG, with their GOG covers. A game's page installs it into its own GOG
 // Games folder on the chosen drive (native/gog/gog_install.h), as a download under Downloads; once installed, the page
 // plays it: the program of the game's primary play task, after the registry values its install scripts set (applied
-// once, through the registry seed Play already uses for imported games).
+// once, through the registry seed Play already uses for imported games). When GOG has another build, or the account
+// owns other DLC, the page updates the game: only the files that changed are downloaded, beside it, and put in place
+// once it isn't running.
 //
 // The account itself (native/gog/gog_account.cpp) works on its own thread; the shell only reads its View() between
 // screens (TakeGog) and joins its games to the library there, where nothing holds a reference into the list.
@@ -646,6 +648,10 @@ bool GogPlay(Shell& shell, const Game& game) {
     StorageMessage("PLAY\n" + game.name + "\nTHE GAME IS NOT ON A DRIVE THAT IS CONNECTED NOW.");
     return false;
   }
+  if (og::PendingUpdate(root) == og::UpdateStep::kApplying) {  // its files are half the old build's, half the new's
+    StorageMessage("PLAY\n" + game.name + "\nAN UPDATE IS BEING PUT IN PLACE. FINISH UPDATE ON THE GAME'S PAGE FIRST.");
+    return false;
+  }
   const GogProgram program = GogLaunchProgram(root, *record);
   if (program.exe.empty() || !orbisdesk::PathExists(root + "/" + program.exe)) {
     note("PWGOG play no_program record_exe=%d chosen_missing=%d", !record->launch_exe.empty(), program.chosen_missing);
@@ -687,6 +693,77 @@ bool GogPlay(Shell& shell, const Game& game) {
   note("PWGOG play end started=%d ended=%d seconds=%lld state=%d value=%u", outcome.started, outcome.ended,
        static_cast<long long>(outcome.seconds), outcome.state, outcome.value);
   return outcome.ended;
+}
+
+// ---- updates: native/gog/gog_install.h's RunUpdate ----
+
+// Updates the installed game at `root` to GOG's live build, as a download: only the files that changed are downloaded
+// beside the game, then put in place once it isn't running (PLAY marks the game it runs). Started again it carries on:
+// a stopped staging keeps what it got, and files left half put in place are finished first, without the network.
+void StartGogUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage, const std::string& root) {
+  if (!GogCanDownload(game)) return;
+  download = std::make_unique<Download>();
+  Download* d = download.get();
+  d->gog = true;
+  d->gog_update = true;
+  d->app = game.app;
+  d->name = game.name;
+  d->root = root;
+  d->storage = storage;
+  d->drive = DriveShort(storage);
+  std::string windows_root = orbisdesk::StorageWindowsPath(root, "");
+  while (!windows_root.empty() && windows_root.back() == '\\') windows_root.pop_back();
+  const std::string ca = shell.context.ca, title = game.name;
+  const std::uint32_t app = game.app;
+  d->work = [d, root, windows_root, title, ca, app] {
+    og::InstallHooks hooks;
+    hooks.make_transport = [ca] { return playden::gog::ClientTransport(ca); };
+    hooks.free_bytes = [](const std::string& path) -> std::uint64_t {
+      const auto free = orbisdesk::MeasureFreeSpace(path);
+      return free.ok ? free.bytes : std::numeric_limits<std::uint64_t>::max();
+    };
+    hooks.log = [](const std::string& line) { note("%s", line.c_str()); };
+    hooks.parallel = GogDownloadWorkers();
+    d->progress.phase = 0;
+    const auto outcome = og::RunUpdate(
+        *gog_account, root, windows_root, hooks, d->cancel,
+        [d](std::uint64_t done, std::uint64_t total) {
+          d->progress.total_bytes = total;
+          d->progress.done_bytes = done;
+          d->progress.fetched_bytes = done;
+          d->progress.phase = 1;
+        },
+        [app] { return gog_playing_app.load() != app; });
+    using E = og::InstallOutcome::Error;
+    d->result.ok = outcome.error == E::kNone;
+    d->result.canceled = outcome.error == E::kCanceled && !outcome.waiting_for_game;
+    d->result.failure = outcome.waiting_for_game ? "the game is running" : og::InstallErrorText(outcome.error);
+    // the scripts ran again on the new files: their registry values are applied again on the next start
+    if (d->result.ok && outcome.record.registry_values)
+      note("PWGOG update registry_seed armed=%d", orbisdesk::SetRegistrySeedState(root, "pending"));
+    if (d->result.ok)
+      d->page = "UPDATED\n" + Upper(title) + "\nTHE GAME IS NOW AT BUILD " + outcome.record.build_id + " (" +
+                std::to_string(outcome.staged_files) + " FILES DOWNLOADED, " + std::to_string(outcome.deleted) +
+                " REMOVED).";
+    else if (outcome.waiting_for_game)
+      d->page = "UPDATE READY\n" + Upper(title) +
+                "\nTHE GAME WAS RUNNING. FINISH UPDATE ON ITS PAGE PUTS THE NEW FILES IN PLACE, WITHOUT DOWNLOADING AGAIN.";
+    else if (!d->result.canceled)
+      d->page = "NOT UPDATED\n" + Upper(title) + "\n" + Upper(d->result.failure) +
+                " THE GAME STAYS AS IT WAS; UPDATE GOES ON FROM WHAT WAS DOWNLOADED.";
+    d->done = true;
+    steam_ui_poke();
+  };
+  pthread_attr_t attributes;
+  pthread_attr_init(&attributes);
+  pthread_attr_setstacksize(&attributes, 2 << 20);  // as StartGogInstall's
+  d->threaded = pthread_create(&d->runner, &attributes, DownloadThread, d) == 0;
+  pthread_attr_destroy(&attributes);
+  note("PWGOG update queued threaded=%d step=%s", d->threaded, og::UpdateStepName(og::PendingUpdate(root)));
+  if (!d->threaded) {
+    d->result.failure = "the download thread could not be started";
+    d->done = true;
+  }
 }
 
 // ---- a GOG game's details for its page ----
@@ -793,9 +870,17 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
     download->Sample();
     const int permille = download->Permille();
     view.progress = permille;
-    view.status = download->cancel.load() ? "STOPPING..." : "DOWNLOADING \xc2\xb7 " + Percent(permille);
-    add("STOP DOWNLOAD", download->cancel.load());
+    view.status = download->cancel.load() ? "STOPPING..."
+                  : (download->gog_update ? "UPDATING \xc2\xb7 " : "DOWNLOADING \xc2\xb7 ") + Percent(permille);
+    add(download->gog_update ? "STOP UPDATE" : "STOP DOWNLOAD", download->cancel.load());
     add("BACK");
+    if (download->gog_update) {
+      view.facts = {{"UPDATE TO", sized ? "Build " + details.build_id : checking},
+                    {"LOCATION", orbisdesk::StorageWindowsPath(download->root, "")}};
+      view.note = "Only the files that changed are downloaded, beside the game; it stays playable until they go in "
+                  "place. Stopping keeps what was downloaded.";
+      return view;
+    }
     view.facts = {{"DOWNLOAD SIZE", sized ? Size(details.download_bytes) : checking},
                   {"INSTALL SIZE", sized ? Size(details.install_bytes) : checking},
                   {"INSTALL TO", orbisdesk::StorageWindowsPath(download->root, "")}};
@@ -810,8 +895,29 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
     view.state = bp::kInstalled;
     view.status = "INSTALLED ON " + Upper(info.drive_name.empty() ? "this console" : info.drive_name);
     view.cross_hint = true;
-    add("PLAY", !record);
-    if (record) add("EXECUTABLE");
+    const auto pending = root.empty() ? og::UpdateStep::kNone : og::PendingUpdate(root);
+    const bool newer =
+        record && sized && og::UpdateAvailable(*record, details.build_id, details.generation, details.product_ids);
+    if (pending == og::UpdateStep::kApplying) {
+      view.status += "  \xc2\xb7  UPDATE HALF IN PLACE";
+      add("FINISH UPDATE");
+      add("PLAY", true);
+    } else if (pending == og::UpdateStep::kReady) {
+      view.status += "  \xc2\xb7  UPDATE READY";
+      add("PLAY", !record);
+      add("FINISH UPDATE");
+      add("DISCARD UPDATE");
+    } else if (pending == og::UpdateStep::kStaging) {
+      view.status += "  \xc2\xb7  UPDATE STOPPED";
+      add("PLAY", !record);
+      add("GO ON UPDATING");
+      add("DISCARD UPDATE");
+    } else {
+      if (newer) view.status += "  \xc2\xb7  UPDATE AVAILABLE";
+      add("PLAY", !record);
+      if (newer) add("UPDATE");
+    }
+    if (record && pending != og::UpdateStep::kApplying) add("EXECUTABLE");
     add("UNINSTALL");
     add("BACK");
     view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
@@ -821,13 +927,36 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
     if (record) {
       view.facts.push_back({"STARTS", program.exe.empty() ? std::string("GOG names no program")
                                                           : program.exe + (program.chosen ? "  \xc2\xb7  CHOSEN" : "")});
-      view.facts.push_back({"VERSION", "Build " + record->build_id + (record->generation == 1 ? "  \xc2\xb7  older GOG build" : "")});
-      if (record->products.size() > 1)
-        view.facts.push_back({"DLC", std::to_string(record->products.size() - 1) + " installed"});
+      view.facts.push_back({"VERSION", "Build " + record->build_id +
+                                           (record->generation == 1 ? "  \xc2\xb7  older GOG build" : "") +
+                                           (sized && details.build_id != record->build_id
+                                                ? "  \xc2\xb7  GOG HAS " + details.build_id
+                                                : std::string())});
+      const std::size_t owned = sized && details.products ? details.products - 1 : 0;
+      if (record->products.size() > 1 || owned)
+        view.facts.push_back({"DLC", std::to_string(record->products.size() - 1) + " installed" +
+                                         (sized && owned != record->products.size() - 1
+                                              ? "  \xc2\xb7  " + std::to_string(owned) + " owned"
+                                              : std::string())});
       if (record->registry_values)
         view.facts.push_back({"REGISTRY", std::to_string(record->registry_values) + " values  \xc2\xb7  " +
                                               (RegistrySeedArmed(root) ? "set at the next start" : "set")});
-      if (program.chosen_missing) {
+      if (pending == og::UpdateStep::kApplying) {
+        view.note = "An update was stopped while its files were going in place. Finish update completes it from what "
+                    "was downloaded, without the network; the game can't be played until then.";
+        view.note_warn = true;
+      } else if (pending == og::UpdateStep::kReady) {
+        view.note = "The update is downloaded. Finish update puts its files in place, without downloading again; "
+                    "discard update deletes it. The game stays as it is meanwhile.";
+      } else if (pending == og::UpdateStep::kStaging) {
+        view.note = "An update was stopped. Go on updating downloads only what is still missing; discard update deletes "
+                    "what it downloaded. The game stays as it is meanwhile.";
+      } else if (newer) {
+        view.note = std::string(details.build_id != record->build_id ? "GOG has a newer build"
+                                                                     : "Your GOG DLC changed") +
+                    ". Update downloads only the files that changed, beside the game, and puts them in place once the "
+                    "game isn't running.";
+      } else if (program.chosen_missing) {
         view.note = "The program chosen with EXECUTABLE is not in the game's folder any more, so Play starts GOG's, " +
                     Basename(program.exe) + ". EXECUTABLE chooses another one.";
         view.note_warn = true;
@@ -995,7 +1124,8 @@ void GogExecutableScreen(Shell& shell, const Game& game, const std::string& root
   }
 }
 
-// A GOG game's page: play it, install it, follow or stop its download, go on with a stopped one, or uninstall it.
+// A GOG game's page: play it, install it, follow or stop its download, go on with a stopped one, update it, or
+// uninstall it.
 void GogGameScreen(Shell& shell, const Game& game) {
   int focus = 0;
   bool ask_again = true;  // a failed answer is asked again once, as the page opens
@@ -1035,7 +1165,22 @@ void GogGameScreen(Shell& shell, const Game& game) {
       } else if (action == "GO ON") {
         GogResume(shell, game);
         if (DownloadingApp(game.app)) return;
-      } else if (action == "STOP DOWNLOAD") {
+      } else if (action == "UPDATE" || action == "GO ON UPDATING" || action == "FINISH UPDATE") {
+        orbisdesk::GameStorage storage;
+        const std::string root = GogFindRoot(shell, game, true, &storage);
+        if (!root.empty()) StartGogUpdate(shell, game, storage, root);
+        if (DownloadingApp(game.app)) return;  // under Downloads now
+      } else if (action == "DISCARD UPDATE") {
+        const std::string root = GogFindRoot(shell, game, true, nullptr);
+        std::string failure;
+        if (!root.empty() &&
+            Confirm("GOG", "Discard the update of " + game.name + "?",
+                    "What the update downloaded is deleted. The game stays at the build it has.", "DISCARD", "KEEP IT",
+                    true, 1) &&
+            !og::DiscardUpdate(root, &failure))
+          StorageMessage("GOG\n" + game.name + "\n" + Upper(failure));
+        note("PWGOG update discard ok=%d", failure.empty());
+      } else if (action == "STOP DOWNLOAD" || action == "STOP UPDATE") {
         if (DownloadingApp(game.app)) download->cancel = true;
         return;
       } else if (action == "EXECUTABLE") {

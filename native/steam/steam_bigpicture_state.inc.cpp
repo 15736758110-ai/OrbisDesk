@@ -133,6 +133,7 @@ struct Download {
   bool epic_update = false;  // an Epic game's update (StartEpicUpdate), not its install
   // a GOG game (native/gog/gog_ui.inc.cpp, StartGogInstall): as an Epic game's
   bool gog = false;
+  bool gog_update = false;  // a GOG game's update (StartGogUpdate), not its install
   std::uint32_t app = 0;
   std::string name, root, drive;
   orbisdesk::GameStorage storage;
