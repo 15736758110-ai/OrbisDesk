@@ -566,7 +566,7 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
   p.Text(96, 166, 38, kInk, "DOWNLOADS");
   p.Text(98, 216, 16, kDim, view.subtitle);
   p.Wrap(98, 282, 360, 17, 25, kDim,
-         "Add games to the queue. Steam downloads them one at a time while the desktop and a running game keep working.", 5);
+         "Add games to the queue. They download one at a time while the desktop and a running game keep working.", 5);
   p.Panel(510, 180, 1304, 740);
   int row = 0;
   float y = 222;

@@ -438,6 +438,11 @@ bool GogCanDownload(const Game& game) {
 
 bool GogDetailsFor(Shell& shell, const Game& game, bool again, og::GameDetails* out);  // below, with the page
 
+// The drive picker shows each drive's GOG folder, not its Steam one
+const StoreFolder kGogFolder{og::kExternalGogGames, [](const orbisdesk::GameStorage& storage) {
+                               return og::GogGamesDir(storage.external ? storage.mount : std::string());
+                             }};
+
 // The download queue, as an Epic game joins it (EpicQueue): every question asked now, its turn starts it without
 // asking anything (GogRunQueued).
 void GogQueue(Shell& shell, const Game& game) {
@@ -452,7 +457,7 @@ void GogQueue(Shell& shell, const Game& game) {
   if (!stopped) {
     bool make_default = false;
     if (!DefaultInstallStorage(&storage) &&
-        !ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, 0, true, &make_default))
+        !ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, 0, true, &make_default, &kGogFolder))
       return;
     if (make_default) SaveDefaultStorageId(storage.id);
     root = GogRootOn(storage, game.gog_id);
@@ -525,7 +530,7 @@ void GogInstall(Shell& shell, const Game& game) {
   orbisdesk::GameStorage storage;
   const bool preset = DefaultInstallStorage(&storage);
   bool make_default = false;
-  if (!preset && !ChooseStorage("INSTALL\n" + game.name, "", &storage, 0, true, &make_default)) return;
+  if (!preset && !ChooseStorage("INSTALL\n" + game.name, "", &storage, 0, true, &make_default, &kGogFolder)) return;
   if (make_default) SaveDefaultStorageId(storage.id);
   note("PWGOG install chosen default_used=%d external=%d", preset, storage.external);
   StartGogInstall(shell, game, storage, GogRootOn(storage, game.gog_id));
