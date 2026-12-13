@@ -117,6 +117,7 @@ GameDetails FetchGameDetails(Account& account, std::uint64_t product_id, const s
       details.build_id = header->build_id;
       details.language = header->language;
       details.products = header->products.size();
+      details.product_ids = header->products;
     }
   }
   note("details product=" + std::to_string(product_id) + " result=" + GameDetailsName(details.status) +

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The GOG account worker and installer glue (native/gog) against a fake GOG: Playden's stub transport and CDN
 // (tests/gog, synthetic data only). Signs in with a code, reads the library, installs a gen 2 build (its info file, a
-// registry script, a stop and a resume) and a gen 1 build, and checks no token reaches a log line. Run by
-// tests/test_gog_host.py.
+// registry script, a stop and a resume) and a gen 1 build, updates an installed game to a second build (stopped and
+// resumed, waiting for the game, put in place offline, with a DLC bought since), discards an update, updates a gen 1
+// build, and checks no token reaches a log line. Run by tests/test_gog_host.py.
 
 #include "gog/gog_cdn_stub.h"
 #include "gog/gog_synthetic_game.h"
@@ -12,6 +13,9 @@
 #include "gog_details.h"
 #include "gog_install.h"
 #include "gog_library.h"
+#include "gog/installer.h"
+#include "gog/plan_file.h"
+#include "installs/install_record.h"
 
 #include <sys/stat.h>
 
@@ -20,7 +24,9 @@
 #include <cinttypes>
 #include <cstdio>
 #include <filesystem>
+#include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -108,6 +114,7 @@ struct World {
   std::atomic<int> chunks{0};
   std::atomic<int> stop_after{-1};  // chunk requests past it fail as canceled once `cancel` is set
   std::atomic<bool> cancel{false};
+  std::atomic<bool> offline{false};  // every content request fails as if GOG couldn't be reached
 
   explicit World(const char* name) {
     base = g_scratch / name;
@@ -155,6 +162,7 @@ struct World {
   playden::gog::Transport Content() {
     auto inner = cdn.Transport();
     return [this, inner](const HttpRequest& request, const std::atomic<bool>& stop) mutable {
+      if (offline) return Failure(playden::steam::HttpError::kConnectionFailed);
       if (request.url.find("/content-system/v2/store/") != std::string::npos) {
         const int n = chunks++;
         if (stop_after >= 0 && n >= stop_after) {
@@ -179,6 +187,27 @@ struct World {
     hooks.unix_seconds = [] { return std::int64_t{1900000000}; };
     hooks.parallel = 4;
     return og::RunInstall(*account, job, hooks, stop);
+  }
+  og::UpdateOutcome Update(const fs::path& root, const std::atomic<bool>& stop, bool game_running = false) {
+    og::InstallHooks hooks;
+    hooks.make_transport = [this] { return Content(); };
+    hooks.free_bytes = [](const std::string&) { return std::uint64_t{1} << 40; };
+    hooks.log = [this](const std::string& line) { Log(line); };
+    hooks.unix_seconds = [] { return std::int64_t{1900000100}; };
+    hooks.parallel = 4;
+    return og::RunUpdate(*account, root.string(), "D:\\GOG Games\\1900000001", hooks, stop, {},
+                         [game_running] { return !game_running; });
+  }
+  og::GameDetails Details() {
+    const std::atomic<bool> no_cancel{false};
+    return og::FetchGameDetails(*account, kBase, "english", (base / "measure").string(), [this] { return Content(); },
+                                no_cancel, [this](const std::string& line) { Log(line); });
+  }
+  bool Logged(const std::string& start) {
+    std::lock_guard<std::mutex> lock(log_mutex);
+    for (const auto& line : logs)
+      if (line.rfind(start, 0) == 0) return true;
+    return false;
   }
   void NoSecretsLogged() {
     std::lock_guard<std::mutex> lock(log_mutex);
@@ -295,6 +324,256 @@ void Gen1Installs() {
   world.NoSecretsLogged();
 }
 
+// ---- Updates ----
+
+const std::string kDataB = RandomBytes(4 * 64 * 1024 + 77, 31);
+const std::string kNewFile = RandomBytes(6 * 64 * 1024 + 5, 32);
+const std::string kDlcFile = RandomBytes(70 * 1024, 33);
+const std::string kDataC = RandomBytes(2 * 64 * 1024 + 3, 34);
+constexpr char kBuildB[] = "1000000000000000202";
+constexpr char kBuildC[] = "1000000000000000303";
+
+// A's info file with another program: the record takes B's.
+std::string InfoB() {
+  std::string info = ReadFile(g_fixtures + "/goggame-1900000001.info");
+  const auto at = info.find("SyntheticLauncher.exe");
+  CHECK(at != std::string::npos);
+  return info.replace(at, std::string("SyntheticLauncher.exe").size(), "bin/SyntheticLauncherB.exe");
+}
+
+// B against A: bin/Game.exe and data/big.pak the same, data/level.dat changed, Music/theme.ogg dropped, data/new.dat
+// added, a new info file; and the DLC (owned since A was installed) brings dlc/extra.dat.
+Game SyntheticGameB() {
+  Game game = SyntheticGame();
+  game.build_id = kBuildB;
+  auto& files = game.depots[0].files;
+  files[1].bytes = kDataB;
+  files[1].pieces = {64 * 1024, 64 * 1024, 64 * 1024, 64 * 1024, 77};
+  files.erase(files.begin() + 2);  // Music/theme.ogg
+  files.push_back({"DepotFile", "data\\new.dat", kNewFile, {64 * 1024, 64 * 1024, 64 * 1024, 64 * 1024, 64 * 1024, 64 * 1024, 5}});
+  game.depots[1].files[0].bytes = InfoB();
+  GameDepot dlc;
+  dlc.product = kDlc;
+  dlc.files.push_back({"DepotFile", "dlc\\extra.dat", kDlcFile});
+  game.depots.push_back(dlc);
+  return game;
+}
+
+// C against B: only data/level.dat changes again.
+Game SyntheticGameC() {
+  Game game = SyntheticGameB();
+  game.build_id = kBuildC;
+  game.depots[0].files[1].bytes = kDataC;
+  game.depots[0].files[1].pieces = {64 * 1024, 64 * 1024, 3};
+  return game;
+}
+
+// The chunks of `paths` in `published`, by compressed MD5.
+std::set<std::string> ChunksOf(const Published& published, const std::vector<std::string>& paths) {
+  std::set<std::string> out;
+  for (const auto& path : paths)
+    for (const auto& chunk : published.chunks.at(path)) out.insert(chunk.compressed_md5);
+  return out;
+}
+
+void CheckA(const fs::path& root) {
+  CheckGen2Files(root);
+  CHECK(!fs::exists(root / "data/new.dat") && !fs::exists(root / "dlc"));
+  const auto record = og::ReadInstallRecord(root.string());
+  CHECK(record && record->build_id == "1000000000000000101" && record->launch_exe == "SyntheticLauncher.exe");
+  CHECK((record->products == std::vector<std::uint64_t>{kBase}));
+}
+
+void CheckB(const fs::path& root) {
+  CHECK(Text(root / "bin/Game.exe") == kExe && Text(root / "data/big.pak") == kBig);
+  CHECK(Text(root / "data/level.dat") == kDataB && Text(root / "data/new.dat") == kNewFile);
+  CHECK(Text(root / "dlc/extra.dat") == kDlcFile && Text(root / "goggame-1900000001.info") == InfoB());
+  CHECK(!fs::exists(root / "Music"));  // the dropped file, and the folder it left empty
+  CHECK(!fs::exists(root / ".playden-update"));
+  CHECK(og::PendingUpdate(root.string()) == og::UpdateStep::kNone);
+  const auto listed = Text(root / ".playden-files");
+  CHECK(listed.find("f\tdata/new.dat\n") != std::string::npos && listed.find("Music") == std::string::npos);
+  const auto header = playden::gog::ReadPlanHeader((root / playden::gog::kPlanPath).string());
+  CHECK(header && header->build_id == kBuildB);
+  const auto record = og::ReadInstallRecord(root.string());
+  CHECK(record && record->build_id == kBuildB && record->generation == 2 && record->language == "en-US");
+  CHECK((record->products == std::vector<std::uint64_t>{kBase, kDlc}));
+  CHECK(record->launch_exe == "bin/SyntheticLauncherB.exe" && record->title == "Synthetic Game");
+  CHECK(record->install_bytes == kExe.size() + kDataB.size() + kBig.size() + kNewFile.size() + kDlcFile.size() +
+                                     InfoB().size() + kScript.size());
+  CHECK(record->installed_at == 1900000100);
+  // The script ran again on the new files: the seed still holds its values.
+  CHECK(record->registry_values == 2 && Text(root / "registry.seed").find("\"Volume\"=dword:16") != std::string::npos);
+}
+
+// An installed game, then a second build with a DLC bought since: the page sees the update, a stopped staging goes on
+// from what it had, the staged update waits while the game runs (nothing changes), then goes in place with no network.
+// A third build's staging is discarded, then staged again and finished after its files were half put in place.
+void Gen2Updates() {
+  World world("update");
+  world.SignIn();
+  Publish(world.cdn, SyntheticGame());
+  const fs::path root = world.base / "games/1900000001";
+  const std::atomic<bool> no_cancel{false};
+  CHECK(world.Install(root, no_cancel).error == og::InstallOutcome::Error::kNone);
+  CheckA(root);
+  {
+    const auto details = world.Details();
+    CHECK(details.status == og::GameDetails::Status::kOk);
+    CHECK(!og::UpdateAvailable(*og::ReadInstallRecord(root.string()), details.build_id, details.generation,
+                               details.product_ids));
+  }
+  CHECK(og::PendingUpdate(root.string()) == og::UpdateStep::kNone);
+
+  // B is published and the DLC is owned now: the page offers the update.
+  const auto published = Publish(world.cdn, SyntheticGameB());
+  world.cdn.SetOwned("{\"owned\":[1900000001,1900000002]}");
+  {
+    const auto details = world.Details();
+    CHECK(details.status == og::GameDetails::Status::kOk && details.build_id == kBuildB);
+    CHECK((details.product_ids == std::vector<std::uint64_t>{kBase, kDlc}));
+    CHECK(og::UpdateAvailable(*og::ReadInstallRecord(root.string()), details.build_id, details.generation,
+                              details.product_ids));
+  }
+  // The same build with a DLC bought since is an update too; the same build and DLC isn't.
+  {
+    auto record = *og::ReadInstallRecord(root.string());
+    CHECK(og::UpdateAvailable(record, record.build_id, record.generation, {kBase, kDlc}));
+    CHECK(!og::UpdateAvailable(record, record.build_id, record.generation, {kBase}));
+  }
+  const auto changed = ChunksOf(published, {"data\\level.dat", "data\\new.dat", "dlc\\extra.dat",
+                                            "goggame-1900000001.info"});
+  world.cdn.ClearRequests();
+
+  // Stopped while staging: the game stays as A, the update waits to go on.
+  world.chunks = 0;
+  world.stop_after = 6;
+  const auto stopped = world.Update(root, world.cancel);
+  CHECK(stopped.error == og::InstallOutcome::Error::kCanceled && !stopped.waiting_for_game);
+  CHECK(og::PendingUpdate(root.string()) == og::UpdateStep::kStaging);
+  CheckA(root);
+  CHECK(fs::exists(root / "Music/theme.ogg"));
+
+  // Going on while the game runs: everything staged, nothing put in place, fewer chunks than all the changed ones.
+  world.stop_after = -1;
+  world.cancel = false;
+  world.chunks = 0;
+  const auto waiting = world.Update(root, world.cancel, /*game_running=*/true);
+  CHECK(waiting.error == og::InstallOutcome::Error::kCanceled && waiting.waiting_for_game);
+  CHECK(waiting.removed_files == 1);  // Music/theme.ogg
+  CHECK(world.chunks.load() > 0 && world.chunks.load() < static_cast<int>(changed.size()));
+  CHECK(og::PendingUpdate(root.string()) == og::UpdateStep::kReady);
+  CheckA(root);
+  // Only the changed files' chunks were fetched (one the stop caught in flight is fetched again).
+  std::map<std::string, int> fetched;
+  for (const auto& request : world.cdn.requests())
+    if (request.kind == Kind::kChunk) {
+      if (!changed.count(request.hash)) {
+        std::fprintf(stderr, "update fetched an unchanged chunk\n");
+        std::exit(1);
+      }
+      ++fetched[request.hash];
+    }
+  CHECK(fetched.size() == changed.size());
+
+  // The game closed: put in place with no network and no session needed.
+  world.offline = true;
+  const auto applied = world.Update(root, no_cancel);
+  world.offline = false;
+  if (applied.error != og::InstallOutcome::Error::kNone)
+    std::fprintf(stderr, "update: %s\n", og::InstallErrorName(applied.error));
+  CHECK(applied.error == og::InstallOutcome::Error::kNone && !applied.waiting_for_game);
+  CHECK(applied.replaced == 4 && applied.deleted == 1 && applied.record.build_id == kBuildB);
+  CheckB(root);
+  CHECK(world.Logged("PWGOG update step=stage result=ready"));
+  CHECK(world.Logged("PWGOG update step=apply result=ok replaced=4 deleted=1"));
+  {
+    const auto details = world.Details();
+    CHECK(!og::UpdateAvailable(*og::ReadInstallRecord(root.string()), details.build_id, details.generation,
+                               details.product_ids));
+  }
+
+  // C: a staging stopped at once, then discarded: the game stays as B.
+  Publish(world.cdn, SyntheticGameC());
+  world.stop_after = 0;
+  world.chunks = 0;
+  CHECK(world.Update(root, world.cancel).error == og::InstallOutcome::Error::kCanceled);
+  CHECK(og::PendingUpdate(root.string()) == og::UpdateStep::kStaging);
+  std::string failure;
+  CHECK(og::DiscardUpdate(root.string(), &failure) && failure.empty());
+  CHECK(og::PendingUpdate(root.string()) == og::UpdateStep::kNone && !fs::exists(root / ".playden-update"));
+  CheckB(root);
+
+  // C staged in full while the game runs, then stopped as its files go in place: no discard then, and Play would be
+  // refused (PendingUpdate kApplying); the next run finishes it, offline too.
+  world.stop_after = -1;
+  world.cancel = false;
+  const auto ready = world.Update(root, world.cancel, /*game_running=*/true);
+  CHECK(ready.waiting_for_game && og::PendingUpdate(root.string()) == og::UpdateStep::kReady);
+  {
+    auto state = playden::installs::ReadUpdateState(root.string());
+    CHECK(state && state->phase == playden::installs::UpdatePhase::kStaging);
+    state->phase = playden::installs::UpdatePhase::kReplacing;
+    std::FILE* file = std::fopen((root / ".playden-update/update.json").string().c_str(), "wb");
+    CHECK(file);
+    const auto text = playden::installs::FormatUpdateState(*state);
+    CHECK(std::fwrite(text.data(), 1, text.size(), file) == text.size());
+    std::fclose(file);
+  }
+  CHECK(og::PendingUpdate(root.string()) == og::UpdateStep::kApplying);
+  CHECK(!og::DiscardUpdate(root.string(), &failure) && !failure.empty());
+  // still running: it waits, nothing changes
+  const auto held = world.Update(root, no_cancel, /*game_running=*/true);
+  CHECK(held.waiting_for_game && Text(root / "data/level.dat") == kDataB);
+  world.offline = true;
+  const auto finished = world.Update(root, no_cancel);
+  world.offline = false;
+  CHECK(finished.error == og::InstallOutcome::Error::kNone && finished.replaced == 1 && finished.deleted == 0);
+  CHECK(Text(root / "data/level.dat") == kDataC && Text(root / "data/new.dat") == kNewFile);
+  const auto record = og::ReadInstallRecord(root.string());
+  CHECK(record && record->build_id == kBuildC && !fs::exists(root / ".playden-update"));
+  world.NoSecretsLogged();
+}
+
+// A gen 1 build updated to another gen 1 build: byte ranges of the changed file only, the dropped file deleted.
+void Gen1Updates() {
+  World world("gen1update");
+  world.SignIn();
+  const auto build = [](const std::string& id, std::uint64_t timestamp, bool b) {
+    GameV1 game;
+    game.build_id = id;
+    game.timestamp = timestamp;
+    GameDepotV1 main;
+    main.files.push_back({"bin\\Game.exe", kExe});
+    main.files.push_back({"data\\level.dat", b ? kDataB : kData});
+    if (!b) main.files.push_back({"data\\big.pak", kBig});
+    game.depots.push_back(main);
+    GameDepotV1 english;
+    english.languages = {"English"};
+    english.files.push_back({"goggame-1900000001.info", ReadFile(g_fixtures + "/goggame-1900000001.info")});
+    game.depots.push_back(english);
+    return game;
+  };
+  PublishV1(world.cdn, build("15751", kTimestampV1, false));
+  const fs::path root = world.base / "games/1900000001";
+  const std::atomic<bool> no_cancel{false};
+  CHECK(world.Install(root, no_cancel).error == og::InstallOutcome::Error::kNone);
+  PublishV1(world.cdn, build("15752", kTimestampV1 + 1, true));
+  world.cdn.ClearRequests();
+  const auto updated = world.Update(root, no_cancel);
+  if (updated.error != og::InstallOutcome::Error::kNone)
+    std::fprintf(stderr, "gen 1 update: %s\n", og::InstallErrorName(updated.error));
+  CHECK(updated.error == og::InstallOutcome::Error::kNone && updated.replaced == 1 && updated.deleted == 1);
+  CHECK(Text(root / "bin/Game.exe") == kExe && Text(root / "data/level.dat") == kDataB);
+  CHECK(!fs::exists(root / "data/big.pak") && !fs::exists(root / ".playden-update"));
+  // only level.dat's bytes came down: far less than the game
+  CHECK(world.cdn.Sent(Kind::kRange) < kExe.size() + kDataB.size());
+  const auto record = og::ReadInstallRecord(root.string());
+  CHECK(record && record->generation == 1 && record->build_id == "15752");
+  CHECK(record->launch_exe == "SyntheticLauncher.exe");
+  world.NoSecretsLogged();
+}
+
 // The library file and install record read back what was written; garbage reads as nothing.
 void RecordsRoundTrip() {
   og::LibraryGame game;
@@ -327,6 +606,8 @@ int main(int argc, char** argv) {
   Gen2Installs();
   Gen2Resumes();
   Gen1Installs();
+  Gen2Updates();
+  Gen1Updates();
   std::printf("gog host: ok\n");
   return 0;
 }

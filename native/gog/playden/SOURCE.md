@@ -32,6 +32,18 @@ last whole block, with the file's own bytes around it read back and written agai
 workers never write the same block at once. The Epic installer follows the same rules
 (`native/epic/playden/epic/installer.cpp`). Keep this change when updating from Playden.
 
+Updates keep OrbisDesk's own install record, `.orbisdesk-gog`, where Playden keeps `.playden-install.json`, as the
+Epic updates do (`native/epic/playden/SOURCE.md`):
+- `gog/installer.h`: `kInstallRecordName` is `.orbisdesk-gog`, so `GogInstaller::Stage` finds the record an update
+  needs;
+- `stores/gog_update.*`: the record is read through `ReadGogUpdateRecord` and named by `kGogGameRecordName`, which
+  `native/gog/gog_install.cpp` defines over OrbisDesk's record, and `DiscardGogUpdate` deletes the work folder itself
+  (Playden calls `steam::DiscardManagedUpdate`, which this Playden copy doesn't build).
+The update's state file and phases are the pinned Playden copy's (`installs/install_record.*`), which the build copies.
+OrbisDesk's update runner (`RunUpdate` in `native/gog/gog_install.cpp`) follows Playden's `GogInstallRunner::Update`
+(`src/stores/gog_install.cpp`, not copied) without its DLC choice: OrbisDesk installs every owned DLC, so an update
+writes no `dlc` sidecar and leaves none out. Keep these changes when updating from Playden.
+
 `web/` is Playden's small HTTP server, its router, its GOG relay (`http`, `router`, `server`, `gog_relay`) and the phone
 page (`web/page/gog.html`). The console serves the page for signing in from a phone (`native/gog/gog_signin.cpp`).
 The wording names the PS4 and OrbisDesk instead of the PS5 and Playden. The page's `@font-face` lines are removed,
@@ -43,5 +55,5 @@ its fixtures, from the same commit. They are synthetic data only, and `tests/gog
 `tools/build-steam-hosted.py` copies this folder and the stand-ins into its Playden build tree and compiles the `.cpp`
 files with the Steam client.
 
-To update them, copy the same files from a newer Playden commit, keep the change above, change the commit above, and run
+To update them, copy the same files from a newer Playden commit, keep the changes above, change the commit above, and run
 `tests/test_gog_host.py`.

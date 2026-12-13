@@ -5,7 +5,6 @@
 #include "gog/path_rules.h"
 #include "gog/plan_file.h"
 #include "installs/install_record.h"
-#include "steam/backend/depot_installer.h"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -329,10 +328,10 @@ bool GogUpdateStaged(const std::string& root) {
   if (!IsDirectory(work) || !IsRegular(Join(work, gog::kUpdateStagedName)) ||
       !IsRegular(Join(work, gog::kUpdateOldName)) || !IsRegular(Join(work, gog::kUpdateFilesName)))
     return false;
-  const auto record = installs::ReadInstallRecord(Join(work, kGogUpdateRecordName));
-  if (!record || !record->gog) return false;
+  const auto record = ReadGogUpdateRecord(Join(work, kGogUpdateRecordName));
+  if (!record) return false;
   const auto header = gog::ReadPlanHeader(gog::UpdateLayout(root).plan);
-  return header && header->build_id == record->gog->build_id && header->generation == record->gog->generation;
+  return header && header->build_id == record->build_id && header->generation == record->generation;
 }
 
 bool GogUpdateFoldersClear(const std::string& root) {
@@ -463,7 +462,7 @@ GogApplyResult ApplyGogUpdate(const std::string& root, const std::atomic<bool>& 
 
   // 4. The install scripts, then the record: it says the game holds the new build.
   if (hooks.after_replace) hooks.after_replace(root);
-  if (!MoveIfPresent(Join(work, kGogUpdateRecordName), Join(root, installs::kInstallRecordName)))
+  if (!MoveIfPresent(Join(work, kGogUpdateRecordName), Join(root, kGogGameRecordName)))
     return fail(Error::kStorage);
   SyncFolder(root);
 
@@ -494,14 +493,26 @@ GogApplyResult ApplyGogUpdate(const std::string& root, const std::atomic<bool>& 
     return fail(Error::kStorage);
   (void)RemoveTree(work);
 
-  const auto record = installs::ReadInstallRecord(Join(root, installs::kInstallRecordName));
+  const auto record = ReadGogUpdateRecord(Join(root, kGogGameRecordName));
   result.install_bytes = record ? record->install_bytes : 0;
   result.error = Error::kNone;
   return result;
 }
 
+// OrbisDesk: the work folder goes here (Playden asks steam::DiscardManagedUpdate, which this copy doesn't build).
 bool DiscardGogUpdate(const std::string& root, std::string* failure) {
-  return steam::DiscardManagedUpdate(root, failure);
+  const auto state = installs::ReadUpdateState(root);
+  if (state && state->phase != installs::UpdatePhase::kStaging) {
+    if (failure) *failure = "The update is being put in place; it has to finish.";
+    return false;
+  }
+  const auto work = Join(root, gog::kUpdateDirName);
+  if (!ValidRoot(root) || !Present(work)) return true;
+  if (!RemoveTree(work)) {
+    if (failure) *failure = "The update's files could not be deleted.";
+    return false;
+  }
+  return true;
 }
 
 }  // namespace playden::stores

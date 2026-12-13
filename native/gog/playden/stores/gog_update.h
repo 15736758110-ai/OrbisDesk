@@ -14,7 +14,7 @@
 //   (the new build's file list), paths (both versions' paths, for an uninstall in between);
 // - staging/<path>: each staged file, at the path the new plan places it; gog-journal: Stage's journal;
 // - gog/: the new build's plan (files), metas (meta/<hash>), depot manifests (manifests/<name>) and redist.list;
-// - record: the new .playden-install.json, written by the runner before the phase leaves staging;
+// - record: the new install record (OrbisDesk's .orbisdesk-gog), written by the runner before the phase leaves staging;
 // - dlc: the DLC the staging was planned without (the runner's sidecar, kGogUpdateDlcName): the excluded GOG IDs, one
 //   decimal per line, sorted; empty for none. Written by the runner right after update.json {staging}, before Stage.
 //
@@ -38,7 +38,7 @@
 // - finishing: gog/files, the metas and manifests (by name: an existing hash name kept, a gen 1 "v1-" manifest
 //   replaced), gog/redist.list and files are
 //   renamed into .playden-gog/ and .playden-files, each only when still there; a leftover .playden-gog/measure/ goes;
-//   `after_replace` runs; record is renamed to .playden-install.json and the folder synced; then the work folder goes:
+//   `after_replace` runs; record is renamed to the game's record and the folder synced; then the work folder goes:
 //   the staged files by the staged list (the console's readdir is unreliable), the journal, gog/, the lists and dlc,
 //   update.json last, then whatever is left of the folder.
 // Cancel stops between files: the phase stays and the next call carries on.
@@ -51,13 +51,24 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 
 namespace playden::stores {
 
-// The work folder's record, renamed over .playden-install.json when the update finishes.
+// The work folder's record, renamed over the game's record when the update finishes.
 inline constexpr char kGogUpdateRecordName[] = "record";
+
+// OrbisDesk: the game's record is OrbisDesk's own (.orbisdesk-gog, native/gog/gog_install.cpp, which defines these),
+// not Playden's .playden-install.json. An update reads only these facts of it.
+struct GogUpdateRecord {
+  std::string build_id;
+  int generation = 0;
+  std::uint64_t install_bytes = 0;
+};
+extern const char kGogGameRecordName[];  // the record's name in the game's folder
+std::optional<GogUpdateRecord> ReadGogUpdateRecord(const std::string& path);
 // The work folder's DLC sidecar: the excluded GOG IDs the staging was planned with (see the top of this file).
 inline constexpr char kGogUpdateDlcName[] = "dlc";
 

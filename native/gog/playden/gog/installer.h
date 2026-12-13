@@ -78,7 +78,8 @@ inline constexpr char kGogDirName[] = ".playden-gog";
 inline constexpr char kPlanPath[] = ".playden-gog/files";
 inline constexpr char kJournalPath[] = ".playden-download/gog-journal";
 // The install record the runner writes (steam::DepotInstaller::kInstallRecord): Stage refuses a folder without one.
-inline constexpr char kInstallRecordName[] = ".playden-install.json";
+// OrbisDesk: its own record, .orbisdesk-gog (native/gog/gog_install.h), not Playden's .playden-install.json.
+inline constexpr char kInstallRecordName[] = ".orbisdesk-gog";
 // An update's work folder's names (the Steam installer's, in .playden-update/).
 inline constexpr char kUpdateStagingName[] = "staging";
 inline constexpr char kUpdateStagedName[] = "staged";
