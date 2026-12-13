@@ -1660,7 +1660,8 @@ bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify
     }
   }
 
-  const auto result = cloud.Apply(shell.session, location, plan, resolution, confirm_account, cancel,
+  const auto apply = [&](const steam::cloud::CloudPlan& run) {
+    return cloud.Apply(shell.session, location, run, resolution, confirm_account, cancel,
                                  [&](std::uint64_t done, std::uint64_t total) {
     bp::MessageView progress;
     progress.label = "STEAM CLOUD";
@@ -1670,9 +1671,53 @@ bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify
     progress.permille = total ? static_cast<int>(std::min<std::uint64_t>(1000, done * 1000 / total)) : 0;
     Present([&](bp::Painter& painter) { bp::DrawMessage(painter, progress); });
   });
-  note("PWSTEAM cloud apply app=%u ok=%d downloaded=%zu uploaded=%zu removed_local=%zu removed_remote=%zu",
-       game.app, result.ok, result.downloaded, result.uploaded, result.removed_local, result.removed_remote);
-  if (!result.detail.empty()) note("PWSTEAM cloud detail app=%u %s", game.app, result.detail.c_str());
+  };
+  const auto log_apply = [&](const steam::cloud::CloudOutcome& outcome) {
+    note("PWSTEAM cloud apply app=%u ok=%d downloaded=%zu uploaded=%zu removed_local=%zu removed_remote=%zu",
+         game.app, outcome.ok, outcome.downloaded, outcome.uploaded, outcome.removed_local, outcome.removed_remote);
+    if (!outcome.detail.empty()) note("PWSTEAM cloud detail app=%u %s", game.app, outcome.detail.c_str());
+  };
+  auto result = apply(plan);
+  log_apply(result);
+  // A Cloud copy that does not match the size and SHA-1 Steam lists for it stops every sync of the game: it can be
+  // neither downloaded nor backed up before an upload replaces it. Once its bytes are kept on this console, and when
+  // this console has its own copy, the player may replace it. Only the files shown are replaced; a retry that finds
+  // another damaged file asks again, and one already confirmed that fails again is an ordinary failure.
+  std::vector<std::string> confirmed;
+  while (!result.ok && !result.damaged_cloud.empty()) {
+    std::string names;
+    bool asked_before = true;
+    for (const auto& name : result.damaged_cloud) {
+      if (std::find(confirmed.begin(), confirmed.end(), name) == confirmed.end()) asked_before = false;
+      const auto slash = name.find_last_of("/\\%");
+      names += (names.empty() ? "" : ", ") + (slash == std::string::npos ? name : name.substr(slash + 1));
+    }
+    if (asked_before) break;
+    note("PWSTEAM cloud damaged app=%u files=%zu", game.app, result.damaged_cloud.size());
+    std::vector<std::string> buttons{"REPLACE WITH THIS CONSOLE'S SAVE"};
+    if (before_play) buttons.push_back("PLAY WITHOUT SYNC");
+    buttons.push_back("CANCEL");
+    const int choice = CloudChoice("STEAM CLOUD SAVE DAMAGED",
+                                   "Steam Cloud's copy of " + names +
+                                       " does not match the checksum Steam recorded for it, so it cannot be downloaded or "
+                                       "backed up. A copy of it was kept on this console.\n\nReplace it with this console's save?",
+                                   buttons);
+    if (choice == 0) {
+      confirmed.insert(confirmed.end(), result.damaged_cloud.begin(), result.damaged_cloud.end());
+      auto replace = plan;
+      replace.replace_damaged = confirmed;
+      note("PWSTEAM cloud damaged app=%u replace=1 files=%zu", game.app, confirmed.size());
+      result = apply(replace);
+      log_apply(result);
+    } else if (before_play && choice == 1) {
+      // as PLAY WITHOUT SYNC everywhere else: no sync after play either (*allow_post_play_sync stays false)
+      note("PWSTEAM cloud damaged app=%u replace=0 play-without-sync=1", game.app);
+      return true;
+    } else {
+      note("PWSTEAM cloud damaged app=%u replace=0", game.app);
+      return false;
+    }
+  }
   if (!result.ok) {
     if (notify_errors) CloudNotice("CLOUD SYNC FAILED", result.message, true);
     if (!before_play) return false;
