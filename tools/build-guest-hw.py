@@ -8596,6 +8596,29 @@ revise('sechost','service','''        err = svcctl_OpenSCManagerW( machine, data
 
     SetLastError( err );
     return handle;''','The first OpenSCManager with no manager starts services.exe as a guest (04.78).')
+# No service manager call under the loader lock (W303 run-0354/run-0365, Soul Reaver 1&2 Remastered: Galaxy64.dll
+# loads Secur32.dll, whose DllMain runs start_samss). When services.exe already runs (the pad's winebus driver starts
+# it at boot), the 05.69 guard below is never reached: OpenSCManager's RPC goes to services.exe, a guest of this
+# process, which needs the loader lock the caller holds to answer. The title hung for good: the game, the shell and
+# the hang monitor all waited for the lock. Under the loader lock the call fails at once with
+# RPC_S_SERVER_UNAVAILABLE, whether or not services.exe runs; Secur32 then goes on without LSA packages
+revise('sechost','service','''    TRACE( "%s %s %#lx\\n", debugstr_w(machine), debugstr_w(database), access );
+
+    __TRY
+    {
+        err = svcctl_OpenSCManagerW( machine, database, access, &handle );''','''    TRACE( "%s %s %#lx\\n", debugstr_w(machine), debugstr_w(database), access );
+
+#ifdef _WIN64
+    if (!machine && ps4_scm_loader_locked())
+    {
+        ERR( "PWSCM no manager call: the loader lock is held (a DllMain)\\n" );
+        SetLastError( RPC_S_SERVER_UNAVAILABLE );
+        return NULL;
+    }
+#endif
+    __TRY
+    {
+        err = svcctl_OpenSCManagerW( machine, database, access, &handle );''','No service manager call under the loader lock (a DllMain): services.exe would wait for it.')
 # 04.79 (run-0122 of 20261125T182114Z: rpcss.exe, started by services.exe as a guest, called
 # StartServiceCtrlDispatcher, which made the whole title a Wine system process; with no user process left the server
 # ended it, "PWEXIT last thread aborted nb_threads=0", 10 s after boot): a service run as a guest leaves the title
