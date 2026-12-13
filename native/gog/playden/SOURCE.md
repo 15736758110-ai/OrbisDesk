@@ -9,6 +9,7 @@ commit `9658855`, folder `src/gog`:
   `gog/hash.*`, `gog/plan_file.*`, `gog/path_rules.*`, `gog/update_diff.*`
 - after the download: `gog/info_file.*` (the play tasks), `gog/install_script.*` (registry and INI steps) and
   `gog/dependencies.*` (redistributables and DOSBox or ScummVM)
+- `stores/gog_update.*` (from `src/stores`), which puts a staged update in place
 
 Not copied: `gog/session.*`, `gog/session_store.*`, `gog/product_cache.*` and `gog/account_key.h`. OrbisDesk keeps the
 session and the library itself (`native/gog`), as it does for Epic. Playden's are built on a newer `Storage` than
