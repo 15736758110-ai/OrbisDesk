@@ -37,7 +37,7 @@ static inline int pw_cpu_profile_parse(char *line, struct pw_cpu_profile *profil
     if (!field[0][0] || strlen(field[0])>=sizeof(profile->id) ||
         !field[1][0] || strlen(field[1])>=sizeof(profile->label) ||
         strlen(field[2])!=12 || strlen(field[3])!=8 ||
-        !field[4][0] || strlen(field[4])>48) return 0;
+        !field[4][0] || strlen(field[4])>47) return 0;  /* a real brand always ends in a NUL */
     for (n=0;field[0][n];n++) if (!(isalnum((unsigned char)field[0][n]) || field[0][n]=='_' || field[0][n]=='-')) return 0;
     for (n=0;field[1][n];n++) if (!isprint((unsigned char)field[1][n]) || field[1][n]=='|') return 0;
     for (n=0;field[2][n];n++) if (!isprint((unsigned char)field[2][n]) || field[2][n]=='|') return 0;

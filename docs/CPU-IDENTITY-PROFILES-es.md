@@ -14,7 +14,7 @@ id|etiqueta|fabricante|firma|marca
 - `etiqueta`: hasta 24 caracteres imprimibles; aparece como valor seleccionado.
 - `fabricante`: exactamente 12 caracteres imprimibles, por ejemplo `AuthenticAMD` o `GenuineIntel`.
 - `firma`: 8 dígitos hexadecimales para CPUID hoja 1 EAX.
-- `marca`: hasta 48 caracteres imprimibles para las hojas CPUID de marca `0x80000002` a `0x80000004`.
+- `marca`: hasta 47 caracteres imprimibles para las hojas CPUID de marca `0x80000002` a `0x80000004`.
 
 Los perfiles incluidos son AMD Athlon XP 3200+, Athlon 64 3200+ y Athlon 64 X2 4200+. El perfil cambia el fabricante, la firma del procesador y la cadena de marca. Los bits de funciones CPUID siguen siendo los que admite el host y filtra el traductor; por tanto, esto presenta una identidad de compatibilidad, no emula el conjunto de instrucciones ni el rendimiento de una CPU antigua.
 

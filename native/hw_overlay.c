@@ -3098,7 +3098,9 @@ static int panel_input(uint32_t pressed,uint32_t nav)
         render_choose();
         break;
     case IT_EXECMODE: wine_choose(it);break;
-    case IT_CPUPROFILE: cpu_profile_choose();break;
+    case IT_CPUPROFILE:
+        if(render_unavailable()) {set_toast(str(S_CPU_ONLY32));break;}  /* a 64-bit program: nothing is saved */
+        cpu_profile_choose();break;
     case IT_DLLPRESET: dlls_open();break;
     case IT_STEAMMODE: steam_choose();break;  /* 05.84 */
     case IT_FPS: fps_choose();break;

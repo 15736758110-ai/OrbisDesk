@@ -135,9 +135,13 @@ replace('virtual','''static void delete_view( struct file_view *view ) /* [in] V
     pw_cpu_profile_unmap( view->base, view->size );
 #endif
     if (!(view->protect & VPROT_SYSTEM)) unmap_area( view->base, view->size );''')
-replace('virtual','''    /* set the image protections */
-
-    set_vprot( view, ptr, ROUND_SIZE( 0, header_size, align_mask ), VPROT_COMMITTED | VPROT_READ );''','''#ifdef __ORBIS__
+replace('virtual','''static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRING *nt_name, int fd,''','''#ifdef __ORBIS__
+/* OrbisDesk: select the main EXE's CPU profile and mark the CPUID instructions of a PE32 image for native WoW64.
+ * Both kinds of image mapping call it, before their protections are set. */
+static void pw_cpuid_image( const IMAGE_NT_HEADERS *nt, const IMAGE_SECTION_HEADER *sec, char *ptr,
+                            SIZE_T total_size, const UNICODE_STRING *nt_name )
+{
+    int i;
     if (!(nt->FileHeader.Characteristics & IMAGE_FILE_DLL))
     {
         extern int pw_hw_overlay_cpu_profile_for( const char *, struct pw_cpu_profile * );
@@ -176,6 +180,20 @@ replace('virtual','''    /* set the image protections */
         }
         if (patched) fprintf( stderr, "PWCPUID native sites=%d image=%s\\n", patched, debugstr_us(nt_name) );
     }
+}
+#endif
+
+static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRING *nt_name, int fd,''')
+replace('virtual','''        /* set the image protections */
+        set_vprot( view, ptr, total_size, VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY | VPROT_EXEC );''','''#ifdef __ORBIS__
+        pw_cpuid_image( nt, sec, ptr, total_size, nt_name );  /* a flat image's CPUID sites, as below */
+#endif
+        /* set the image protections */
+        set_vprot( view, ptr, total_size, VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY | VPROT_EXEC );''')
+replace('virtual','''    /* set the image protections */
+
+    set_vprot( view, ptr, ROUND_SIZE( 0, header_size, align_mask ), VPROT_COMMITTED | VPROT_READ );''','''#ifdef __ORBIS__
+    pw_cpuid_image( nt, sec, ptr, total_size, nt_name );
 #endif
 
     /* set the image protections */

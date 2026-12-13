@@ -14,7 +14,7 @@ id|label|vendor|signature|brand
 - `label`: at most 24 printable characters; shown as the selected value.
 - `vendor`: exactly 12 printable characters, such as `AuthenticAMD` or `GenuineIntel`.
 - `signature`: exactly 8 hexadecimal digits for CPUID leaf 1 EAX.
-- `brand`: up to 48 printable characters for CPUID brand leaves `0x80000002` through `0x80000004`.
+- `brand`: up to 47 printable characters for CPUID brand leaves `0x80000002` through `0x80000004`.
 
 The shipped profiles are AMD Athlon XP 3200+, Athlon 64 3200+, and Athlon 64 X2 4200+. The profile changes the vendor, processor signature, and brand string. CPUID feature bits remain those supported by the host and filtered by the translator, so this presents a compatibility identity rather than emulating an older CPU's instruction set or performance.
 

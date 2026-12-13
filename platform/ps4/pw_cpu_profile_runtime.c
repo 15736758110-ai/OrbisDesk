@@ -7,8 +7,15 @@
 #include <stdio.h>
 #include <string.h>
 
-enum {PW_CPUID_SITE_MAX=4096,PW_SIGILL_ORBIS=4};
+/* A site is only patched with PW_CPUID_CLEAN_BYTES of error-free decoding on both sides: data that happens to hold
+ * 0F A2 (opcode tables, the encrypted payload of Steam's .bind stub) breaks the decoding near it, real code does not.
+ * A skipped site only sees the host CPU; a patched data byte would corrupt the program. */
+enum {PW_CPUID_SITE_MAX=4096,PW_SIGILL_ORBIS=4,PW_CPUID_CLEAN_BYTES=64};
 static _Atomic int active,native_backend;
+/* The profile is written by the loader and read by CPUID traps and the translator on other threads: a sequence
+ * count (odd while it is written) lets readers copy it without a lock, which a signal handler cannot take. */
+static _Atomic unsigned selected_sequence;
+static atomic_flag selected_writing=ATOMIC_FLAG_INIT;
 static struct pw_cpu_profile selected;
 static _Atomic uintptr_t cpuid_sites[PW_CPUID_SITE_MAX];
 
@@ -19,10 +26,30 @@ void pw_cpu_profile_set_backend(int native_wow64)
 
 void pw_cpu_profile_set_active(const struct pw_cpu_profile *profile)
 {
-    atomic_store_explicit(&active,0,memory_order_release);
-    if(!profile) {memset(&selected,0,sizeof(selected));return;}
-    selected=*profile;
-    atomic_store_explicit(&active,1,memory_order_release);
+    while(atomic_flag_test_and_set_explicit(&selected_writing,memory_order_acquire)) {}
+    atomic_fetch_add_explicit(&selected_sequence,1,memory_order_acq_rel);
+    atomic_thread_fence(memory_order_release);
+    if(profile) selected=*profile;
+    else memset(&selected,0,sizeof(selected));
+    atomic_store_explicit(&active,!!profile,memory_order_relaxed);
+    atomic_fetch_add_explicit(&selected_sequence,1,memory_order_release);
+    atomic_flag_clear_explicit(&selected_writing,memory_order_release);
+}
+
+/* a consistent copy of the profile; 0 when none is active */
+static int selected_copy(struct pw_cpu_profile *out)
+{
+    unsigned before,after;
+    int on;
+    do {
+        before=atomic_load_explicit(&selected_sequence,memory_order_acquire);
+        if(before&1) continue;
+        on=atomic_load_explicit(&active,memory_order_relaxed);
+        memcpy(out,(const void *)&selected,sizeof(*out));
+        atomic_thread_fence(memory_order_acquire);
+        after=atomic_load_explicit(&selected_sequence,memory_order_relaxed);
+    } while((before&1) || before!=after);
+    return on;
 }
 
 int pw_cpu_profile_active(void)
@@ -37,23 +64,24 @@ int pw_cpu_profile_native_intercept(void)
 
 void pw_cpu_profile_apply_cpuid(uint32_t leaf,uint32_t subleaf,uint32_t regs[4])
 {
+    struct pw_cpu_profile profile;
     char brand[48];
     size_t brand_length;
     (void)subleaf;
-    if(!pw_cpu_profile_active()) return;
+    if(!pw_cpu_profile_active() || !selected_copy(&profile)) return;
     if(leaf==0) {
-        memcpy(&regs[1],selected.vendor,4);
-        memcpy(&regs[3],selected.vendor+4,4);
-        memcpy(&regs[2],selected.vendor+8,4);
+        memcpy(&regs[1],profile.vendor,4);
+        memcpy(&regs[3],profile.vendor+4,4);
+        memcpy(&regs[2],profile.vendor+8,4);
     } else if(leaf==1 || leaf==0x80000001u) {
-        regs[0]=selected.signature;
+        regs[0]=profile.signature;
     } else if(leaf==0x80000000u) {
         if(regs[0]<0x80000004u) regs[0]=0x80000004u;
     } else if(leaf>=0x80000002u && leaf<=0x80000004u) {
         memset(brand,0,sizeof(brand));
-        brand_length=strlen(selected.brand);
+        brand_length=strlen(profile.brand);
         if(brand_length>sizeof(brand)) brand_length=sizeof(brand);
-        memcpy(brand,selected.brand,brand_length);
+        memcpy(brand,profile.brand,brand_length);
         memcpy(regs,brand+(leaf-0x80000002u)*16,16);
     }
 }
@@ -69,21 +97,42 @@ static int cpuid_site_add(uintptr_t address)
     return 0;
 }
 
+/* the length of the instruction at offset, 0 when it does not decode */
+static unsigned decode_at(const uint8_t *code,size_t size,size_t offset)
+{
+    uint8_t bytes[16]={0};
+    hde32s instruction;
+    size_t available=size-offset,copy=available<15?available:15;
+    unsigned length;
+    memcpy(bytes,code+offset,copy);
+    length=hde32_disasm(bytes,&instruction);
+    return !length || length>15 || (instruction.flags&F_ERROR) || length>available?0:length;
+}
+
+static int decodes_cleanly(const uint8_t *code,size_t size,size_t offset)
+{
+    size_t end=size-offset>PW_CPUID_CLEAN_BYTES?offset+PW_CPUID_CLEAN_BYTES:size;
+    while(offset<end) {
+        unsigned length=decode_at(code,size,offset);
+        if(!length) return 0;
+        offset+=length;
+    }
+    return 1;
+}
+
+/* A linear sweep that steps one byte past anything that does not decode, so data in the middle of a section does
+ * not end the scan (it used to stop there, missing every later site). */
 int pw_cpu_profile_patch_text(void *base,size_t size)
 {
     uint8_t *code=base;
-    size_t offset=0;
+    size_t offset=0,clean_from=0;
     int patched=0;
     if(!code || !size || !pw_cpu_profile_native_intercept()) return 0;
     while(offset<size) {
-        uint8_t bytes[16]={0};
-        hde32s instruction;
-        size_t available=size-offset,copy=available<15?available:15;
-        unsigned length;
-        memcpy(bytes,code+offset,copy);
-        length=hde32_disasm(bytes,&instruction);
-        if(!length || length>15 || (instruction.flags&F_ERROR) || length>available) break;
-        if(length==2 && bytes[0]==0x0f && bytes[1]==0xa2 && cpuid_site_add((uintptr_t)(code+offset))) {
+        unsigned length=decode_at(code,size,offset);
+        if(!length) {offset++;clean_from=offset;continue;}
+        if(length==2 && code[offset]==0x0f && code[offset+1]==0xa2 && offset-clean_from>=PW_CPUID_CLEAN_BYTES &&
+           decodes_cleanly(code,size,offset+2) && cpuid_site_add((uintptr_t)(code+offset))) {
             /* UD2 preserves instruction length. SIGILL identifies the exact site in the host signal bridge. */
             code[offset+1]=0x0b;
             patched++;
