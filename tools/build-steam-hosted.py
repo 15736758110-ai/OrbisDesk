@@ -67,9 +67,9 @@ EXPORTS=['pw_hw_steam_open','pw_hw_steam_draw','pw_hw_steam_pad','pw_hw_steam_ac
 # on the console (docs/STEAM_S2.md), and OrbisDesk's optional ROOT accessor (weak)
 NEW_IMPORTS={'sceNetRecv','sceNetResolverAbort','sceNetGetDnsInfo','__pthread_cleanup_push_imp',
              '__pthread_cleanup_pop_imp','pthread_equal','pw_hw_root_mode','pw_hw_steam_exe_running',
-             # Steam Big Picture's native side (native/wine_hardware.c, native/hw_overlay.c), weak
+             # Steam Big Picture and release version accessors (native/wine_hardware.c, native/hw_overlay.c), weak
              'pw_hw_bigpicture_boot','pw_hw_bigpicture_ready','pw_hw_restart_mode','pw_hw_close_title',
-             'pw_hw_open_programs','pw_hw_share_steam','pw_hw_steam_modes','pw_hw_steam_mode_take',
+             'pw_hw_open_programs','pw_hw_app_version','pw_hw_share_steam','pw_hw_steam_modes','pw_hw_steam_mode_take',
              # PS4 Home-screen tiles (native/home_link_manager.c in OrbisDesk's ELF, docs/HOME_TILES.md), weak
              'pw_home_link_available','pw_home_link_lookup','pw_home_link_create','pw_home_link_remove','pw_home_link_create_icon'}
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
@@ -128,8 +128,12 @@ compile(cc,QRDIR/'qrcodegen.c')
 compile(cc,ROOT/'native/steam/steam_tls.c',strict=True)
 compile(cc,ROOT/'native/steam/steam_ui.c',strict=True)
 compile(cc,ROOT/'native/steam/steam_draw.c',strict=True)
+# OrbisDesk's own sources too: the SDK's struct stat is not the kernel's, so st_size and st_mtime read other fields
+# (native/steam/orbis/orbis_stat_fix.h). The file-type tests come out the same either way.
+STAT_FIX=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h')
 for name in ('steam_session','steam_install','steam_storage','steam_shortcut','steam_emu','steam_bp','steam_covers','steam_nonsteam','steam_client'):
-    compile(cxx,ROOT/'native/steam'/(name+'.cpp'),strict=True,extra=('-Wframe-larger-than=32768',) if name=='steam_storage' else ())
+    compile(cxx,ROOT/'native/steam'/(name+'.cpp'),strict=True,
+            extra=STAT_FIX+(('-Wframe-larger-than=32768',) if name=='steam_storage' else ()))
 for source in (PLAYDEN_PS4/'src/runtime/artifact_hash.cpp',PLAYDEN_PS4/'src/update/zip_extract.cpp',
                PLAYDEN_PS4/'src/runtime/steam_client_install.cpp'):
     # their stat, lstat and fstat read the PS4 kernel's struct stat (native/steam/orbis/orbis_stat_fix.h)
@@ -145,7 +149,7 @@ for relative in ('src/platform/managed_directory.cpp','src/update/file_ops.cpp')
 compile(cc,PLAYDEN_PS4/'third_party/miniz/miniz.c',strict=True)
 compile(cxx,ROOT/'native/steam/steam_valve_client.cpp',strict=True,
         extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
-compile(cxx,ROOT/'native/steam/steam_valve_host.cpp',strict=True)
+compile(cxx,ROOT/'native/steam/steam_valve_host.cpp',strict=True,extra=STAT_FIX)
 # curl again, with STEAM_UI_HOSTED's TCP option numbers (orbis_net_fix.h, through curl_config.h)
 lib=curl_src/'lib';curl_objects=[]
 for source in sorted([*lib.glob('*.c'),*[s for d in ('curlx','vauth','vdns','vquic','vssh','vtls') for s in (lib/d).glob('*.c')]]):

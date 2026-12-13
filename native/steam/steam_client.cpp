@@ -19,11 +19,13 @@
 // token, sign-in link or game. A line holding any of this run's secrets is withheld whole.
 // Host: steam_client; buttons from stdin ("x", "o", "t", "u", "d").
 #include <errno.h>
+#include <ctype.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -48,6 +50,7 @@
 #include <vector>
 
 #include <mbedtls/x509_crt.h>
+#include <mbedtls/sha256.h>
 
 #include "steam/backend/app_info.h"
 #include "steam/backend/auth_client.h"
@@ -1486,6 +1489,8 @@ int Run() {
     note("PWSTEAM cm %s", line.c_str());
   });
   context.http = std::make_unique<steam::HttpClient>(context.ca);
+  if (InOrbisDesk() && ReleaseUpdateStatus().phase == ReleaseUpdatePhase::kIdle)
+    StartReleaseUpdateJob(context.ca, false);  // begin during startup; Settings/top bar display the result later
   steam::CmClientHooks hooks;
   steam::HttpClient* http = context.http.get();
   hooks.app_info = [http](const steam::HttpRequest& request, const std::atomic<bool>& c) { return http->Perform(request, c); };
