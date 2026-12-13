@@ -1,5 +1,7 @@
 # Perfiles de identidad de CPU por juego
 
+[English](CPU-IDENTITY-PROFILES.md) | [Español](CPU-IDENTITY-PROFILES-es.md)
+
 La opción **Sistema → CPU del juego** del overlay L3+R3 selecciona una identidad CPUID para el ejecutable actual de 32 bits. La elección se guarda por ejecutable en `C:\\orbis\\overlay.ini` y se aplica la próxima vez que se inicie ese ejecutable. **Auto** informa la identidad del host.
 
 Los perfiles se leen de `C:\\orbis\\cpu-profiles.txt`. Añada una fila por perfil con este formato:

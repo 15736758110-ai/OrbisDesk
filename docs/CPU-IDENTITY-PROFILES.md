@@ -1,5 +1,7 @@
 # Per-game CPU identity profiles
 
+[English](CPU-IDENTITY-PROFILES.md) | [Español](CPU-IDENTITY-PROFILES-es.md)
+
 The L3+R3 overlay's **System → Game CPU** setting selects a CPUID identity for the current 32-bit executable. The choice is saved per executable in `C:\orbis\overlay.ini` and takes effect the next time that executable starts. **Auto** reports the host identity.
 
 Profiles are read from `C:\orbis\cpu-profiles.txt`. Add one row per profile, using this format:
