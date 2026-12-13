@@ -14,6 +14,11 @@ Not copied: `gog/session.*`, `gog/session_store.*`, `gog/product_cache.*` and `g
 session and the library itself (`native/gog`), as it does for Epic. Playden's are built on a newer `Storage` than
 OrbisDesk's Playden copy has.
 
+Nor is what Playden's Play does with the redistributables `gog/dependencies.*` lists (`src/runtime/redist_install.*`,
+`msi_package.*`, `burn_bundle.*`, `RuntimeHost::GogRedistStep`). The PS5 can't start installers, so Playden installs
+Windows Installer packages into the bottle itself. OrbisDesk's Wine can start them: `native/gog/gog_redist.h` chooses
+which run, and steam-open runs them on the first Play.
+
 `native/gog/shim` has OrbisDesk stand-ins for two headers the copied files include:
 - `gog/session.h` holds only `AccessToken`; the installer gets its tokens through `Installer::Options::token`.
 - `stores/game_details.h` holds only `LaunchOption`, which `gog/info_file.h` returns.

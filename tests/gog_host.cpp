@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The GOG account worker and installer glue (native/gog) against a fake GOG: Playden's stub transport and CDN
 // (tests/gog, synthetic data only). Signs in with a code, reads the library, installs a gen 2 build (its info file, a
-// registry script, a stop and a resume) and a gen 1 build, and checks no token reaches a log line. Run by
+// registry script, a stop and a resume, its redistributables from the dependency store) and a gen 1 build, checks
+// what the first Play runs of the redistributables, and checks no token reaches a log line. Run by
 // tests/test_gog_host.py.
 
 #include "gog/gog_cdn_stub.h"
@@ -12,6 +13,7 @@
 #include "gog_details.h"
 #include "gog_install.h"
 #include "gog_library.h"
+#include "gog_redist.h"
 
 #include <sys/stat.h>
 
@@ -44,6 +46,39 @@ const std::string kScript = R"({"actions":[
  {"install":{"action":"setRegistry","arguments":{"root":"HKEY_LOCAL_MACHINE","subkey":"Software\\GOG.com\\Games\\{productID}","valueName":"PATH","valueData":"{app}","valueType":"string"}},"languages":["*"],"name":"path"},
  {"install":{"action":"setRegistry","arguments":{"root":"HKEY_CURRENT_USER","subkey":"Software\\Synthetic","valueName":"Volume","valueData":"16","valueType":"dword"}},"languages":["*"],"name":"volume"}
 ],"productId":"1900000001"})";
+
+// GOG's public dependency store (content-system.gog.com/dependencies/repository?generation=2, 2026-12-13): IDs,
+// programs and switches as it lists them; the files are synthetic.
+const std::string kVc2008 = RandomBytes(40 * 1024, 31);
+const std::string kDxSetup = RandomBytes(30 * 1024, 32);
+const std::string kDxCab = RandomBytes(70 * 1024, 33);
+const std::string kPhysxMsi = RandomBytes(50 * 1024, 34);
+const std::string kOalinst = RandomBytes(20 * 1024, 35);
+
+std::vector<StoreDependency> DependencyStore() {
+  StoreDependency vc2008;
+  vc2008.id = "MSVC2008";
+  vc2008.exe_path = "__redist/MSVC2008/vcredist_x86.exe";
+  vc2008.arguments_json = "\"/q\"";
+  vc2008.files.push_back({"DepotFile", "__redist/MSVC2008/vcredist_x86.exe", kVc2008});
+  StoreDependency directx;
+  directx.id = "DirectX";
+  directx.exe_path = "__redist/DirectX/DXSETUP.exe";
+  directx.arguments_json = "\"/silent\"";
+  directx.files.push_back({"DepotFile", "__redist\\DirectX\\DXSETUP.exe", kDxSetup});
+  directx.files.push_back({"DepotFile", "__redist/DirectX/Jun2010_d3dx9_43_x86.cab", kDxCab, {32 * 1024, 38 * 1024}});
+  StoreDependency physx;
+  physx.id = "PHYSXLEGACY";
+  physx.exe_path = "__redist/PHYSXLEGACY/PhysX-9.13.0604-SystemSoftware-Legacy.msi";
+  physx.arguments_json = "\"/passive /norestart\"";
+  physx.files.push_back({"DepotFile", "__redist/PHYSXLEGACY/PhysX-9.13.0604-SystemSoftware-Legacy.msi", kPhysxMsi});
+  StoreDependency openal;
+  openal.id = "openAL";
+  openal.exe_path = "__redist/openAL/oalinst.exe";
+  openal.arguments_json = "\"/S\"";
+  openal.files.push_back({"DepotFile", "__redist/openAL/oalinst.exe", kOalinst});
+  return {vc2008, directx, physx, openal};
+}
 
 std::string Text(const fs::path& path) {
   std::error_code error;
@@ -295,6 +330,162 @@ void Gen1Installs() {
   world.NoSecretsLogged();
 }
 
+// A build naming redistributables: each is downloaded from the dependency store under .playden-gog/redist/, the
+// record lists them (an ID the store doesn't have as skipped), and the first Play's plan runs only the ones the Wine
+// prefix lacks, once per prefix.
+void RedistInstalls() {
+  World world("redist");
+  world.SignIn();
+  auto game = SyntheticGame();
+  game.dependencies = {"MSVC2008", "DirectX", "PHYSXLEGACY", "openAL", "NotInTheStore", "MSVC2008"};
+  world.cdn.SetOpenLink(ReadFile(g_fixtures + "/dependencies-open-link.json"));
+  PublishDependencyStore(world.cdn, DependencyStore());
+  Publish(world.cdn, game);
+  const fs::path root = world.base / "games/1900000001";
+  const std::atomic<bool> no_cancel{false};
+  const auto outcome = world.Install(root, no_cancel);
+  if (outcome.error != og::InstallOutcome::Error::kNone)
+    std::fprintf(stderr, "redist install: %s\n", og::InstallErrorName(outcome.error));
+  CHECK(outcome.error == og::InstallOutcome::Error::kNone && outcome.record_saved);
+  CheckGen2Files(root);
+  CHECK(Text(root / ".playden-gog/redist/MSVC2008/vcredist_x86.exe") == kVc2008);
+  CHECK(Text(root / ".playden-gog/redist/DirectX/DXSETUP.exe") == kDxSetup);
+  CHECK(Text(root / ".playden-gog/redist/DirectX/Jun2010_d3dx9_43_x86.cab") == kDxCab);
+  CHECK(Text(root / ".playden-gog/redist/PHYSXLEGACY/PhysX-9.13.0604-SystemSoftware-Legacy.msi") == kPhysxMsi);
+  CHECK(Text(root / ".playden-gog/redist/openAL/oalinst.exe") == kOalinst);
+
+  const auto record = og::ReadInstallRecord(root.string());
+  CHECK(record && record->redist.size() == 5);
+  const auto find = [&](const std::string& id) {
+    for (const auto& redist : record->redist)
+      if (redist.id == id) return redist;
+    std::fprintf(stderr, "no redist %s in the record\n", id.c_str());
+    std::exit(1);
+  };
+  CHECK(find("MSVC2008").program == ".playden-gog/redist/MSVC2008/vcredist_x86.exe" &&
+        find("MSVC2008").arguments == "/q" && find("MSVC2008").skip.empty());
+  CHECK(find("DirectX").program == ".playden-gog/redist/DirectX/DXSETUP.exe" && find("DirectX").arguments == "/silent");
+  CHECK(find("NotInTheStore").skip == "missing" && find("NotInTheStore").program.empty());
+
+  // the first Play: MSVC2008, PhysX and OpenAL run; DirectX is Wine's; the missing one can't
+  const auto steps = og::PlanRedists(*record);
+  CHECK(steps.size() == 5);
+  std::size_t run = 0;
+  for (const auto& step : steps) {
+    run += step.run;
+    if (step.id == "DirectX") CHECK(!step.run && step.reason == "builtin");
+    if (step.id == "NotInTheStore") CHECK(!step.run && step.reason == "missing");
+  }
+  CHECK(run == 3);
+  const std::string prefix = "0123456789abcdef";
+  auto pending = og::PendingRedists(steps, og::ReadRedistDone(root.string()), prefix);
+  CHECK(pending.size() == 3);
+  CHECK(og::RedistSummary(steps, og::ReadRedistDone(root.string()), prefix) ==
+        "3 at the next start  \xc2\xb7  1 not needed  \xc2\xb7  1 not run");
+  const std::string plan = og::RedistPlanText(pending, "D:\\GOG Games\\1900000001\\");
+  CHECK(og::WriteRedistPlan(root.string(), plan));
+  const std::string dir = "D:\\GOG Games\\1900000001\\.playden-gog\\redist\\";
+  CHECK(Text(root / og::kRedistPlanName) ==
+        "odgog-redist-plan 1\n"
+        "run\tMSVC2008\t" + dir + "MSVC2008\\vcredist_x86.exe\t\"" + dir + "MSVC2008\\vcredist_x86.exe\" /q\t" + dir +
+        "MSVC2008\n"
+        "run\tPHYSXLEGACY\tC:\\windows\\system32\\msiexec.exe\tmsiexec.exe /i \"" + dir +
+        "PHYSXLEGACY\\PhysX-9.13.0604-SystemSoftware-Legacy.msi\" /passive /norestart\t" + dir + "PHYSXLEGACY\n"
+        "run\topenAL\t" + dir + "openAL\\oalinst.exe\t\"" + dir + "openAL\\oalinst.exe\" /S\t" + dir + "openAL\n");
+
+  // steam-open's results (orbis_steam_open.c run_gog_redists): OpenAL failed, PhysX found msiexec busy
+  {
+    FILE* file = std::fopen((root / og::kRedistDoneName).c_str(), "wb");
+    CHECK(file);
+    const std::string done = "odgog-redist-done 1\nprefix=" + prefix +
+                             "\nMSVC2008\tinstalled\t0\nPHYSXLEGACY\tbusy\t1618\nopenAL\tfailed\t1603\n";
+    CHECK(std::fwrite(done.data(), 1, done.size(), file) == done.size());
+    std::fclose(file);
+  }
+  const auto done = og::ReadRedistDone(root.string());
+  CHECK(done && done->prefix_id == prefix && done->results.size() == 3);
+  pending = og::PendingRedists(steps, done, prefix);
+  CHECK(pending.size() == 1 && pending[0].id == "PHYSXLEGACY");  // busy is tried again; a failure is not
+  CHECK(og::RedistSummary(steps, done, prefix) ==
+        "1 installed  \xc2\xb7  1 failed  \xc2\xb7  1 at the next start  \xc2\xb7  1 not needed  \xc2\xb7  1 not run");
+  // in another prefix (OrbisDesk's data deleted), everything runs again; with none yet, too
+  CHECK(og::PendingRedists(steps, done, "fedcba9876543210").size() == 3);
+  CHECK(og::PendingRedists(steps, done, "").size() == 3);
+  world.NoSecretsLogged();
+}
+
+// What OrbisDesk does with each package GOG's dependency store lists, and the files Play and steam-open share.
+void RedistChoices() {
+  const auto runs = [](const char* id, const char* arguments, const char* expected) {
+    const auto choice = og::ChooseRedist(id, arguments);
+    if (!choice.run || choice.arguments != expected) {
+      std::fprintf(stderr, "%s should run with %s\n", id, expected);
+      std::exit(1);
+    }
+  };
+  const auto skips = [](const char* id, const char* reason) {
+    const auto choice = og::ChooseRedist(id, "/q");
+    if (choice.run || choice.reason != reason) {
+      std::fprintf(stderr, "%s should be skipped as %s\n", id, reason);
+      std::exit(1);
+    }
+  };
+  runs("MSVC2005", "/q:a /c:\"VCREDI~3.EXE /q:a /c:\"\"msiexec /i vcredist.msi /qb\"\" \"", "/q");
+  runs("MSVC2005_x64", "/q:a /c:\"VCREDI~2.EXE /q:a /c:\"\"msiexec /i vcredist.msi /qb\"\" \"", "/q");
+  runs("MSVC2008", "/q", "/q");
+  runs("MSVC2008_x64", "/q", "/q");
+  for (const char* id : {"MSVC2010", "MSVC2012_x64", "MSVC2013", "MSVC2015", "MSVC2017_x64", "MSVC2019", "MSVC2022",
+                         "MSVC2022_x64", "MSVC2026", "DirectX", "UE4REDIST"})
+    skips(id, "builtin");
+  for (const char* id : {"dotNet35", "dotNet35C", "dotNet4", "dotNet4C", "dotNet45", "dotNet46", "dotNet47", "dotNet472",
+                         "XNA", "XNA_40"})
+    skips(id, "mono");
+  runs("dotNetCore318", "/q /norestart", "/q /norestart");
+  runs("dotNetCore318_x64", "/q /norestart", "/q /norestart");
+  runs("dotNetDesktopRuntime60_x64", "/quiet /norestart", "/quiet /norestart");
+  runs("dotNetDesktopRuntime90", "/quiet /norestart", "/quiet /norestart");
+  runs("PHYSX", "-s", "-s");
+  runs("PHYSX_9100222", "/quiet", "/quiet");
+  runs("PHYSXLEGACY", "/passive /norestart", "/passive /norestart");
+  runs("openAL", "/S", "/S");
+  skips("ISI", "native");
+  for (const char* id : {"QuickTime", "AdobeAir", "Foxit", "SuspendLauncher", "MSVC", "MSVC20x5", "Something"})
+    skips(id, "unknown");
+
+  // the record keeps the list's skips beside its packages
+  og::InstallRecord record;
+  record.product_id = 1;
+  record.redist.push_back({"MSVC2005", ".playden-gog/redist/MSVC2005/vcredist_x86.exe", "/q:a", ""});
+  record.redist.push_back({"OddArgs", "", "", "refused"});
+  record.redist.push_back({"DirectX", ".playden-gog/redist/DirectX/DXSETUP.exe", "/silent", ""});
+  const auto back = og::DecodeInstallRecord(og::EncodeInstallRecord(record));
+  CHECK(back && back->redist.size() == 3 && back->redist[1].id == "OddArgs" && back->redist[1].skip == "refused" &&
+        back->redist[0].skip.empty() && back->redist[2].arguments == "/silent");
+  const auto steps = og::PlanRedists(*back);
+  CHECK(steps.size() == 3 && steps[0].run && steps[0].arguments == "/q" && !steps[1].run &&
+        steps[1].reason == "refused" && !steps[2].run && steps[2].reason == "builtin");
+  CHECK(og::RedistSummary({}, std::nullopt, "") == "");
+
+  // a step a tab or a line break would split is left out of the plan; no Windows root, no plan lines
+  og::RedistStep odd;
+  odd.id = "PHYSX";
+  odd.program = ".playden-gog/redist/PHYSX/setup.exe";
+  odd.arguments = "-s\tmore";
+  odd.run = true;
+  CHECK(og::RedistPlanText({odd}, "D:\\GOG Games\\1") == std::string(og::kRedistPlanHeader) + "\n");
+  odd.arguments = "-s";
+  CHECK(og::RedistPlanText({odd}, "") == std::string(og::kRedistPlanHeader) + "\n");
+
+  // the done file: a later line wins, a torn last line and bad lines are left out, another header is nothing
+  const auto done = og::DecodeRedistDone("odgog-redist-done 1\nprefix=00000000000000aa\nA\tfailed\t1603\nA\tinstalled\t0\n"
+                                         "B\tinstalled\tx\n\tinstalled\t0\nC\tinstalled\t0");
+  CHECK(done && done->prefix_id == "00000000000000aa" && done->results.size() == 1 &&
+        done->results.at("A").result == "installed");
+  CHECK(!og::DecodeRedistDone("odgog-redist-done 2\n") && !og::DecodeRedistDone(""));
+  CHECK(og::RedistResultFinal({"timeout", 1460}) && !og::RedistResultFinal({"busy", 1618}) &&
+        og::RedistResultOk({"already", 1638}) && !og::RedistResultOk({"not-started", 2}));
+}
+
 // The library file and install record read back what was written; garbage reads as nothing.
 void RecordsRoundTrip() {
   og::LibraryGame game;
@@ -324,9 +515,11 @@ int main(int argc, char** argv) {
   g_fixtures = argv[1];
   g_scratch = argv[2];
   RecordsRoundTrip();
+  RedistChoices();
   Gen2Installs();
   Gen2Resumes();
   Gen1Installs();
+  RedistInstalls();
   std::printf("gog host: ok\n");
   return 0;
 }
