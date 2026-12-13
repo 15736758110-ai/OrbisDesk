@@ -56,7 +56,7 @@ void StartDownload(Context& context, const playden::StoredSession& session, cons
     const orbisdesk::GameStorage where = d->storage;
     d->result = orbisdesk::RunInstall(context.ca, *context.cm, session, d->plan, d->root, d->cancel, d->unmeasured_ok,
                                       &d->progress, note,
-                                      [where] { return orbisdesk::GameStorageAvailable(where); });
+                                      [where] { return orbisdesk::GameStorageAvailable(where); }, DownloadWorkers());
     d->page = FinishInstall(*g, d->plan, d->root, d->storage, d->result, d->emulator);
     note("PWSTEAM download end ok=%d canceled=%d", d->result.ok, d->result.canceled);
     d->done = true;
@@ -3105,7 +3105,7 @@ void DrawTab(Shell& shell) {
         for (const auto& drive : shell.drives)
           if (drive.id == id) location = Upper(DriveShort(drive));
       }
-      std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 4 account, 5 non-Steam, 6 shortcuts
+      std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 4 account, 5 non-Steam, 6 shortcuts, 7 Steam Online, 11 download connections (8, 9 and 10 are other branches' rows)
       if (InOrbisDesk()) {
         view.rows.push_back({"Start OrbisDesk in", StartupBigPicture() ? "STEAM BIG PICTURE" : "DESKTOP", true, false});
         kinds.push_back(0);
@@ -3114,6 +3114,8 @@ void DrawTab(Shell& shell) {
       kinds.push_back(1);
       view.rows.push_back({"Steam language", LanguageName(SteamLanguage()), false, false});
       kinds.push_back(2);
+      view.rows.push_back({"Download connections", std::to_string(DownloadWorkers()), true, false});
+      kinds.push_back(11);
       if (InOrbisDesk()) {
         view.rows.push_back({shell.big_picture ? "Exit to desktop" : "Restart in Steam Big Picture", "CROSS", false, true});
         kinds.push_back(3);
@@ -3154,6 +3156,12 @@ void DrawTab(Shell& shell) {
         case 2:
           view.lead = "The language new installs ask Steam for.";
           view.detail = "A game without it installs in English. An installed game keeps its own: Language on its page changes it.";
+          break;
+        case 11:
+          view.lead = "How many pieces a Steam or Epic download fetches at once.";
+          view.detail = "Each connection carries little from a far server, so more of them download faster, up to what "
+                        "the network and the drive take. Fewer leave more of the network to other things. 8 suits most.";
+          view.saved = "Applies from the next download. Saved on the console in /data/orbisdesk/steam/download-workers.txt.";
           break;
         case 3:
           view.lead = shell.big_picture ? "OrbisDesk restarts into the Windows desktop." : "OrbisDesk restarts into Steam Big Picture.";
@@ -3327,6 +3335,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       if (InOrbisDesk()) kinds.push_back(0);
       kinds.push_back(1);
       kinds.push_back(2);
+      kinds.push_back(11);
       if (InOrbisDesk()) kinds.push_back(3), kinds.push_back(5), kinds.push_back(6), kinds.push_back(7);
       kinds.push_back(4);
       const int n = static_cast<int>(kinds.size());
@@ -3371,6 +3380,16 @@ ShellExit TabButton(Shell& shell, unsigned button) {
           note("PWSTEAM steam_language set=%s saved=%d errno=%d", chosen.c_str(), saved, saved ? 0 : errno);
           if (!saved) StorageMessage("STEAM LANGUAGE\nCOULD NOT SAVE THE LANGUAGE.");
         }
+      } else if (kind == 11 && (button & (STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_CROSS))) {
+        const int count = static_cast<int>(kDownloadWorkerChoices.size());
+        int at = 0;
+        for (int i = 0; i < count; ++i)
+          if (kDownloadWorkerChoices[static_cast<std::size_t>(i)] == DownloadWorkers()) at = i;
+        at = (at + (button == STEAM_UI_LEFT ? count - 1 : 1)) % count;
+        const int chosen = kDownloadWorkerChoices[static_cast<std::size_t>(at)];
+        const bool saved = WriteText(kDownloadWorkersFile, std::to_string(chosen) + "\n", 0644);
+        note("PWSTEAM download_workers set=%d saved=%d errno=%d", chosen, saved, saved ? 0 : errno);
+        if (!saved) StorageMessage("DOWNLOAD CONNECTIONS\nCOULD NOT SAVE THE SETTING.");
       } else if (kind == 3 && button == STEAM_UI_CROSS) {
         if (shell.big_picture) {
           const int go = GameStillRunning(shell, "EXIT TO DESKTOP", "CLOSE THE GAME AND EXIT TO DESKTOP", Shelves(shell));

@@ -702,6 +702,22 @@ std::string SteamLanguage() {
   return std::find(kSteamLanguages.begin(), kSteamLanguages.end(), text) != kSteamLanguages.end() ? text : "english";
 }
 
+// Settings > Download connections: chunks a Steam or Epic download fetches at once. The console's TCP connections
+// each carry little from a far CDN, so more of them make a download faster, up to what the line and the drive take.
+// Epic's installer reads the same file (native/epic/epic_ui.inc.cpp).
+const std::vector<int> kDownloadWorkerChoices = {2, 4, 6, 8, 12, 16};
+constexpr char kDownloadWorkersFile[] = DATA_DIR "/download-workers.txt";
+
+int DownloadWorkers() {
+  std::string text;
+  int error = 0;
+  if (!ReadAll(kDownloadWorkersFile, &text, &error)) return orbisdesk::kDefaultDownloadWorkers;
+  const int value = std::atoi(text.c_str());
+  return std::find(kDownloadWorkerChoices.begin(), kDownloadWorkerChoices.end(), value) != kDownloadWorkerChoices.end()
+             ? value
+             : orbisdesk::kDefaultDownloadWorkers;
+}
+
 std::string Size(std::uint64_t bytes) {
   char text[32];
   if (bytes >= (1ull << 30)) snprintf(text, sizeof(text), "%.1f GB", static_cast<double>(bytes) / (1ull << 30));
@@ -1176,7 +1192,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   orbisdesk::InstallResult result;
   std::thread runner([&] {
     result = orbisdesk::RunInstall(context.ca, *context.cm, session, plan, root, cancel, unmeasured_ok, &progress, note,
-                                   [storage]{return orbisdesk::GameStorageAvailable(storage);});
+                                   [storage]{return orbisdesk::GameStorageAvailable(storage);}, DownloadWorkers());
     done = true;
   });
   steam_ui_take();

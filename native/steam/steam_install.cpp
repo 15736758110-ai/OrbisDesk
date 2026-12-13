@@ -52,7 +52,6 @@ namespace {
 constexpr char kRecord[] = ".orbisdesk-install.json";
 constexpr char kSeedFile[] = "registry.seed";
 constexpr char kSeedStateFile[] = "registry.seed.state";
-constexpr int kWorkers = 4;
 constexpr std::uint64_t kSpaceMargin = 512ull << 20;  // left free on the drive after an install
 
 std::uint64_t NowMs() {
@@ -1158,7 +1157,7 @@ unsigned FolderSteamStub(const std::string& root, const std::map<std::string, Pl
 InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playden::StoredSession& session,
                          const InstallPlan& plan, const std::string& root, const std::atomic<bool>& cancel,
                          bool unmeasured_ok, InstallProgress* progress, NoteFn note,
-                         const std::function<bool()>& storage_available) {
+                         const std::function<bool()>& storage_available, int workers_wanted) {
   InstallResult result;
   const auto started = NowMs();
   auto fail = [&](const char* step, std::string text) {
@@ -1375,7 +1374,11 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
   };
   for (const auto* file : zero_chunk_files) check_file(*file, false, false);
   std::vector<std::thread> workers;
-  for (int i = 0; i < kWorkers; ++i) workers.emplace_back(worker, i);
+  // Each worker waits a whole round trip for a chunk before its bytes come, and the CDNs are 50-250 ms away from some
+  // consoles: more requests in flight keep the line busy meanwhile.
+  const int worker_count = std::clamp(workers_wanted, 1, kMaxDownloadWorkers);
+  note("PWSTEAM install workers=%d", worker_count);
+  for (int i = 0; i < worker_count; ++i) workers.emplace_back(worker, i);
   for (auto& thread : workers) thread.join();
   result.verified = verified;
   result.failed = failed;
