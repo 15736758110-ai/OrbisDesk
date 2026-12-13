@@ -36,8 +36,10 @@ page (`web/page/gog.html`). The console serves the page for signing in from a ph
 The wording names the PS4 and OrbisDesk instead of the PS5 and Playden. The page's `@font-face` lines are removed,
 because the console serves no fonts. The build turns the page into `web/gog_page.inc`.
 
-`tests/gog` holds Playden's GOG test stubs (`gog_stub_transport.h`, `gog_cdn_stub.h`, `gog_synthetic_game.h`) and four of
-its fixtures, from the same commit. They are synthetic data only, and `tests/gog_host.cpp` runs against them.
+`tests/gog` holds Playden's GOG test stubs (`gog_stub_transport.h`, `gog_cdn_stub.h`, `gog_synthetic_game.h`) and five of
+its fixtures (`fixtures/gog`), from the same commit. They are synthetic data, except `dependencies-open-link.json`: GOG's
+public, unsigned answer naming the dependency store's CDN addresses, with no account data. `tests/gog_host.cpp` runs
+against them.
 
 `tools/build-steam-hosted.py` copies this folder and the stand-ins into its Playden build tree and compiles the `.cpp`
 files with the Steam client.
