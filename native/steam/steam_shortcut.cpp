@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // S5's game shortcuts (steam_shortcut.h).
 #include "steam_shortcut.h"
+#include "steam_known_games.h"
 #include "steam_storage.h"
 
 #include <errno.h>
@@ -168,6 +169,20 @@ std::string ShortcutBytes(const std::string& target, const std::string& descript
   PutString(out, icon.empty() ? target : icon);  // icon 0 of the program, or of the one given
   Put32(out, 0);           // terminal extra-data block
   return out;
+}
+
+// The app of a game's folder (.../steam-games/<app>, or its storage's <app> folder); 0 when the name isn't a number
+static std::uint32_t RootApp(const std::string& root) {
+  std::string name = root;
+  while (!name.empty() && name.back() == '/') name.pop_back();
+  name = name.substr(name.rfind('/') == std::string::npos ? 0 : name.rfind('/') + 1);
+  if (name.empty() || name.size() > 10) return 0;
+  std::uint64_t app = 0;
+  for (char c : name) {
+    if (c < '0' || c > '9') return 0;
+    app = app * 10 + static_cast<std::uint64_t>(c - '0');
+  }
+  return app > 0xffffffffu ? 0 : static_cast<std::uint32_t>(app);
 }
 
 std::string SourceLanguageArguments(const std::string& root, const Launch& launch, const std::string& language) {
@@ -369,6 +384,10 @@ LaunchEntry ChooseLaunchEntry(const std::vector<Launch>& launches, const std::ve
     entry.image = target;
     entry.directory = folder;
     entry.arguments = launch.arguments;
+    // a game listed in steam_known_games.h: its arguments, when Steam's entry doesn't have them
+    if (const char* known = KnownArgumentsFor(RootApp(root)))
+      if ((" " + entry.arguments + " ").find(std::string(" ") + known + " ") == std::string::npos)
+        entry.arguments += (entry.arguments.empty() ? "" : " ") + std::string(known);
     entry.language_arguments = SourceLanguageArguments(root, launch, language);
     if (!entry.language_arguments.empty())
       entry.arguments += (entry.arguments.empty() ? "" : " ") + entry.language_arguments;

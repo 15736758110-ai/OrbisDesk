@@ -57,6 +57,26 @@ inline constexpr KnownSettings kKnownSettings[] = {
      "[Display]\nbFull Screen=1\nbBorderless=1\niSize W=1280\niSize H=720\n"},
 };
 
+// Arguments added to Steam's launch entry when nobody chose an executable with EXECUTABLE (whose own arguments
+// replace Steam's). Each is added only when Steam's entry doesn't already have it.
+struct KnownArguments {
+  std::uint32_t app;
+  const char* arguments;
+};
+inline constexpr KnownArguments kKnownArguments[] = {
+    // Black Mesa. Its Qt menu (BlackMesaUI.dll, ANGLE on Direct3D 11) reaches the Direct3D 9 game through a shared
+    // texture, which DXVK can't make here ("Failed to create shared resource: VK_KHR_EXTERNAL_MEMORY_WIN32 not
+    // supported"), so the menu showed no text or buttons (06.64, run 0436). bms.exe's -oldgameui starts Source's own
+    // menu, drawn by the engine, which showed (run 0437).
+    {362890, "-oldgameui"},
+};
+
+inline const char* KnownArgumentsFor(std::uint32_t app) {
+  for (const auto& known : kKnownArguments)
+    if (known.app == app) return known.arguments;
+  return nullptr;
+}
+
 inline const KnownSettings* KnownSettingsFor(std::uint32_t app) {
   for (const auto& known : kKnownSettings)
     if (known.app == app) return &known;
