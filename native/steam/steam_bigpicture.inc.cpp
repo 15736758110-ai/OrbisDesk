@@ -3093,24 +3093,29 @@ void DrawTab(Shell& shell) {
         view.name = DriveName(drive);
         if (!drive.id.empty() && drive.id == DefaultStorageId()) view.chip = "DEFAULT INSTALL LOCATION";
         view.paths = orbisdesk::StorageWindowsPath(drive.library, "") + " \xc2\xb7 " + drive.library;
-        std::uint64_t steam = 0;
+        std::uint64_t steam = 0, epic = 0;
         for (const auto* game : list) {
           const auto bytes = Info(shell, *game).bytes;
-          steam += bytes;
+          if (game->epic) epic += bytes;
+          else steam += bytes;
           view.games.push_back({game->name, Size(bytes)});
         }
         const auto total = drive.free.total_bytes, free = drive.free.bytes;
         if (drive.free.ok && total) {
           const auto used = total > free ? total - free : 0;
           view.steam_permille = static_cast<int>(std::min<std::uint64_t>(1000, steam * 1000 / total));
-          view.other_permille = static_cast<int>(std::min<std::uint64_t>(1000, (used > steam ? used - steam : 0) * 1000 / total));
-          view.other_label = "OTHER FILES " + Size(used > steam ? used - steam : 0);
+          view.epic_permille = static_cast<int>(std::min<std::uint64_t>(1000, epic * 1000 / total));
+          const auto known_games = steam + epic;
+          const auto other = used > known_games ? used - known_games : 0;
+          view.other_permille = static_cast<int>(std::min<std::uint64_t>(1000, other * 1000 / total));
+          view.other_label = "OTHER FILES " + Size(other);
           view.free_label = Size(free) + " FREE OF " + Size(total);
         } else {
           view.other_label = "OTHER FILES UNKNOWN";
           view.free_label = drive.free.ok ? Size(free) + " FREE" : "FREE SPACE UNKNOWN";
         }
         view.steam_label = "STEAM GAMES " + Size(steam);
+        view.epic_label = "EPIC GAMES " + Size(epic);
         if (shell.st_game >= static_cast<int>(list.size())) shell.st_game = list.empty() ? 0 : static_cast<int>(list.size()) - 1;
         view.game = shell.st_game;
         view.note = drive.external ? "Unplugging this drive marks its games DRIVE OFFLINE until it is back. Nothing is forgotten."
