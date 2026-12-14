@@ -4,7 +4,7 @@
   "exe": "assassinscreediigame.exe",
   "source": "steam",
   "bits": "32",
-  "status": "playable-issues",
+  "status": "works",
   "orbisdesk": {
     "version": "04.51",
     "release": "BETA-1"
@@ -30,6 +30,7 @@
     "right_stick_mouse": false
   },
   "comment": "The screen stays white when entering the first Animus sequence.",
+  "video": "https://www.youtube.com/watch?v=grSq-MiLXHk",
   "date": "2026-12-06",
   "source_issue": 173,
   "exported": true
