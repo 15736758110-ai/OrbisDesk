@@ -4,7 +4,7 @@
   "exe": "farcry3.exe",
   "source": "steam",
   "bits": "32",
-  "status": "does-not-start",
+  "status": "works",
   "orbisdesk": {
     "version": "04.51",
     "release": "BETA-1"
@@ -29,7 +29,7 @@
     "swap_buttons": false,
     "right_stick_mouse": false
   },
-  "comment": "Launches bypassed ok. Far Cry 3 logo shows, then it crashes right after",
+  "comment": "Launcher bypassed ok. Working with no issues under DX11",
   "date": "2026-12-06",
   "source_issue": 176,
   "exported": true
