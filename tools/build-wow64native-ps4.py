@@ -692,7 +692,25 @@ adaptations.append(adapt(WINE/'dlls/wow64/system.c',system_c,[
     switch (class)
     {
     case SystemPerformanceInformation:  /* SYSTEM_PERFORMANCE_INFORMATION */''')]))
+sync_c=work/'src/wow64-sync.c'
+qpc_source=ROOT/'platform/ps4/pw_wow64_qpc.inc.c'
+sync_c.with_name(qpc_source.name).write_bytes(qpc_source.read_bytes())
+adaptations.append(adapt(WINE/'dlls/wow64/sync.c',sync_c,[
+    ('WINE_DEFAULT_DEBUG_CHANNEL(wow);\n',
+     'WINE_DEFAULT_DEBUG_CHANNEL(wow);\n\n#include "pw_wow64_qpc.inc.c"\n'),
+    ('    return NtQueryPerformanceCounter( counter, frequency );',
+     '    if (pw_wow64_qpc( counter, frequency )) return STATUS_SUCCESS;\n'
+     '    return NtQueryPerformanceCounter( counter, frequency );'),
+    ('    return NtDelayExecution( alertable, timeout );',
+     '    NTSTATUS status;\n\n'
+     '    if (!alertable && timeout && !timeout->QuadPart && pw_wow64_yield( &status )) return status;\n'
+     '    return NtDelayExecution( alertable, timeout );'),
+    ('    return NtYieldExecution();',
+     '    NTSTATUS status;\n\n'
+     '    if (pw_wow64_yield( &status )) return status;\n'
+     '    return NtYieldExecution();')]))
 recipe=subprocess.check_output(['make','-n','-W','../../source/dlls/wow64/syscall.c','-W','../../source/dlls/wow64/process.c',
+                                '-W','../../source/dlls/wow64/sync.c',
                                 '-W','../../source/dlls/wow64/system.c',
                                 'dlls/wow64/x86_64-windows/wow64.dll'],
                                cwd=HOST,text=True).replace('\\\n',' ').splitlines()
@@ -706,12 +724,16 @@ run([str(work/'pe/process.o') if arg=='dlls/wow64/x86_64-windows/process.o' else
 system_line=next(line for line in recipe if 'dlls/wow64/x86_64-windows/system.o' in line and ' -c ' in line)
 run([str(work/'pe/system.o') if arg=='dlls/wow64/x86_64-windows/system.o' else
      str(system_c) if arg.endswith('dlls/wow64/system.c') else arg for arg in shlex.split(system_line)],cwd=HOST)
+sync_line=next(line for line in recipe if 'dlls/wow64/x86_64-windows/sync.o' in line and ' -c ' in line)
+run([str(work/'pe/sync.o') if arg=='dlls/wow64/x86_64-windows/sync.o' else
+     str(sync_c) if arg.endswith('dlls/wow64/sync.c') else arg for arg in shlex.split(sync_line)],cwd=HOST)
 link_line=next(line for line in recipe if 'winegcc' in line and 'wow64.dll' in line)
 wow64=out/'x86_64-windows/wow64.dll'
 link_args=[str(wow64) if arg=='dlls/wow64/x86_64-windows/wow64.dll' else
            str(work/'pe/syscall.o') if arg=='dlls/wow64/x86_64-windows/syscall.o' else
            str(work/'pe/process.o') if arg=='dlls/wow64/x86_64-windows/process.o' else
            str(work/'pe/system.o') if arg=='dlls/wow64/x86_64-windows/system.o' else arg for arg in shlex.split(link_line)]
+link_args=[str(work/'pe/sync.o') if arg=='dlls/wow64/x86_64-windows/sync.o' else arg for arg in link_args]
 run(link_args,cwd=HOST)
 
 # B1 (pe32-en-explorer-plan.md P4): wow64win.dll leaves the 64-bit PEB's callback table to 64-bit user32 in a
@@ -746,6 +768,7 @@ run([str(wow64win) if arg=='dlls/wow64win/x86_64-windows/wow64win.dll' else
 
 manifest={'schema_version':1,'wine_commit':commit,'prospero_win_revision':
           subprocess.check_output(['git','-C',str(UP),'rev-parse','HEAD'],text=True).strip(),
+          'qpc_source_sha256':sha(qpc_source),
           'adaptations':adaptations,'derived_from':['upstream/prospero-win/wine/wow64native (LGPL-2.1-or-later)',
           'upstream/prospero-win/wine/patches/0611-wow64-ps5-take-the-cpu-from-the-environment.patch',
           'upstream/prospero-win/wine/patches/0614-wow64-ps5-translator-when-the-native-cpu-does-not-start.patch'],

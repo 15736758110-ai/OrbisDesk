@@ -9190,6 +9190,24 @@ revise('ntdll','loader','''        if ( free_lib_count <= 1 )
             __ENDTRY
         }''','A fault during an unload still releases the loader lock (W303 06.61, DMC run-0388).')
 
+def prepare_dxvk_loader():
+    helper = 'pw_dxvk_root.inc.c'
+    shutil.copyfile(ROOT/'platform/ps4'/helper, overlay/'ntdll'/helper)
+    signature = 'static NTSTATUS load_dll( const WCHAR *load_path, const WCHAR *libname, DWORD flags, WINE_MODREF** pwm, BOOL system )\n{'
+    revise('ntdll', 'loader', signature, '#include "pw_dxvk_root.inc.c"\n\n' + signature,
+           'Read the DXVK choice in the root Wine process.')
+    old = '    if (system && system_dll_path.Buffer)\n        nts = search_dll_file('
+    new = '''    const WCHAR *dxvk_path = pw_root_dxvk_path( libname );
+    if (dxvk_path != libname)
+    {
+        libname = dxvk_path;
+        system = FALSE;
+    }
+    if (system && system_dll_path.Buffer)
+        nts = search_dll_file('''
+    revise('ntdll', 'loader', old, new, 'Resolve the selected DXVK suite before a basename lookup.')
+
+
 def build(arch,work,out):
     for folder in (work,out):folder.mkdir(parents=True,exist_ok=True)
     modules={}
@@ -9218,6 +9236,7 @@ def build(arch,work,out):
         modules[name]={'path':name,'sha256':sha(out/name),'units':units,'commands':commands}
     manifest={'schema_version':1,'wine_commit':commit,'modules':modules,'revisions':revisions,
               'startup_sources':{'tools/wine_steamstub_startup.py':sha(ROOT/'tools/wine_steamstub_startup.py'),
+                                 'platform/ps4/pw_dxvk_root.inc.c':sha(ROOT/'platform/ps4/pw_dxvk_root.inc.c'),
                                  'platform/ps4/pw_regworker_start.inc.c':sha(ROOT/'platform/ps4/pw_regworker_start.inc.c')},
               'quiescence_sources':{name:sha(ROOT/name) for name in ('platform/ps4/pw_thread_quiesce.h','platform/ps4/pw_guest_quiesce.inc.c')},
               'compiler_sources':{name:sha(ROOT/name) for name in ('platform/ps4/pw_compiler_policy.h','platform/ps4/pw_compiler_guest.inc.c')},
@@ -9231,6 +9250,7 @@ def build(arch,work,out):
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     return modules
 if guest_cli.prepare_only:
+    prepare_dxvk_loader()
     print(json.dumps({'overlay':str(overlay),'revisions':len(revisions),'status':'prepared, not built'}))
     raise SystemExit(0)
 if guest_cli.process32_only:
@@ -9245,9 +9265,11 @@ if guest_cli.process32_only:
         shutil.copyfile(ROOT/'platform/ps4'/header,overlay/'ntdll'/header)
     (overlay/'ntdll/loader.c').write_text(patch_root_loader((SOURCE/'dlls/ntdll/loader.c').read_text()))
     sources={'ntdll':{'loader':'dlls/ntdll/loader.c'}}
+    prepare_dxvk_loader()
     process_modules=build('i386',ROOT/'build/steamstub-process32',ROOT/'out/steamstub-process32')
     print(json.dumps({'process32':process_modules,'classification':'built, hardware pending'}))
     raise SystemExit(0)
+prepare_dxvk_loader()
 modules=build('x86_64',work,out)
 modules32=build('i386',ROOT/'build/guest-hw-i386',ROOT/'out/guest-hw-i386')
 print(json.dumps({name:e['sha256'] for name,e in modules.items()}|{'i386:'+name:e['sha256'] for name,e in modules32.items()}|{'revisions':len(revisions)}))

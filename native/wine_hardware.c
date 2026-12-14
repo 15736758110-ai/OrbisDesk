@@ -6,8 +6,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/mman.h>
@@ -53,6 +56,11 @@ const char *pw_hw_app_release(void) {return HW_RELEASE;}
 #define HW_DIR "/data/orbisdesk/w303"
 #define HW_EXE "C:\\windows\\explorer.exe"
 #define HW_RESULT "text-result.txt"
+/* The optional WoW64 yield path reads these native fields in win64 PE code. */
+_Static_assert(SYS_getrusage==117 && SYS_sched_yield==331 && RUSAGE_THREAD==1,
+               "The fast WoW64 scheduler syscall ABI changed");
+_Static_assert(offsetof(struct rusage,ru_nvcsw)==128 && offsetof(struct rusage,ru_nivcsw)==136 &&
+               sizeof(struct rusage)<=272,"The fast WoW64 rusage ABI changed");
 #ifndef PW_MANGOHUD_LAYER_ENABLED
 #define PW_MANGOHUD_LAYER_ENABLED 1
 #endif
@@ -482,6 +490,47 @@ void pw_hw_close_title(void)
 {
     note(HW_BUILD " PWBIGPICTURE close_title\n");
     __wrap__exit(0);
+}
+/* 06.35 (GTA IV run alone for DXVK 3.1.1, run-0350: its gta4Browser.exe replaced the title): a program set to run in a
+ * separate process, started by a title that runs alone (the stock kernelbase of a 32-bit program has no separate
+ * route), is asked of the spawn watcher (pop_separate_watch) exactly as kernelbase asks it (tools/build-guest-hw.py:
+ * "token\nimage\ncommand line\ndirectory\n"). Returns 0 with the new process's Windows ids, -1 when it did not start. */
+int pw_hw_separate_child(const char *image,const char *command,const char *dir,unsigned int *pid,unsigned int *tid);
+int pw_hw_separate_child(const char *image,const char *command,const char *dir,unsigned int *pid,unsigned int *tid)
+{
+    char path[128],failed[128],text[4096];
+    unsigned long token=((unsigned long)time(NULL)*2654435761u^(unsigned long)getpid())&0x7fffffff;
+    if(!token) token=1;
+    *pid=*tid=0;
+    int n=snprintf(text,sizeof(text),"%lu\n%s\n%s\n%s\n",token,image,command&&command[0]?command:image,dir?dir:"");
+    if(n<=0||n>=(int)sizeof(text)) return -1;
+    FILE *request=fopen(POP_SEP_REQUEST ".alone","wb");
+    if(!request) {note(HW_BUILD " PWSEP alone_request_failed errno=%d\n",errno);return -1;}
+    int ok=fwrite(text,1,(size_t)n,request)==(size_t)n;
+    ok=!fclose(request)&&ok;
+    if(!ok||rename(POP_SEP_REQUEST ".alone",POP_SEP_REQUEST)) {note(HW_BUILD " PWSEP alone_request_failed errno=%d\n",errno);return -1;}
+    note(HW_BUILD " PWSEP alone_request token=%lu image=%s dir=%s\n",token,image,dir?dir:"");
+    snprintf(path,sizeof(path),POP_SEP_DIR "/started-%lu",token);
+    snprintf(failed,sizeof(failed),POP_SEP_DIR "/failed-%lu",token);
+    for(int tries=0;tries<300;tries++) {   /* 30 s, as kernelbase waits */
+        struct stat st;
+        if(!stat(failed,&st)) {unlink(failed);note(HW_BUILD " PWSEP alone_failed token=%lu\n",token);return -1;}
+        FILE *started=fopen(path,"rb");
+        if(started) {
+            char line[64];size_t got=fread(line,1,sizeof(line)-1,started);fclose(started);line[got]=0;
+            if(got&&line[got-1]=='\n') {
+                unsigned int a=0,b=0;
+                if(sscanf(line,"%u %u",&a,&b)>=1&&a) {
+                    unlink(path);*pid=a;*tid=b;
+                    note(HW_BUILD " PWSEP alone_started token=%lu pid=%04x tid=%04x\n",token,a,b);
+                    return 0;
+                }
+            }
+        }
+        usleep(100000);
+    }
+    note(HW_BUILD " PWSEP alone_timeout token=%lu\n",token);
+    return -1;
 }
 int pw_hw_switch_program(const char *image,const char *command_line)
 {
@@ -1527,7 +1576,7 @@ int main(void)
      * with controller input (native/hw_pad.c); explorer runs until the app closes. */
     enum {MAX_LAUNCH_ARGS=16};  /* W265 (W263: PoP, Worms 3D): was 6, as the switch's */
     static char exe_arg[300],wine_args[MAX_LAUNCH_ARGS][300];
-    char *args[29+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
+    char *args[30+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
     int argc=4;
     snprintf(exe_arg,sizeof(exe_arg),"--wine-exe=" HW_EXE);
     /* W043: a program started from the desktop (HW_NEXT) comes first, once */
@@ -1620,6 +1669,24 @@ int main(void)
      * (kernelbase/ntdll of tools/build-guest-hw.py) instead of relaunching the title */
     static char guests[]="--env=WINE_PS4_GUESTS=1";
     args[argc++]=guests;
+    /* off unless /data/orbisdesk/wow64-fast-crossings.txt holds "1
+" (docs/INPROC_SYNC.md) */
+    static char fast_qpc[64]="--env=PW_WOW64_FAST_QPC_HZ=0";
+    int qpc_fd=sceKernelOpen("/data/orbisdesk/wow64-fast-crossings.txt",O_RDONLY,0);
+    if(qpc_fd>=0) {
+        char value[3];
+        ssize_t n=sceKernelRead(qpc_fd,value,sizeof(value));
+        sceKernelClose(qpc_fd);
+        if(n==2 && value[0]=='1' && value[1]=='
+') {
+            extern uint64_t sceKernelGetTscFrequency(void);
+            snprintf(fast_qpc,sizeof(fast_qpc),"--env=PW_WOW64_FAST_QPC_HZ=%llu",
+                     (unsigned long long)sceKernelGetTscFrequency());
+            note(HW_BUILD " PWWOW %s
+",fast_qpc+6);
+        }
+    }
+    args[argc++]=fast_qpc;
     /* W078: Mesa's WGL/Zink (opengl32.dll) reports on Windows through stderr and
      * OutputDebugString (util/log ignores MESA_LOG_FILE there, W077); Wine logs the latter
      * as a warning of its seh channel, which goes to the run log. */

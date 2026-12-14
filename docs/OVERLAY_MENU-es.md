@@ -59,6 +59,7 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | | GENERAR CUADROS | interruptor | por programa, `framegen.<exe>=on` |
 | | ESTADÍSTICAS: la lectura propia, o la tecla de MangoHud | interruptor, o `MANGOHUD` | no se guarda |
 | GRÁFICOS | RENDERIZADO: DXVK o wined3d, Vulkan u OpenGL | deslizador | por programa de 32 bits, registro de Wine (desde el próximo arranque) |
+| | VERSIÓN DE DXVK: 2.7.1 (predeterminada), 3.1.1 (experimental), 2.7.1 ASYNC o 3.1.1 ASYNC | desplegable | por programa, `dxvk.<exe>=`, desde el próximo arranque |
 | | ESTIRAR | interruptor | por programa, `stretch.<exe>=on` |
 | CONTROLES | CONTROL: genérico, Xbox 360, Xbox One, DualSense | deslizador | por programa, `pad.<exe>=` |
 | | INTERCAMBIAR STICKS | interruptor | por programa, `swapsticks.<exe>=on` |
@@ -75,6 +76,20 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | STEAM (05.83) | MODO DE INICIO: directo, emulador de Steam API, emulación completa, ColdClient + SteamStub, Steam de Valve (Online) | deslizador | por juego de Steam, `.orbisdesk-launch-mode.txt` en su carpeta, que escribe el cliente de Steam al cerrar el juego |
 | | STEAM BIG PICTURE (05.86: solo acá) | acción | no |
 | SALIR | CERRAR EL PROGRAMA (VOLVER AL ESCRITORIO para un programa que corre solo) | acción | no |
+
+Las versiones alternativas de DXVK se eligen antes de que el proceso raíz de Wine cargue sus DLL gráficas, así que solo
+se aplican a un juego que corre solo (**Exclusivo**); el escritorio compartido sigue con 2.7.1. Elegir una alternativa
+guarda el modo de ejecución del juego y lo pasa a Exclusivo; volver a 2.7.1 restaura el modo guardado
+(`dxvkmode.<exe>=` en `overlay.ini`). Pasar de una alternativa a otra deja el modo como está. Las opciones ASYNC son
+dxvk-gplasync, iniciado con `DXVK_ASYNC=1`: un pipeline que todavía no se compiló se salta en ese dibujo en lugar de
+frenar el cuadro. El loader registra `PWDXVK selected=<versión>`.
+
+Un programa que inicia un juego que corre solo, y que está configurado para correr en un proceso separado (por ejemplo
+`gta4Browser.exe`), arranca como proceso propio en lugar de reemplazar al juego (`PWSEP alone_started`).
+
+En una PS4 Pro (12.50), GTA IV arrancó con cada opción y la generación de cuadros produjo cuadros con las cuatro. 2.7.1
+mantuvo los tiempos de cuadro más parejos; 3.1.1 y las dos ASYNC no fueron más rápidas. Con la 06.37 las alternativas
+cargan la capa de MangoHud, así que su fila de FPS dice FG; esa build todavía no se probó en la consola.
 
 `overlay.ini`, `padtype.txt` y los valores del registro se escriben igual que antes. Los archivos existentes no necesitan cambios.
 

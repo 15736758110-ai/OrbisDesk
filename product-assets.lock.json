@@ -16,6 +16,21 @@
       "url": "https://github.com/doitsujin/dxvk/releases/download/v2.7.1/dxvk-2.7.1.tar.gz",
       "sha256": "d85ce7c79f57ecd765aaa1b9e7007cb875e6fde9f6d331df799bce73d513ce87"
     },
+    "dxvk-alternate": {
+      "path": ".deps/downloads/dxvk-3.1.1/dxvk-3.1.1.tar.gz",
+      "url": "https://github.com/doitsujin/dxvk/releases/download/v3.1.1/dxvk-3.1.1.tar.gz",
+      "sha256": "40565b4a724aadc4433fa4e010b4b23916d9b1f1baeee64e17186db94f54e608"
+    },
+    "dxvk-async-2.7.1": {
+      "path": ".deps/downloads/dxvk-gplasync/dxvk-gplasync-v2.7.1-1.tar.gz",
+      "url": "https://gitlab.com/api/v4/projects/Ph42oN%2Fdxvk-gplasync/repository/files/releases%2Fdxvk-gplasync-v2.7.1-1.tar.gz/raw?ref=159ee8ef743d18769dfea284ea95393aca6b8421",
+      "sha256": "590050b88be7b156cf641abe762e1ad47ebbe828f7f0edb2970aa4716ee3af6d"
+    },
+    "dxvk-async-3.1.1": {
+      "path": ".deps/downloads/dxvk-gplasync/dxvk-gplasync-v3.1.1-1.tar.gz",
+      "url": "https://gitlab.com/api/v4/projects/Ph42oN%2Fdxvk-gplasync/repository/files/releases%2Fdxvk-gplasync-v3.1.1-1.tar.gz/raw?ref=04e50ed2c4dee43e64d30119b2c5b26a23e2b6a4",
+      "sha256": "11b888a49e9f8724a950d19bfef2f5866f91f86a9fb1b31ce0160411271af115"
+    },
     "vkd3d-proton": {
       "path": ".deps/downloads/vkd3d-proton-3.1/vkd3d-proton-3.1.tar.zst",
       "url": "https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.1/vkd3d-proton-3.1.tar.zst",

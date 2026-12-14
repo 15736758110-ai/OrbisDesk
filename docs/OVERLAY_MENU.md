@@ -59,6 +59,7 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | | FRAME GEN | toggle | per program, `framegen.<exe>=on` |
 | | STATISTICS: the own readout, or MangoHud's key | toggle, or `MANGOHUD` | not saved |
 | GRAPHICS | RENDERER: DXVK or wined3d, Vulkan or OpenGL | slider | per 32-bit program, Wine's registry (from its next start) |
+| | DXVK VERSION: 2.7.1 (default), 3.1.1 (experimental), 2.7.1 ASYNC or 3.1.1 ASYNC | dropdown | per program, `dxvk.<exe>=`, next start |
 | | STRETCH | toggle | per program, `stretch.<exe>=on` |
 | CONTROLS | CONTROLLER: generic, Xbox 360, Xbox One, DualSense | slider | per program, `pad.<exe>=` |
 | | SWAP STICKS | toggle | per program, `swapsticks.<exe>=on` |
@@ -75,6 +76,20 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | STEAM (05.83) | LAUNCH MODE: direct, Steam API emulator, full emulation, ColdClient + SteamStub, Valve Steam (Online) | slider | per Steam game, its folder's `.orbisdesk-launch-mode.txt`, written by the Steam client when the game closes |
 | | STEAM BIG PICTURE (05.86: only here) | action | no |
 | EXIT | CLOSE THE PROGRAM (BACK TO THE DESKTOP for a program that runs alone) | action | no |
+
+The alternate DXVK builds are selected before the root Wine process loads its graphics DLLs, so they apply only to a
+game that runs alone (**Exclusive**); the shared desktop keeps 2.7.1. Choosing an alternate saves the game's execution
+mode and switches it to Exclusive; choosing 2.7.1 again restores the saved mode (`dxvkmode.<exe>=` in `overlay.ini`).
+Moving from one alternate to another leaves the mode as it is. The ASYNC choices are dxvk-gplasync, started with
+`DXVK_ASYNC=1`: a pipeline that is not compiled yet is skipped for that draw instead of stalling the frame. The loader
+records `PWDXVK selected=<version>`.
+
+A program that a game running alone starts, and that is set to run in a separate process (for example
+`gta4Browser.exe`), starts as its own process instead of replacing the game (`PWSEP alone_started`).
+
+On a PS4 Pro (12.50), GTA IV started with each choice and frame generation produced frames with all four. 2.7.1 kept
+the steadiest frame times; 3.1.1 and both ASYNC builds were not faster. With 06.37 the alternates load MangoHud's layer
+so its FPS row reads FG; that build has not been tested on the console yet.
 
 `overlay.ini`, `padtype.txt` and the registry values are written exactly as before. Existing files need no change.
 

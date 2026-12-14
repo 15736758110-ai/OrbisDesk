@@ -417,6 +417,8 @@ shutil.copyfile(ROOT/'out/wowprospero-ps4/x86_64-windows/wowprospero.dll',prefix
 # wowprospero.dll as fallback (tools/build-wow64native-ps4.py); this wow64.dll replaces the one above.
 native_cpu=json.loads((ROOT/'out/wow64native-ps4/manifest.json').read_text())
 if native_cpu['builder_sha256']!=sha(ROOT/'tools/build-wow64native-ps4.py'):raise SystemExit('wow64native differs from its builder')
+if native_cpu['qpc_source_sha256']!=sha(ROOT/'platform/ps4/pw_wow64_qpc.inc.c'):
+    raise SystemExit('WoW64 fast crossings source changed after staging the CPU provider')
 for e in native_cpu['modules'].values():
     source=ROOT/'out/wow64native-ps4'/e['path'];copy_verified(source,data/'wine/lib/wine/x86_64-windows'/source.name,e['sha256'])
 shutil.copyfile(ROOT/'out/wow64native-ps4/x86_64-windows/wow64native.dll',prefix/'drive_c/windows/system32/wow64native.dll')
@@ -459,6 +461,31 @@ for key,e in dxvk['files'].items():
     # to create swap chains for DXVK devices in explorer's process; 05.90: x32 too, for the 32-bit
     # guests of explorer's 32-bit world (Far Cry 3 DX11), whose builtin i386 dxgi is the hardware one
     if key in ('x64/dxgi.dll','x32/dxgi.dll'):copy_verified(ROOT/'out/dxvk'/e['path'],folder/'dxvk_dxgi.dll',e['sha256'])
+dxvk_alternate_root=ROOT/'out/dxvk-alternate'
+dxvk_alternate=json.loads((dxvk_alternate_root/'manifest.json').read_text())
+dxvk_alternate_pin=json.loads((ROOT/'product-assets.lock.json').read_text())['downloads']['dxvk-alternate']
+if (dxvk_alternate['builder_sha256']!=sha(ROOT/'tools/stage-dxvk-alternate.py') or
+        dxvk_alternate['version']!='3.1.1' or dxvk_alternate['archive_sha256']!=dxvk_alternate_pin['sha256'] or
+        {k.replace('dxvk_dxgi.dll','dxgi.dll') for k in dxvk_alternate['files']}!=set(dxvk['files'])):  # its dxgi is dxvk_dxgi.dll
+    raise SystemExit('Alternate DXVK manifest differs from its pinned recipe')
+for key,entry in dxvk_alternate['files'].items():
+    arch,name=key.split('/')
+    folder=prefix/'drive_c/windows'/('system32' if arch=='x64' else 'syswow64')/'orbis-dxvk-3.1.1'
+    folder.mkdir(parents=True,exist_ok=True)
+    copy_verified(dxvk_alternate_root/key,folder/name,entry['sha256'])
+# W303 06.36: dxvk-gplasync 2.7.1-1 and 3.1.1-1 (tools/stage-dxvk-async.py), per-game choices beside 3.1.1
+dxvk_async=json.loads((ROOT/'out/dxvk-async/manifest.json').read_text())
+dxvk_async_pins=json.loads((ROOT/'product-assets.lock.json').read_text())['downloads']
+if (dxvk_async['builder_sha256']!=sha(ROOT/'tools/stage-dxvk-async.py') or
+        {v:b['archive_sha256'] for v,b in dxvk_async['versions'].items()}!=
+        {v+'-async':dxvk_async_pins['dxvk-async-'+v]['sha256'] for v in ('2.7.1','3.1.1')}):
+    raise SystemExit('dxvk-async differs from its stager or its pins')
+for version,block in dxvk_async['versions'].items():
+    for key,entry in block['files'].items():
+        arch,name=key.split('/')
+        folder=prefix/'drive_c/windows'/('system32' if arch=='x64' else 'syswow64')/('orbis-dxvk-'+version)
+        folder.mkdir(parents=True,exist_ok=True)
+        copy_verified(ROOT/'out/dxvk-async'/version/key,folder/name,entry['sha256'])
 # alpha-4: vkd3d-proton (tools/stage-vkd3d-proton.py) as the native d3d12/d3d12core of 64-bit programs, chosen by
 # user.reg DllOverrides below: Direct3D 12 for every program, not only those that carry their own copy (VF3 recomp).
 # Its swap chains go through DXVK's dxgi (tools/build-dxgi-hw.py); x86 is not staged (the stager says why).
