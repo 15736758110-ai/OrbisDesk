@@ -3116,10 +3116,11 @@ void DrawTab(Shell& shell) {
         view.name = DriveName(drive);
         if (!drive.id.empty() && drive.id == DefaultStorageId()) view.chip = "DEFAULT INSTALL LOCATION";
         view.paths = orbisdesk::StorageWindowsPath(drive.library, "") + " \xc2\xb7 " + drive.library;
-        std::uint64_t steam = 0, epic = 0;
+        std::uint64_t steam = 0, epic = 0, gog = 0;
         for (const auto* game : list) {
           const auto bytes = Info(shell, *game).bytes;
           if (game->epic) epic += bytes;
+          else if (game->gog) gog += bytes;
           else steam += bytes;
           view.games.push_back({game->name, Size(bytes)});
         }
@@ -3128,7 +3129,8 @@ void DrawTab(Shell& shell) {
           const auto used = total > free ? total - free : 0;
           view.steam_permille = static_cast<int>(std::min<std::uint64_t>(1000, steam * 1000 / total));
           view.epic_permille = static_cast<int>(std::min<std::uint64_t>(1000, epic * 1000 / total));
-          const auto known_games = steam + epic;
+          view.gog_permille = static_cast<int>(std::min<std::uint64_t>(1000, gog * 1000 / total));
+          const auto known_games = steam + epic + gog;
           const auto other = used > known_games ? used - known_games : 0;
           view.other_permille = static_cast<int>(std::min<std::uint64_t>(1000, other * 1000 / total));
           view.other_label = "OTHER FILES " + Size(other);
@@ -3139,6 +3141,7 @@ void DrawTab(Shell& shell) {
         }
         view.steam_label = "STEAM GAMES " + Size(steam);
         view.epic_label = "EPIC GAMES " + Size(epic);
+        view.gog_label = "GOG GAMES " + Size(gog);
         if (shell.st_game >= static_cast<int>(list.size())) shell.st_game = list.empty() ? 0 : static_cast<int>(list.size()) - 1;
         view.game = shell.st_game;
         view.note = drive.external ? "Unplugging this drive marks its games DRIVE OFFLINE until it is back. Nothing is forgotten."
