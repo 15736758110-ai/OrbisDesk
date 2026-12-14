@@ -884,7 +884,7 @@ revise('dlls/win32u/vulkan.c','''        create_info_host.pNext = &scaling;''','
 # presenter dropped every image (PWPIXELS rejected format=0); tools/vk-h0/patch-mesa-wsi.py now offers
 # the _SRGB formats. One line per swapchain, so it is logged without traces.
 revise('dlls/win32u/vulkan.c','''    if (surface) create_info_host.surface = surface->obj.host.surface;''','''#ifdef __ORBIS__
-    ERR( "PWVK create_swapchain hwnd=%p %ux%u format=%d colorspace=%d flags=%#x images=%u\\n", surface->hwnd,
+    ERR( "PWVK create_swapchain hwnd=%p %ux%u format=%d colorspace=%d flags=%#x images=%u\\n", surface ? surface->hwnd : NULL,
          create_info->imageExtent.width, create_info->imageExtent.height, create_info->imageFormat,
          create_info->imageColorSpace, create_info->flags, create_info->minImageCount );
 #endif
