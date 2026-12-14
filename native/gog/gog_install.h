@@ -4,8 +4,9 @@
 // Then, as Playden's install runner does (playden-ps5 src/stores/gog_install.cpp, GPL-3.0-or-later):
 // 1. the base product's goggame-<id>.info gives the program Play starts (its primary play task);
 // 2. each product's goggame-<id>.script runs once: support files copied into the game's folder, INI values set;
-// 3. the scripts' registry values become the game's registry.seed (docs/STEAM_REGISTRY_SEEDS.md), which Play applies
-//    on the game's first start;
+// 3. GOG Galaxy's key for the game (HKLM\Software\GOG.com\Games\<id>, which a game's launcher may read) and the
+//    scripts' registry values become the game's registry.seed (docs/STEAM_REGISTRY_SEEDS.md), which Play applies on
+//    the game's first start;
 // 4. OrbisDesk's record, .orbisdesk-gog, is written last, with the redistributables the build names (downloaded
 //    under .playden-gog/redist/, run by the first Play: gog_redist.h), and the installer's journal folder goes.
 //
@@ -108,6 +109,11 @@ InstallOutcome RunInstall(Account& account, const InstallJob& job, const Install
 
 // A stopped install's folder: the installer's journal is there and the record isn't.
 bool IsPartialInstall(const std::string& root);
+
+// Brings the game's registry.seed up to the values this OrbisDesk writes for it (GOG Galaxy's key, then its scripts'
+// registry values), for a game an older one installed: its record and its scripts stay as they are. True when the
+// seed changed (and the record's count with it); the caller arms it, so the next start applies it.
+bool RefreshRegistrySeed(const std::string& root, std::string windows_root, InstallRecord* record);
 
 // ---- updates ----
 // An update stages only the files of GOG's live build (with the owned DLC, as an install takes them) that differ from

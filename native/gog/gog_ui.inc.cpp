@@ -682,6 +682,10 @@ bool GogPlay(Shell& shell, const Game& game) {
     note("PWGOG play redist plan=failed errno=%d", errno);
     pending.clear();
   }
+  // a game an older OrbisDesk installed gets the seed this one writes (Galaxy's key, HKLM/HKCU script values)
+  if (og::RefreshRegistrySeed(root, windows_root, &*record))
+    note("PWGOG play registry_seed refreshed values=%zu armed=%d", record->registry_values,
+         orbisdesk::SetRegistrySeedState(root, "pending"));
   const bool seed = RegistrySeedArmed(root);
   if (seed || !pending.empty()) {
     // the launch plan steam-open --play reads (PrepareNonSteamRegistrySeed's): the seed, the redistributables, then
