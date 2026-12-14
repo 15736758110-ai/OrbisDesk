@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "game": "Manhunt",
+  "exe": "manhunt.exe",
+  "source": "other",
+  "bits": "32",
+  "status": "works",
+  "orbisdesk": {
+    "version": "05.60",
+    "release": "BETA-1"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "exclusive",
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "",
+  "date": "2026-12-09",
+  "source_issue": 264,
+  "exported": true
+}
