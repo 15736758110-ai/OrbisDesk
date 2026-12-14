@@ -303,6 +303,17 @@ int main(int argc, char** argv) {
     s.detail = "The desktop is one step away under Exit to desktop. If Big Picture can't open, OrbisDesk starts the desktop instead.";
     s.saved = "Applies from the next start. Saved on the console in /data/orbisdesk/startup.ini.";
     shot("08-settings", [&](Painter& p) { DrawSettings(p, s); }, {"Start OrbisDesk in", "STEAM BIG PICTURE", "startup.ini"});
+    // More rows than the panel holds: the list scrolls with the selection and the description stays inside
+    s.rows = {{"Start OrbisDesk in", "STEAM BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
+              {"Steam language", "English", false, false}, {"Download connections", "8", true, false},
+              {"Exit to desktop", "CROSS", false, true}, {"Add a non-Steam game", "CROSS", false, true},
+              {"Create shortcuts", "CROSS", false, true}, {"Steam Online", "NOT RUNNING", false, true},
+              {"OrbisDesk updates", "UP TO DATE", false, false}, {"Steam account", "orbis_player", false, false}};
+    s.selected = 8;
+    s.lead = "Check for the latest published OrbisDesk release. Drafts and CI artifacts are ignored.";
+    s.detail = "OrbisDesk 04.56 is up to date. Press X to check again.";
+    s.saved.clear();
+    shot("08b-settings-scroll", [&](Painter& p) { DrawSettings(p, s); }, {"OrbisDesk updates", "Steam account"});
   }
   {
     MenuView m;

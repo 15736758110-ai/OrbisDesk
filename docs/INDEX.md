@@ -230,6 +230,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [FPS_LIMIT.md](FPS_LIMIT.md) — FPS limit (per program)
 - [FRAME_GENERATION.md](FRAME_GENERATION.md) — Frame generation (experimental)
 - [GUEST_COMPATIBILITY.md](GUEST_COMPATIBILITY.md) — Guest launch compatibility: 04.59 candidate
+- [HOLLOW_KNIGHT_MEDIA-AND-CLOUD-2026-12-12.md](HOLLOW_KNIGHT_MEDIA-AND-CLOUD-2026-12-12.md) — Hollow Knight media and Cloud saves — 2026-12-12
 - [HOME_TILES.md](HOME_TILES.md) — PS4 Home-screen tiles for games
 - [INPROC_SYNC.md](INPROC_SYNC.md) — In-process synchronization (events, semaphores, mutexes without the wineserver)
 - [MANAGE_INSTALLATION.md](MANAGE_INSTALLATION.md) — Manage installation
@@ -241,6 +242,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [RELEASES.md](RELEASES.md) — Product builds, releases and the development branch
 - [RELEASE_LICENSES.md](RELEASE_LICENSES.md) — Release licenses (alpha-1)
 - [RELEASE_TRACES.md](RELEASE_TRACES.md) — Release traces: one switch for alpha-1
+- [RELEASE_UPDATES.md](RELEASE_UPDATES.md) — OrbisDesk release updates
 - [RUNTIME_SIZE.md](RUNTIME_SIZE.md) — Runtime size
 - [SEAMONKEY_DESCRIPTORS.md](SEAMONKEY_DESCRIPTORS.md) — SeaMonkey and the title's file descriptors
 - [SEAMONKEY_FILE_LOCKS.md](SEAMONKEY_FILE_LOCKS.md) — SeaMonkey, SQLite and byte-range file locks

@@ -63,10 +63,16 @@ needs_exe_wrapper = true
 
 # W249 (W248: the loader found no "overlay_GetInstanceProcAddr" in it and left the layer out): on x86 the
 # VKAPI_CALL entry points are __stdcall and were exported as "overlay_GetInstanceProcAddr@8"; the loader asks
-# for the plain names the manifest gives, as on x64
+# for the plain names the manifest gives, as on x64.
+# -ffp-exception-behavior=maytrap: the layer runs on the program's own thread (vkCreateInstance), and on i386
+# clang converts float to int64 with x87 fistpll. Without it clang computes such a conversion before the test
+# that guards it: fpsLimiter's int64_t(1e9f / tar) ran with fps_limit 0 (the default) and left the x87
+# invalid-operation flag set in the program's thread. A game that then unmasks it with _controlfp (Need for
+# Speed Most Wanted) faults (c0000090) at its next x87 instruction. With maytrap no FP operation is moved
+# ahead of its condition.
 [built-in options]
-c_args = [$prefix_map]
-cpp_args = [$prefix_map]
+c_args = [$prefix_map, '-ffp-exception-behavior=maytrap']
+cpp_args = [$prefix_map, '-ffp-exception-behavior=maytrap']
 c_link_args = ['-Wl,--kill-at']
 cpp_link_args = ['-Wl,--kill-at']
 

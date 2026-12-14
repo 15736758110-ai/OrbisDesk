@@ -1,0 +1,39 @@
+diff --git a/src/steam/backend/http_client.cpp b/src/steam/backend/http_client.cpp
+index a1f2c6f..47ede68 100644
+--- a/src/steam/backend/http_client.cpp
++++ b/src/steam/backend/http_client.cpp
+@@ -1,6 +1,7 @@
+ #include "steam/backend/http_client.h"
+ 
+ #include <strings.h>
++#include <sys/socket.h>
+ 
+ #include "steam/backend/native_network.h"
+ #include "steam/backend/native_resolution_cache.h"
+@@ -48,6 +49,18 @@ bool MultiplyWithin(std::size_t left, std::size_t right, std::size_t limit,
+   return true;
+ }
+ 
++// OrbisDesk: the console's kernel gives a new TCP socket a 64 KiB receive buffer, so one connection carries at most
++// 64 KiB per round trip: about 0.7 MB/s from a CDN 90 ms away, however fast the line. A bigger buffer, asked for before
++// the connection opens so the window scale is offered, lets it carry more; the kernel holds the request to its own
++// maximum. Best effort: a refusal leaves the kernel's size.
++int GrowReceiveBuffer(void*, curl_socket_t socket, curlsocktype purpose) {
++  if (purpose == CURLSOCKTYPE_IPCXN) {
++    const int bytes = 4 << 20;
++    (void)setsockopt(socket, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof(bytes));
++  }
++  return CURL_SOCKOPT_OK;
++}
++
+ size_t WriteBody(char* bytes, size_t size, size_t count, void* context) {
+   auto& transfer = *static_cast<TransferBuffer*>(context);
+   std::size_t length = 0;
+@@ -285,6 +298,7 @@ class HttpClient::Impl {
+     PLAYDEN_SETOPT(CURLOPT_REDIR_PROTOCOLS_STR, "https");
+     PLAYDEN_SETOPT(CURLOPT_NOSIGNAL, 1L);
+     PLAYDEN_SETOPT(CURLOPT_TCP_KEEPALIVE, 1L);
++    PLAYDEN_SETOPT(CURLOPT_SOCKOPTFUNCTION, GrowReceiveBuffer);
+     if (request.method != HttpMethod::kGet) {
+       PLAYDEN_SETOPT(CURLOPT_FRESH_CONNECT, 1L);
+       PLAYDEN_SETOPT(CURLOPT_FORBID_REUSE, 1L);

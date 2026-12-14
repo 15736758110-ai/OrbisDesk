@@ -812,6 +812,17 @@ for proof in ('out/explorer-hw/manifest.json','out/wfm/manifest.json'):
 for target in (data/'wine/lib/wine/x86_64-windows/explorer.exe',prefix/'drive_c/windows/explorer.exe',
                prefix/'drive_c/windows/system32/explorer.exe'):
     copy_verified(ROOT/'out/explorer-hw'/explorer['path'],target,explorer['sha256'])
+# Issue #289: the hardware shell32 Run dialog resolves a command line into its executable and
+# arguments; the generated overlay changes only dialogs.c from the pinned Wine build.
+shell32_build=json.loads((ROOT/'out/shell32-hw/manifest.json').read_text())
+if shell32_build.get('builder_sha256')!=sha(ROOT/'tools/build-shell32-hw.py'):
+    raise SystemExit('shell32 differs from its builder')
+if shell32_build.get('wine_commit')!=wine_commit:
+    raise SystemExit('shell32 was built from a different Wine revision')
+shell32=shell32_build['shell32']
+for target in (data/'wine/lib/wine/x86_64-windows/shell32.dll',
+               prefix/'drive_c/windows/system32/shell32.dll'):
+    copy_verified(ROOT/'out/shell32-hw'/shell32['path'],target,shell32['sha256'])
 # W058: WFM, the Winlator File Manager (tools/build-wfm.py), in system32 (alpha-1: without libcdio.dll).
 wfm_files=json.loads((ROOT/'out/wfm/manifest.json').read_text())['files']
 if 'libcdio.dll' in wfm_files:raise SystemExit('out/wfm still has libcdio.dll: rerun tools/build-wfm.py (alpha-1 licences)')
@@ -875,7 +886,7 @@ for name,e in guest32['modules'].items():
 # W303: every unpatched module this builder takes from the host tree (here and below), made first: a cleaned
 # host tree (one rebuild with -ffile-prefix-map) only has what the closure and the stagers built
 HOST_TREE_MODULES=[f'dlls/{stem}/x86_64-windows/{stem}.dll' for stem in
-                   ('winevulkan','vulkan-1','winhttp','jsproxy','avrt','dxgi','d3dcompiler_47','dwmapi','wined3d')]
+                   ('winevulkan','vulkan-1','winhttp','jsproxy','avrt','dxgi','d3dcompiler_47','dwmapi','wined3d','shell32')]
 HOST_TREE_MODULES+=[f'dlls/{stem}/i386-windows/{stem}.dll' for stem in ('d3dcompiler_47','dwmapi')]
 require_host_targets(HOST_TREE_MODULES)
 vulkan_files={}
@@ -1200,11 +1211,11 @@ text=text[:overrides]+'"dxgi"="native,builtin"\n'+text[overrides:]
 # its default list (pulse, alsa, oss, coreaudio) has none that exists here.
 if '[Software\\\\Wine\\\\Drivers]' in text:raise SystemExit('user.reg: unexpected Drivers key')
 text+='\n[Software\\\\Wine\\\\Drivers] 1793390636\n#time=1dd68a9cb52bf36\n"Audio"="ps4"\n'
-# DMC HD Collection (05.54): the PS4 runtime ships the FFmpeg-backed winedmo ASF reader, not Wine's
-# GStreamer byte-stream handler. A fresh prefix must therefore route ASF files to winedmo even when
-# no per-title setting exists; otherwise MFCreateSourceReaderFromURL selects an unavailable GStreamer
-# handler and DMC dereferences a null source reader. Existing prefixes receive this build-owned key
-# through upload-hardware.py's normal user.reg merge.
+# The PS4 runtime ships FFmpeg-backed winedmo readers for ASF/WMV and MP4/H.264, not Wine's
+# GStreamer byte-stream handler. A fresh prefix must therefore route these formats to winedmo even
+# when no per-title setting exists; otherwise MFCreateSourceReaderFromURL selects an unavailable
+# GStreamer handler. Existing prefixes receive this build-owned key through upload-hardware.py's
+# normal user.reg merge.
 if '[Software\\\\Wine\\\\MediaFoundation]' in text:
     raise SystemExit('user.reg: unexpected MediaFoundation key')
 text+='\n[Software\\\\Wine\\\\MediaFoundation] 1793390636\n#time=1dd68a9cb52bf36\n"DisableGstByteStreamHandler"=dword:00000001\n'
@@ -1712,10 +1723,32 @@ install_text+=''.join(install_line('P',p) for p in CONSOLE_OWNED_FILES)
 install_text+=''.join(install_line('V',v) for v in vcrt_files)
 install_text+=''.join(install_line('D',d) for d in runtime_directories)
 install_text+=''.join(install_line('F','%s %d %s'%(e['sha256'],e['bytes'],path)) for path,e in runtime_files.items())
+# The package carries the runtime as one file, runtime.pack, holding each distinct content once (an L line: its
+# SHA-256 and offset), not as 3,800 files: the package's file system rounds every file up to a 64 KB block (about
+# 170 MB over the runtime's small files), and about 110 MB are the same bytes under a second name (Wine Mono's
+# 4.5 and gac assemblies, the VC++ fallback copies, the .nls tables, the dxvk_ DLLs). The launcher copies each
+# file out of the pack by its range and checks its SHA-256 (native/hw_install.h). The registry files stay files
+# of their own: the launcher merges each one from the package in place (hw_install_user_reg, and the system.reg
+# merge that keeps installed programs' keys, hw_install_system_reg), never through the copy.
+PACK_IN_PLACE={'wine-prefix/user.reg','wine-prefix/system.reg'}
+for path in PACK_IN_PLACE:
+    if path not in runtime_files:raise SystemExit('runtime file the launcher reads in place is missing: '+path)
+runtime_pack=work/'runtime.pack';packed_at={};pack_bytes=0
+if not args.runtime_outside_package:
+    with runtime_pack.open('wb') as pack:
+        for path,e in runtime_files.items():
+            if path in PACK_IN_PLACE or e['sha256'] in packed_at:continue
+            body=(data/path).read_bytes()
+            if hashlib.sha256(body).hexdigest()!=e['sha256']:raise SystemExit('runtime file changed while packing: '+path)
+            packed_at[e['sha256']]=pack_bytes;pack.write(body);pack_bytes+=len(body)
+install_text+=''.join(install_line('L','%s %d'%(digest,offset)) for digest,offset in packed_at.items())
 install_text+=''.join(install_line('O',o) for o in obsolete_files)
 install_txt=work/'install.txt';install_txt.write_bytes(install_text.encode('utf-8'))
 embedded={} if args.runtime_outside_package else {
-    **{'runtime/'+path:data/path for path in runtime_files},'runtime/install.json':install_json,'runtime/install.txt':install_txt}
+    'runtime/runtime.pack':runtime_pack,**{'runtime/'+path:data/path for path in sorted(PACK_IN_PLACE)},
+    'runtime/install.json':install_json,'runtime/install.txt':install_txt}
+print(json.dumps({'runtime_pack_mb':round(pack_bytes/2**20,1),'runtime_pack_contents':len(packed_at),
+                  'runtime_files':len(runtime_files),'duplicate_mb':round((install['bytes']-pack_bytes)/2**20,1)}))
 # alpha-1: nothing of the build PC in what ships. Its checkout and home paths (compilers' __FILE__ and debug
 # strings: -ffile-prefix-map in the builders) and its user's profile, in the runtime and the ELF.
 identity_hits=[]
@@ -1765,7 +1798,8 @@ manifest['user_reg_reset']=user_reg_reset
 manifest['vcrt_fallback']={'doc':'docs/VCRUNTIME_FALLBACK.md','files':vcrt_files,'copies':VCRT_FALLBACK_DIR,
     'list':VCRT_FALLBACK_LIST,'list_sha256':runtime_files[VCRT_FALLBACK_LIST]['sha256'],
     'rule':'a prefix copy that is not a Wine builtin is kept; a missing one is restored from the copies on every start'}
-manifest['runtime_embedded']={'embedded':not args.runtime_outside_package,'install_json':'runtime/install.json','install_json_sha256':sha(install_json),'files':len(runtime_files),'bytes':install['bytes']}
+manifest['runtime_embedded']={'embedded':not args.runtime_outside_package,'install_json':'runtime/install.json','install_json_sha256':sha(install_json),'files':len(runtime_files),'bytes':install['bytes'],
+    'pack':{'path':'runtime/runtime.pack','bytes':pack_bytes,'contents':len(packed_at),'in_place':sorted(PACK_IN_PLACE)}}
 manifest['performance_diagnostics']={'enabled':args.performance_diagnostics,
     'empty_submit':'asynchronous GFX flush CS, original CPU fallback for other queues or explicit control',
     'cpu_control_file':'/data/orbisdesk/perf-empty-submit-cpu.txt',
@@ -1777,6 +1811,8 @@ manifest['performance_diagnostics']={'enabled':args.performance_diagnostics,
 manifest['source_hashes']['native/wine_vk_runtime.c']=sha(ROOT/'native/wine_vk_runtime.c')
 for source in ('platform/ps4/pw_overlay_profiles.h','native/hw_overlay_profiles.inc.c','native/hw_overlay_profiles_draw.inc.c','native/hw_pad_remap.h'):
     manifest['source_hashes'][source]=sha(ROOT/source)
+manifest['shell32_build']=shell32_build
+manifest['source_hashes']['tools/build-shell32-hw.py']=sha(ROOT/'tools/build-shell32-hw.py')
 manifest['overlay_profiles']={'selector':True,'offline_editing':True,'history_entries':128,
     'saved_preference_slots':64,'internal_executables_filtered':True,'file_browser':False,
     'renderer_application':'next executable start','runtime_settings':'apply only for current runtime owner',
