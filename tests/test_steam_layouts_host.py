@@ -77,6 +77,15 @@ int main(){
     if(LayoutDetails(json,&f2)!=1||f2[0].url!="https://cdn/ugc/x/"||f2[0].size!=4567||f2[0].title!="KB+M"||!f2[1].url.empty())return 12;
     if(LayoutDetails("{}",&f2)!=-1)return 13;
   }
+  { /* a game that reads the pad as XInput (native/hw_pad.c's <exe>.xinput): Play doesn't ask Steam */
+    mkdir(STEAM_LAYOUT_DIR,0777);
+    const std::string mark=std::string(STEAM_LAYOUT_DIR)+"/tq.exe.xinput";
+    unlink(mark.c_str());
+    if(!SteamLayoutWanted("Z:\\Games\\TQ.exe"))return 14;
+    FILE* f=fopen(mark.c_str(),"w");if(!f)return 15;fputs("odxinput 1\n",f);fclose(f);
+    if(SteamLayoutWanted("Z:\\Games\\TQ.exe")||!SteamLayoutWanted("Z:\\Games\\Oblivion.exe"))return 16;
+    unlink(mark.c_str());
+  }
   puts("ok");return 0;}
 namespace playden::steam {
 const char* CmErrorName(CmError){return "stub";}
@@ -90,11 +99,14 @@ with tempfile.TemporaryDirectory() as work:
     source = pathlib.Path(work) / 'check.cpp'
     binary = pathlib.Path(work) / 'check'
     source.write_text(code)
-    subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-Wno-misleading-indentation',
+    layouts = pathlib.Path(work) / 'layouts'
+    subprocess.run(['g++', '-std=c++17', f'-DSTEAM_LAYOUT_DIR="{layouts}"', '-Wall', '-Wextra', '-Werror', '-Wno-misleading-indentation',
                     '-Wno-unused-parameter', '-Wno-unused-function', '-O1', '-fsanitize=address,undefined', '-fno-sanitize=vptr',
                     f'-I{root / "native"}', f'-I{root / "native/steam"}', f'-I{playden / "src"}',
                     f'-I{playden / "include"}', str(source), str(playden / 'src/steam/backend/proto_wire.cpp'), str(playden / 'src/steam/backend/json.cpp'),
                     '-o', str(binary)], check=True)
     result = subprocess.run([str(binary)], capture_output=True, text=True)
-    assert result.returncode == 0 and result.stdout.strip() == 'ok', (result.returncode, result.stdout, result.stderr)
+    lines = result.stdout.strip().splitlines()
+    assert result.returncode == 0 and lines[-1] == 'ok', (result.returncode, result.stdout, result.stderr)
+    assert 'PWSTEAM layout skip exe=tq.exe reason=xinput-game' in lines, lines
 print('steam layouts host test passed')

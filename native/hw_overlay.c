@@ -144,7 +144,7 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_KM_MOUSE,S_KM_SYSTEM,S_KM_AUTO,S_KEY_UP,S_KEY_DOWN,S_KEY_LEFT,S_KEY_RIGHT,S_KEY_PGUP,S_KEY_PGDN,
       S_KEY_MOUSE_LEFT,S_KEY_MOUSE_RIGHT,S_KEY_MOUSE_MIDDLE,S_KEY_WHEEL_UP,S_KEY_WHEEL_DOWN,
       S_T_KM_SAVED,S_T_KM_NOT_SAVED,S_T_KM_NO_PROGRAM,S_T_KM_SHARE,S_T_KM_DEFAULT,S_T_KM_NO_DEFAULT,
-      S_T_KM_STEAM,S_T_KM_STEAM_EMPTY,S_T_KM_NO_STEAM,
+      S_T_KM_STEAM,S_T_KM_STEAM_EMPTY,S_T_KM_NO_STEAM,S_T_KM_XINPUT,
       /* issue 278: STEAM APP (L1) and R1 asking Steam */
       S_KM_APP,S_KM_APP_NONE,S_KM_APP_CHANGE,S_KM_APP_ASKING,S_KM_APP_HELP,S_KM_APP_FOOT,
       S_T_KM_ASKING,S_T_KM_NO_APP,S_T_KM_NONE_KEYS,S_T_KM_SIGNED_OUT,S_T_KM_ASK_FAILED,S_T_KM_BUSY,S_T_KM_APP_ZERO,
@@ -362,6 +362,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_DEFAULT]="PREDETERMINADO: OPTIONS LO GUARDA",[S_T_KM_NO_DEFAULT]="SIN PERFIL PREDETERMINADO: VACÍO",
         [S_T_KM_STEAM]="PERFIL DE STEAM: OPTIONS LO GUARDA",[S_T_KM_STEAM_EMPTY]="PERFIL DE STEAM SIN TECLAS",
         [S_T_KM_NO_STEAM]="SIN DISPOSICIÓN DE STEAM: JUEGA DESDE STEAM",
+        [S_T_KM_XINPUT]="EL JUEGO USA EL MANDO: SIN PERFIL DE STEAM",
         [S_KM_APP]="APP DE STEAM:",[S_KM_APP_NONE]="NINGUNA",[S_KM_APP_CHANGE]="L1: CAMBIAR",
         [S_KM_APP_ASKING]="PREGUNTANDO A STEAM...",
         [S_KM_APP_HELP]="EL ID DE LA APP DEL JUEGO EN STEAM: EL NÚMERO DE LA DIRECCIÓN DE SU PÁGINA EN LA TIENDA "
@@ -558,6 +559,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_DEFAULT]="DEFAULT LOADED: OPTIONS SAVES IT",[S_T_KM_NO_DEFAULT]="NO DEFAULT PROFILE: ALL CLEARED",
         [S_T_KM_STEAM]="STEAM LAYOUT LOADED: OPTIONS SAVES IT",[S_T_KM_STEAM_EMPTY]="STEAM LAYOUT: NO KEYS TO MAP",
         [S_T_KM_NO_STEAM]="NO STEAM LAYOUT: PLAY IT FROM STEAM ONCE",
+        [S_T_KM_XINPUT]="THE GAME READS THE PAD: NO STEAM LAYOUT",
         [S_KM_APP]="STEAM APP:",[S_KM_APP_NONE]="NONE",[S_KM_APP_CHANGE]="L1: CHANGE",[S_KM_APP_ASKING]="ASKING STEAM...",
         [S_KM_APP_HELP]="THE GAME'S STEAM APP ID: THE NUMBER IN ITS STORE PAGE'S ADDRESS (STORE.STEAMPOWERED.COM/APP/22330). "
                         "R1 AND PLAY ASK STEAM FOR ITS LAYOUTS WITH IT.",
@@ -2401,7 +2403,9 @@ static void map_default(void)
 }
 /* lock held: R1, READ FROM STEAM (issue 278): the Steam Input layout kept beside the program's EXE, steam_input.vdf,
  * converted (native/steam/steam_input_padmap.h) into pending keys; OPTIONS saves them as DEFAULT's do. A layout with
- * nothing a pad map can hold changes nothing. */
+ * nothing a pad map can hold changes nothing. A game that reads the pad as XInput itself (native/hw_pad.c marks it
+ * <exe>.xinput there) gets no community layout and Steam isn't asked: steam_input.vdf beside its EXE, which someone
+ * put there, is still read. */
 #ifndef STEAM_LAYOUT_DIR  /* a host test points it elsewhere */
 #define STEAM_LAYOUT_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
 #endif
@@ -2411,9 +2415,17 @@ static void map_steam(int ask)
 {
     char folder[400],stem[96],path[520],text[MAP_BASE];
     struct sip_result result;
-    int found=0,mapped=0,full=0;
+    int found=0,mapped=0,full=0,xinput=0;
     const char *source="none";
+    char lower[64];
+    size_t i=0;
     memset(&result,0,sizeof(result));
+    for(;map_program[i] && i<sizeof(lower)-1;i++) lower[i]=(char)tolower((unsigned char)map_program[i]);
+    lower[i]=0;
+    if(lower[0] && snprintf(path,sizeof(path),"%s/%s.xinput",STEAM_LAYOUT_DIR,lower)<(int)sizeof(path)) {
+        struct stat st;
+        xinput=!stat(path,&st);
+    }
     /* steam_input.vdf beside the EXE first; else the community layout the Steam client saved at Play
      * (steam_layouts.inc.cpp): STEAM_LAYOUT_DIR/<exe name, lower case>.vdf */
     for(int pass=0;pass<2 && !found;pass++) {
@@ -2421,11 +2433,7 @@ static void map_steam(int ask)
             if(!hw_windows_program_folder(program_path(map_program),folder,sizeof(folder),stem,sizeof(stem)) ||
                snprintf(path,sizeof(path),"%s/steam_input.vdf",folder)>=(int)sizeof(path)) continue;
         } else {
-            char lower[64];
-            size_t i=0;
-            for(;map_program[i] && i<sizeof(lower)-1;i++) lower[i]=(char)tolower((unsigned char)map_program[i]);
-            lower[i]=0;
-            if(!lower[0] || snprintf(path,sizeof(path),"%s/%s.vdf",STEAM_LAYOUT_DIR,lower)>=(int)sizeof(path)) continue;
+            if(xinput || !lower[0] || snprintf(path,sizeof(path),"%s/%s.vdf",STEAM_LAYOUT_DIR,lower)>=(int)sizeof(path)) continue;
         }
         FILE *file=fopen(path,"rb");
         if(file) {
@@ -2464,8 +2472,9 @@ static void map_steam(int ask)
             map_rsmouse_pending=1;
         }
     }
-    fprintf(stderr,"PWOVERLAY keymap steam program=%s file=%s mapped=%d skipped=%d right_stick_mouse=%d layout=\"%s\"\n",
-            map_program,source,mapped,result.skipped,map_rsmouse_pending,result.title);
+    fprintf(stderr,"PWOVERLAY keymap steam program=%s file=%s mapped=%d skipped=%d right_stick_mouse=%d xinput=%d layout=\"%s\"\n",
+            map_program,source,mapped,result.skipped,map_rsmouse_pending,xinput,result.title);
+    if(!found && xinput) {set_toast(str(S_T_KM_XINPUT));return;}
     if(!found && ask && pw_steam_layout_fetch) {steam_fetch_start();return;}
     set_toast(str(mapped?S_T_KM_STEAM:found?S_T_KM_STEAM_EMPTY:S_T_KM_NO_STEAM));
 }
@@ -2523,7 +2532,8 @@ static void steam_fetch_take(void)
     if(steam_fetch_result>0) {
         if(here) map_steam(0);
         else set_toast(str(S_T_KM_STEAM));
-    } else if(!strcmp(steam_fetch_message,"no-app")) set_toast(str(S_T_KM_NO_APP));
+    } else if(!strcmp(steam_fetch_message,"xinput")) set_toast(str(S_T_KM_XINPUT));
+    else if(!strcmp(steam_fetch_message,"no-app")) set_toast(str(S_T_KM_NO_APP));
     else if(!strcmp(steam_fetch_message,"none-with-keys")) set_toast(str(S_T_KM_NONE_KEYS));
     else if(!strcmp(steam_fetch_message,"signed-out")) set_toast(str(S_T_KM_SIGNED_OUT));
     else if(!strcmp(steam_fetch_message,"busy")) set_toast(str(S_T_KM_BUSY));

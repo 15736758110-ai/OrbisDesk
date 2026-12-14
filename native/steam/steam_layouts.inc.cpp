@@ -9,13 +9,18 @@
 // details come from the Web API's public ISteamRemoteStorage/GetPublishedFileDetails (no key). Each file_url is the layout itself, a text KeyValues file. The first of the top
 // kLayoutCandidates that gives keyboard keys (steam_input_padmap.h, the overlay's converter) is saved as
 // C:\orbis\steam-layouts\<exe name, lower case>.vdf; a layout made of gamepad bindings only gives none. A game with
-// no such layout gets <exe>.none and is asked again after kLayoutRetryDays.
+// no such layout gets <exe>.none and is asked again after kLayoutRetryDays. A game that reads the pad as XInput itself
+// (native/hw_pad.c marks it <exe>.xinput there after half a minute of game mode) is never asked for one: a layout's keys
+// and mouse would only take its own controller support away (Titan Quest, 06.57).
 #include "steam_input_padmap.h"
 // steam/backend/json.h: included by steam_client.cpp at its top (this file is inside its namespace)
 
 namespace {
 
-constexpr char kLayoutDir[] = "/data/wine-prefix/drive_c/orbis/steam-layouts";
+#ifndef STEAM_LAYOUT_DIR  // a host test points it elsewhere
+#define STEAM_LAYOUT_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
+#endif
+constexpr char kLayoutDir[] = STEAM_LAYOUT_DIR;
 constexpr std::uint32_t kControllerConfigsApp = 241100;
 constexpr std::uint32_t kMatchingControllerBindings = 15;  // k_PFI_MatchingFileType_ControllerBindings
 constexpr int kLayoutCandidates = 5;
@@ -128,10 +133,18 @@ std::string LayoutPath(const std::string& name, const char* suffix) { return std
 
 }  // namespace
 
-// Whether Play should look for the program's layout: none saved, none beside the EXE, none missed lately.
+// Whether the program reads the pad as XInput itself (native/hw_pad.c xinput_game_mark)
+bool LayoutXinputGame(const std::string& name) { return orbisdesk::PathExists(LayoutPath(name, ".xinput")); }
+
+// Whether Play should look for the program's layout: not an XInput game, none saved, none beside the EXE, none missed
+// lately.
 bool SteamLayoutWanted(const std::string& exe_windows) {
   const std::string name = LayoutName(exe_windows);
   if (name.empty()) return false;
+  if (LayoutXinputGame(name)) {
+    note("PWSTEAM layout skip exe=%s reason=xinput-game", name.c_str());
+    return false;
+  }
   const std::string folder = orbisdesk::WindowsToUnix(orbisdesk::WindowsFolder(exe_windows));
   return !orbisdesk::PathExists(LayoutPath(name, ".vdf")) &&
          (folder.empty() || !orbisdesk::PathExists(folder + "/steam_input.vdf")) &&
@@ -291,6 +304,10 @@ int OverlayLayoutFetch(const std::string& exe_windows, char* message, std::size_
   if (!one.owns_lock()) return say(-1, "busy");
   const std::string name = LayoutName(exe_windows);
   if (name.empty()) return say(-1, "no-program");
+  if (LayoutXinputGame(name)) {
+    note("PWSTEAM layout overlay exe=%s saved=0 reason=xinput-game", name.c_str());
+    return say(0, "xinput");
+  }
   if (orbisdesk::PathExists(LayoutPath(name, ".vdf"))) return say(1, "saved");
   const auto started = std::chrono::steady_clock::now();
   std::string ca;
