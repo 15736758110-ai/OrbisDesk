@@ -401,7 +401,7 @@ static unsigned int pw_direct_release_failures;  /* sceKernelReleaseDirectMemory
 static size_t pw_direct_reclaim( size_t want )
 {
     static unsigned int logged;
-    static struct { char *base; size_t size; } runs[1024];
+    static struct { char *base; size_t size; } runs[4096];  /* run-0071: 1024 runs of ~16 KiB were only 16 MB */
     unsigned int count = 0, i, records = pw_direct_count, refused = pw_direct_release_failures;
     size_t freed = 0;
 
