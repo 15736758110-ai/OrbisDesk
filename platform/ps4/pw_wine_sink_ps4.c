@@ -1126,7 +1126,11 @@ flip:;
     int rc=sceVideoOutSubmitFlip(handle,(int32_t)(flips%OUT_BUFFERS),FLIP_VSYNC,(int64_t)flips);
     if(rc) fprintf(stderr,"PWBOOT video_out_flip_failed rc=%x\n",rc);
 #ifdef PW_SINK_EXTERNAL_INPUT
-    else ft_flipped(flips);
+    else {
+        extern void pw_hw_hang_flip(void);
+        ft_flipped(flips);
+        pw_hw_hang_flip();  /* issue 284: the freeze watch's screen beat */
+    }
 #endif
     return rc;
 }

@@ -119,12 +119,12 @@ def test_share(d):
     out = run('MDK.exe', '32', 'translator', dll_raw, 'default', '30', '1', '0', 'x360', 'always', '0', '1', '1',
               'custom', '05.73', 'ALPHA-2')
     snippet, url, text = out.split('\n', 2)
-    assert snippet == ('odc1;exe=mdk.exe;bits=32;mode=translator;dll=dxgi:native,builtin|xinput1_3:disabled|'
+    assert snippet == ('odc1;exe=mdk.exe;bits=32;mode=translator;dll=dxgi:native,builtin|d3d9:builtin|xinput1_3:disabled|'
                        'd3d11:builtin,native;render=default;fps=30;fg=1;stretch=0;pad=x360;cursor=always;swapsticks=0;'
                        'swapbuttons=1;rsmouse=1;keys=custom;ver=05.73;rel=ALPHA-2'), snippet
     report = cr.build_report(cr.parse_issue_body(issue_body(snippet)), 9, '2026-12-05T00:00:00Z')
     assert report['exe'] == 'mdk.exe' and report['execution_mode'] == 'translator' and report['exported']
-    assert report['dll_overrides'] == {'dxgi': 'native,builtin', 'xinput1_3': 'disabled', 'd3d11': 'builtin,native'}
+    assert report['dll_overrides'] == {'dxgi': 'native,builtin', 'd3d9': 'builtin', 'xinput1_3': 'disabled', 'd3d11': 'builtin,native'}
     assert report['overlay'] == {'fps_limit': '30', 'renderer': 'default', 'controller': 'x360', 'cursor': 'always',
                                  'key_mapping': 'custom', 'frame_gen': True, 'stretch': False, 'swap_sticks': False,
                                  'swap_buttons': True, 'right_stick_mouse': True}
@@ -134,7 +134,7 @@ def test_share(d):
     query = urllib.parse.parse_qs(parts.query, strict_parsing=True)
     assert query.pop('template') == ['compat-report.yml'] and set(query) <= ids, set(query) - ids
     assert query['snippet'] == [snippet] and query['exe'] == ['MDK.exe'] and query['orbisdesk_version'] == ['05.73']
-    assert 'Execution mode: translator\r\n' in text and 'DLL overrides: dxgi=native,builtin xinput1_3=disabled' in text
+    assert 'Execution mode: translator\r\n' in text and 'DLL overrides: dxgi=native,builtin d3d9=builtin xinput1_3=disabled' in text
     assert snippet + '\r\n' in text and url + '\r\n' in text and 'Renderer: default\r\n' in text
     assert len(url) < 700, len(url)
     # a 64-bit program without a registry answer: no renderer, no mode, no DLLs; an exe the form refuses is left out
@@ -171,6 +171,9 @@ OVERLAY_DRIVER = r'''
 #define PADMAP_DIR "padmaps"
 #define PADMAP_DEFAULT_DIR "padmaps-default"
 #define COMPAT_DIR "compat"
+#define STEAM_LAUNCH_DIR "steam-launch"
+#define WINE_DLL_ROOT "wine-dlls"
+#define WINE_WINDOWS_DIR "wine-windows"
 #include <stdio.h>
 #include "OVERLAY_SOURCE"
 int pw_trace_level=0;
@@ -195,11 +198,255 @@ int main(int argc,char **argv){
  init();view=VIEW_PANEL;profile_default_pad=TYPE_GENERIC;
  pw_profiles_note(&profile_history,"MDK.exe",32,0);
  assert(profile_select("MDK.exe"));reply_get();
+ /* EXECUTION MODE and DLL OVERRIDES: the request carries the path seen at start; the answer fills the mode slider
+  * and the DLL rows (an empty order: no override; "builtin", left by winecfg, is kept as a third choice) */
+ pw_hw_overlay_program_path("D:\\Games\\MDK\\MDK.exe");
+ pw_hw_overlay_wine_poll(req,sizeof(req));assert(!strcmp(req,"get MDK.exe\tD:\\Games\\MDK\\MDK.exe"));
+ pw_hw_overlay_wine_poll(req,sizeof(req));assert(!strcmp(req,"-"));
+ pw_hw_overlay_wine_result("get 0 4 custom 0 other.exe\twine\t");assert(!wine_known);  /* not the program asked for */
+ pw_hw_overlay_wine_result("get 0 4 custom 0 MDK.exe\twine,ddraw\tddraw=;dinput=builtin");
+ assert(wine_known && wine_mode==4 && wine_preset_count==3 && wine_preset==2 && !strcmp(wine_presets[2],"custom"));
+ assert(dll_count==2 && !strcmp(dll_rows[0].name,"ddraw") && !dll_rows[0].saved[0] && !strcmp(dll_rows[1].saved,"builtin"));
+ {char v[96];lang=LANG_EN;dll_summary(v,sizeof(v),400);assert(!strcmp(v,"CUSTOM"));}  /* nothing native */
+ /* SYSTEM: EXECUTION MODE, DLL OVERRIDES, SNAP TO DIALOG BUTTON, SHARE SETTINGS, then LANGUAGE at the foot; EXIT alone. 05.86: STEAM BIG
+  * PICTURE only in STEAM */
+ assert(section_items[SEC_SYSTEM][0]==IT_EXECMODE && section_items[SEC_SYSTEM][1]==IT_DLLPRESET);
+ assert(section_items[SEC_SYSTEM][2]==IT_SNAP && section_items[SEC_SYSTEM][3]==IT_SHARE && section_items[SEC_SYSTEM][4]==IT_LANG &&
+        section_items[SEC_SYSTEM][5]<0);  /* #215: SNAP TO DIALOG BUTTON */
+ assert(section_items[SEC_EXIT][0]==IT_EXIT && section_items[SEC_EXIT][1]<0);
+ for(int sec=0;sec<SECTIONS;sec++) for(int i=0;i<SECTION_ITEMS;i++) assert(sec==SEC_STEAM || section_items[sec][i]!=IT_STEAM);
+ /* X on DLL OVERRIDES opens its screen and reads the program again */
+ view=VIEW_PANEL;focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=1;
+ panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(view==VIEW_DLLS && wine_request==WINE_GET && !wine_known);
+ dlls_input(0,NAV_DOWN);assert(!dll_cursor);  /* nothing moves before the answer */
+ pw_hw_overlay_wine_poll(req,sizeof(req));assert(!strcmp(req,"get MDK.exe\tD:\\Games\\MDK\\MDK.exe"));
+ pw_hw_overlay_wine_result("get 0 4 custom 0 MDK.exe\twine,ddraw\tddraw=;dinput=builtin");
+ assert(view==VIEW_DLLS && wine_known && dll_count==2 && !dll_dirty() && dll_preset_now()<0);
+ /* the preset row: right takes the first preset (WINE: no overrides), right again DDRAW */
+ dlls_input(0,NAV_RIGHT);assert(dll_preset_now()==0 && !dll_rows[0].chosen[0] && !dll_rows[1].chosen[0] && dll_dirty());
+ dlls_input(0,NAV_RIGHT);assert(dll_preset_now()==1 && !strcmp(dll_rows[0].chosen,"native") && !dll_rows[1].chosen[0]);
+ dlls_input(0,NAV_RIGHT);assert(dll_preset_now()==1);  /* the last preset: right stays */
+ assert(dll_to_separate());  /* exclusive x86 does not honor ddraw: a save moves it to separate processes */
+ /* a DLL row: WINE, NATIVE (native,builtin), then winecfg's own builtin */
+ dlls_input(0,NAV_DOWN);dlls_input(0,NAV_DOWN);assert(dll_cursor==2);
+ dlls_input(0,NAV_RIGHT);assert(!strcmp(dll_rows[1].chosen,"native,builtin") && dll_preset_now()<0);
+ dlls_input(0,NAV_RIGHT);assert(!strcmp(dll_rows[1].chosen,"builtin"));
+ dlls_input(0,NAV_RIGHT);assert(!strcmp(dll_rows[1].chosen,"builtin"));
+ dlls_input(0,NAV_LEFT);assert(!strcmp(dll_rows[1].chosen,"native,builtin"));
+ dlls_input(0,NAV_DOWN);assert(dll_cursor==3 && dll_cursor==dll_add_at());  /* 05.83: + ADD DLL after the rows */
+ dlls_input(0,NAV_RIGHT);assert(!strcmp(dll_rows[1].chosen,"native,builtin"));  /* arrows do nothing there */
+ dlls_input(0,NAV_DOWN);assert(!dll_cursor);  /* past + ADD DLL: the preset again */
+ if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
+  for(int l=0;l<LANGS;l++){lang=l;dll_cursor=2;draw_dlls(&ps);ppm(l==LANG_EN?"dlls-en.ppm":"dlls-es.ppm",&ps);}
+  lang=LANG_EN;dll_cursor=0;free(px);}
+ /* X saves the whole list; the answer brings SYSTEM back with the mode the worker left */
+ dlls_input(ORBIS_PAD_BUTTON_CROSS,0);assert(wine_request==WINE_SAVE);
+ dlls_input(0,NAV_RIGHT);assert(dll_preset_now()<0);  /* nothing moves while it saves */
+ pw_hw_overlay_wine_poll(req,sizeof(req));
+ assert(!strcmp(req,"save MDK.exe\tD:\\Games\\MDK\\MDK.exe\tddraw=native;dinput=native,builtin"));
+ pw_hw_overlay_wine_result("save 0 2 custom 0 MDK.exe\twine,ddraw\tddraw=native;dinput=native,builtin");
+ assert(view==VIEW_PANEL && wine_mode==2 && !wine_request && !dll_dirty() && toast_until_us);
+ {char v[96];dll_summary(v,sizeof(v),400);assert(!strcmp(v,"CUSTOM: DDRAW DINPUT"));
+  dll_summary(v,sizeof(v),100);assert(!strcmp(v,"CUSTOM"));}  /* too wide: the name alone */
+ /* O on the screen drops what was not saved */
+ panel_input(ORBIS_PAD_BUTTON_CROSS,0);pw_hw_overlay_wine_poll(req,sizeof(req));
+ pw_hw_overlay_wine_result("get 0 2 ddraw 0 MDK.exe\twine,ddraw\tddraw=native;dinput=");
+ {char v[96];dll_summary(v,sizeof(v),400);assert(!strcmp(v,"HARDWARE DIRECTDRAW"));}
+ dll_cursor=1;dlls_input(0,NAV_LEFT);assert(dll_dirty());
+ dlls_input(ORBIS_PAD_BUTTON_CIRCLE,0);assert(view==VIEW_PANEL && !wine_request);
+ wine_mode_choice=0;wine_choose(IT_EXECMODE);
+ pw_hw_overlay_wine_poll(req,sizeof(req));assert(!strcmp(req,"mode 0 MDK.exe\tD:\\Games\\MDK\\MDK.exe"));
+ pw_hw_overlay_wine_result("mode 13 2 ddraw 0 MDK.exe\twine,ddraw\tddraw=native;dinput=");
+ assert(wine_mode==2 && !wine_request);  /* refused */
+ /* 05.82: a program with only WINE DEFAULTS and no DLL rows has nothing to change: no arrows, O: BACK alone */
+ view=VIEW_PANEL;focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=1;
+ panel_input(ORBIS_PAD_BUTTON_CROSS,0);pw_hw_overlay_wine_poll(req,sizeof(req));
+ pw_hw_overlay_wine_result("get 0 0 wine 0 MDK.exe\twine\t\tdinput8,xinput1_3");
+ assert(view==VIEW_DLLS && !dll_count && dll_offered()==1 && dll_preset_now()==0 && dll_suggest_count==2);
+ dlls_input(0,NAV_RIGHT);dlls_input(0,NAV_LEFT);assert(dll_preset_now()==0 && !dll_dirty());
+ if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
+  lang=LANG_EN;draw_dlls(&ps);ppm("dlls-wine-only.ppm",&ps);free(px);}
+ /* 05.83: + ADD DLL: a suggestion, then a typed name; each enters as NATIVE and X saves the list. 05.84: after the
+  * program's suggestions, Wine's builtin DLLs and the system's, filtered as winecfg (no wine*, no 16-bit, none of its
+  * builtin-only list, not d3d8/d3d9), once each */
+ {static const char *const dirs[]={"wine-dlls","wine-dlls/x86_64-windows","wine-dlls/i386-windows","wine-windows",
+                                   "wine-windows/system32","wine-windows/syswow64"};
+  static const char *const files[]={"wine-dlls/x86_64-windows/xinput1_4.dll","wine-dlls/x86_64-windows/winevulkan.dll",
+   "wine-dlls/x86_64-windows/ntdll.dll","wine-dlls/x86_64-windows/d3d9.dll","wine-windows/system32/d3dx9_43.dll",
+   "wine-windows/system32/kernel32.dll","wine-windows/system32/mmsystem16.dll","wine-windows/system32/XInput1_3.dll",
+   "wine-windows/system32/notes.txt","wine-dlls/i386-windows/xinput1_4.dll","wine-windows/syswow64/d3dx9_43.dll",
+   "wine-windows/syswow64/XInput1_3.dll"};
+  for(unsigned i=0;i<sizeof(dirs)/sizeof(dirs[0]);i++) mkdir(dirs[i],0777);
+  for(unsigned i=0;i<sizeof(files)/sizeof(files[0]);i++) fclose(fopen(files[i],"w"));}
+ dlls_input(0,NAV_DOWN);assert(dll_cursor==1 && dll_cursor==dll_add_at());
+ dlls_input(ORBIS_PAD_BUTTON_CROSS,0);assert(view==VIEW_DLL_ADD && dll_add_entries(NULL)==4 && !wine_request);
+ assert(dll_catalog_count==3 && !strcmp(dll_catalog[0],"d3dx9_43") && !strcmp(dll_catalog[1],"xinput1_3"));
+ assert(!strcmp(dll_entries[0],"dinput8") && !strcmp(dll_entries[1],"xinput1_3") && !strcmp(dll_entries[2],"d3dx9_43") &&
+        !strcmp(dll_entries[3],"xinput1_4"));
+ dll_add_input(0,NAV_RIGHT);assert(dll_add_row==4);dll_add_input(0,NAV_LEFT);assert(dll_add_row==0);  /* pages */
+ if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
+  for(int l=0;l<LANGS;l++){lang=l;draw_dlls(&ps);draw_dll_add(&ps);ppm(l==LANG_EN?"dll-add-en.ppm":"dll-add-es.ppm",&ps);}
+  lang=LANG_EN;free(px);}
+ dll_add_input(0,NAV_DOWN);dll_add_input(0,NAV_DOWN);dll_add_input(ORBIS_PAD_BUTTON_CROSS,0);
+ assert(view==VIEW_DLLS && dll_count==1 && !strcmp(dll_rows[0].name,"xinput1_3") && !strcmp(dll_rows[0].chosen,"native,builtin"));
+ assert(dll_dirty() && dll_cursor==1 && dll_add_at()==2);
+ dlls_input(0,NAV_DOWN);dlls_input(ORBIS_PAD_BUTTON_CROSS,0);assert(view==VIEW_DLL_ADD && dll_add_entries(NULL)==3);
+ dll_add_input(ORBIS_PAD_BUTTON_CROSS,0);assert(view==VIEW_DLL_NAME && !dll_name[0]);  /* TYPE A NAME... is first */
+ dll_name_key(0,"D");dll_name_key(0,"3");dll_name_key(0,"D");dll_name_key(0,"9");dll_name_key(VK_RETURN,"");
+ assert(view==VIEW_DLL_NAME && dll_count==1);  /* RENDERER's: refused, the keyboard stays */
+ for(int i=0;i<4;i++) dll_name_key(VK_BACK,"");
+ /* 05.84: the right arrow at the end completes to the first match (xinput1_3 is a row now) */
+ dll_name_key(0,"X");dll_name_key(0,"I");dll_name_key(0,"N");
+ {int m=0;assert(!strcmp(dll_name_completion(&m),"xinput1_4") && m==1);}
+ dll_name_key(VK_LEFT,"");dll_name_key(VK_RIGHT,"");assert(!strcmp(dll_name,"xin"));  /* not at the end: the caret */
+ dll_name_key(VK_RIGHT,"");assert(!strcmp(dll_name,"xinput1_4") && dll_name_caret==9);
+ if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
+  dll_name[3]=0;dll_name_caret=3;lang=LANG_EN;draw_dlls(&ps);draw_keyboard(&ps);ppm("dll-name-complete.ppm",&ps);free(px);}
+ while(dll_name[0]) {dll_name_caret=(int)strlen(dll_name);dll_name_key(VK_BACK,"");}
+ {const char *k[]={"D","I","N","P","U","T",".","D","L","L"};for(int i=0;i<10;i++) dll_name_key(0,k[i]);}
+ assert(!strcmp(dll_name,"dinput.dll"));
+ if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
+  for(int l=0;l<LANGS;l++){lang=l;draw_dlls(&ps);draw_keyboard(&ps);ppm(l==LANG_EN?"dll-name-en.ppm":"dll-name-es.ppm",&ps);}
+  lang=LANG_EN;free(px);}
+ dll_name_key(VK_RETURN,"");assert(view==VIEW_DLLS && dll_count==2 && !strcmp(dll_rows[1].name,"dinput") && dll_cursor==2);
+ if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
+  lang=LANG_EN;draw_dlls(&ps);ppm("dlls-added.ppm",&ps);free(px);}
+ dlls_input(ORBIS_PAD_BUTTON_CROSS,0);assert(wine_request==WINE_SAVE);
+ pw_hw_overlay_wine_poll(req,sizeof(req));
+ assert(!strcmp(req,"save MDK.exe\tD:\\Games\\MDK\\MDK.exe\txinput1_3=native,builtin;dinput=native,builtin"));
+ pw_hw_overlay_wine_result("save 0 2 custom 0 MDK.exe\twine\txinput1_3=native,builtin;dinput=native,builtin\t");
+ assert(view==VIEW_PANEL && wine_mode==2);
+ pw_hw_overlay_wine_result("get 0 2 ddraw 0 MDK.exe\twine,ddraw\tddraw=native;dinput=");  /* not asked for: ignored */
+ panel_input(ORBIS_PAD_BUTTON_CROSS,0);pw_hw_overlay_wine_poll(req,sizeof(req));
+ pw_hw_overlay_wine_result("get 0 2 ddraw 0 MDK.exe\twine,ddraw\tddraw=native;dinput=");
+ dlls_input(ORBIS_PAD_BUTTON_CIRCLE,0);assert(view==VIEW_PANEL && wine_mode==2);
+ wine_mode_choice=3;wine_choose(IT_EXECMODE);pw_hw_overlay_wine_poll(req,sizeof(req));
+ now_us+=RENDER_ANSWER_US;assert(wine_expire(now_us) && !wine_request && wine_known && wine_mode==2);
+ /* issue 216: a known game's preset, the program's own first; picked, it brings the game's mode with the list; TQ's and
+  * MDK's have the same DLLs, told apart by the one picked, else the program's own */
+ {char tq[512],summary[96];
+  pw_profiles_note(&profile_history,"TQ.exe",32,0);
+  assert(profile_select("TQ.exe"));reply_get();
+  pw_hw_overlay_program_path("D:\\Games\\TQ\\TQ.exe");
+  pw_hw_overlay_wine_poll(tq,sizeof(tq));assert(!strcmp(tq,"get TQ.exe\tD:\\Games\\TQ\\TQ.exe"));
+  pw_hw_overlay_wine_result("get 0 1 wine 0 TQ.exe\twine,tq,d3d11,mdk\tdxgi=;d3d11=;d3d10core=");
+  dlls_open();pw_hw_overlay_wine_poll(tq,sizeof(tq));
+  pw_hw_overlay_wine_result("get 0 1 wine 0 TQ.exe\twine,tq,d3d11,mdk\tdxgi=;d3d11=;d3d10core=");
+  assert(view==VIEW_DLLS && wine_preset_count==4 && dll_preset_now()==0 && dll_mode_wanted()<0 && !dll_dirty());
+  dlls_input(0,NAV_RIGHT);
+  assert(dll_preset_now()==1 && !strcmp(dll_rows[0].chosen,"native,builtin") && !dll_rows[1].chosen[0]);
+  assert(dll_mode_wanted()==3 && dll_dirty() && !dll_to_separate());  /* exclusive, which honors dxgi */
+  if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
+   for(int l=0;l<LANGS;l++){lang=l;draw_dlls(&ps);ppm(l==LANG_EN?"dlls-known-en.ppm":"dlls-known-es.ppm",&ps);}
+   lang=LANG_EN;free(px);}
+  dlls_input(0,NAV_RIGHT);assert(dll_preset_now()==2 && dll_mode_wanted()<0);
+  dlls_input(0,NAV_RIGHT);assert(dll_preset_now()==3 && dll_mode_wanted()==4);  /* MDK's: the same DLLs, translator */
+  dlls_input(0,NAV_LEFT);dlls_input(0,NAV_LEFT);dlls_input(0,NAV_LEFT);
+  assert(dll_preset_now()==0 && !dll_dirty());
+  /* X on PRESET with nothing changed: the list, the known games first, CUSTOM last; the cursor on the current one */
+  dlls_input(ORBIS_PAD_BUTTON_CROSS,0);
+  assert(view==VIEW_DLL_PRESET && dll_pick_rows()==5 && dll_pick_row==2 && dll_pick_preset(0)==1 && dll_pick_preset(1)==3);
+  assert(dll_pick_preset(2)==0 && dll_pick_preset(3)==2 && dll_pick_preset(4)<0 && !wine_request);
+  if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
+   for(int l=0;l<LANGS;l++){lang=l;draw_dlls(&ps);draw_dll_pick(&ps);ppm(l==LANG_EN?"dll-pick-en.ppm":"dll-pick-es.ppm",&ps);}
+   lang=LANG_EN;free(px);}
+  dll_pick_input(0,NAV_DOWN);dll_pick_input(ORBIS_PAD_BUTTON_CIRCLE,0);assert(view==VIEW_DLLS && dll_preset_now()==0);
+  dlls_input(ORBIS_PAD_BUTTON_CROSS,0);dll_pick_input(0,NAV_UP);dll_pick_input(0,NAV_UP);
+  dll_pick_input(ORBIS_PAD_BUTTON_CROSS,0);assert(view==VIEW_DLLS && dll_preset_now()==1 && dll_mode_wanted()==3);
+  /* X saves the list and the mode, which the registry worker writes first */
+  dlls_input(ORBIS_PAD_BUTTON_CROSS,0);assert(wine_request==WINE_SAVE);
+  pw_hw_overlay_wine_poll(tq,sizeof(tq));
+  assert(!strcmp(tq,"save TQ.exe\tD:\\Games\\TQ\\TQ.exe\tdxgi=native,builtin\t3"));
+  pw_hw_overlay_wine_result("save 0 3 tq 0 TQ.exe\twine,tq,d3d11,mdk\tdxgi=native,builtin;d3d11=;d3d10core=");
+  assert(view==VIEW_PANEL && wine_mode==3 && !strcmp(wine_presets[wine_preset],"tq"));
+  dll_summary(summary,sizeof(summary),600);assert(!strcmp(summary,"TITAN QUEST (KNOWN)"));
+  /* read again: the program's own known game, not MDK's with the same DLLs; nothing to save */
+  assert(dll_preset_now()==1 && dll_mode_wanted()<0 && !dll_dirty());
+  /* a list changed by hand is no preset: no mode sent */
+  view=VIEW_DLLS;dll_cursor=2;dlls_input(0,NAV_RIGHT);assert(dll_preset_now()<0 && dll_mode_wanted()<0 && dll_dirty());
+  dlls_input(ORBIS_PAD_BUTTON_CROSS,0);pw_hw_overlay_wine_poll(tq,sizeof(tq));
+  assert(!strcmp(tq,"save TQ.exe\tD:\\Games\\TQ\\TQ.exe\tdxgi=native,builtin;d3d11=native,builtin"));
+  pw_hw_overlay_wine_result("save 0 2 custom 0 TQ.exe\twine,tq,d3d11,mdk\tdxgi=native,builtin;d3d11=native,builtin;d3d10core=");
+  dll_cursor=0;view=VIEW_PANEL;
+  assert(profile_select("MDK.exe"));reply_get();  /* the rest is MDK's again */
+  pw_hw_overlay_wine_poll(tq,sizeof(tq));assert(!strncmp(tq,"get MDK.exe\t",12));
+  pw_hw_overlay_wine_result("get 0 2 ddraw 0 MDK.exe\twine,ddraw\tddraw=native;dinput=");}
+ /* 05.84: STEAM's LAUNCH MODE: nothing without a game Big Picture started; then the modes Big Picture gave, the ones
+  * the game cannot use skipped, and the choice kept for Big Picture to take once when the game closes */
+ assert(section_items[SEC_STEAM][0]==IT_STEAMMODE && section_items[SEC_STEAM][1]==IT_STEAM && section_items[SEC_STEAM][2]<0);
+ char kept_profile[64];snprintf(kept_profile,sizeof(kept_profile),"%s",edit_program);
+ snprintf(edit_program,sizeof(edit_program),"AssassinsCreedIIGame.exe");
+ view=VIEW_PANEL;focus=FOCUS_ITEMS;section=SEC_STEAM;item=0;reset_choices();
+ if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
+  lang=LANG_EN;for(int i=0;i<PW*PH;i++)px[i]=0xff303640;draw_panel(&ps,0,0);ppm("panel-steam-none.ppm",&ps);free(px);}
+ panel_input(0,NAV_RIGHT);assert(!steam_app && focus==FOCUS_ITEMS);  /* no choice: right does nothing */
+ panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(pw_hw_steam_mode_take(33230)<0);
+ pw_hw_steam_modes(33230,1,4,1u<<3);snprintf(steam_found_exe,sizeof(steam_found_exe),"AssassinsCreedIIGame.exe");
+ reset_choices();assert(steam_app==33230 && steam_tab.live && steam_mode_choice==1);
+ /* 05.86: another program in EXE PROFILE (speed2, not of the library) shows no mode of the running game */
+ snprintf(edit_program,sizeof(edit_program),"speed2.exe");reset_choices();assert(!steam_tab.app && !steam_mode_choice);
+ panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(steam_mode_next<0);
+ snprintf(edit_program,sizeof(edit_program),"AssassinsCreedIIGame.exe");reset_choices();assert(steam_tab.live);
+ panel_input(0,NAV_RIGHT);assert(steam_mode_choice==2);
+ panel_input(0,NAV_RIGHT);assert(steam_mode_choice==4);  /* COLDCLIENT + STEAMSTUB: not for this game, skipped */
+ panel_input(0,NAV_RIGHT);assert(steam_mode_choice==4);
+ if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
+  for(int l=0;l<LANGS;l++){lang=l;for(int i=0;i<PW*PH;i++)px[i]=0xff303640;draw_panel(&ps,0,0);
+   ppm(l==LANG_EN?"panel-steam-en.ppm":"panel-steam-es.ppm",&ps);}
+  lang=LANG_EN;free(px);}
+ panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(steam_mode_next==4 && toast_until_us);
+ assert(pw_hw_steam_mode_take(570)<0 && pw_hw_steam_mode_take(33230)==4 && pw_hw_steam_mode_take(33230)<0);
+ panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(steam_mode_next==4);  /* chosen again */
+ panel_input(0,NAV_LEFT);panel_input(0,NAV_LEFT);assert(steam_mode_choice==1);
+ panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(steam_mode_next<0);  /* back to the mode in effect: nothing kept */
+ pw_hw_steam_modes(0,-1,-1,0);assert(!steam_app && pw_hw_steam_mode_take(33230)<0);
+ /* 05.84: a game started from its tile or shortcut is found by its program in the file Big Picture keeps beside its
+  * launch plan; X's choice goes to <app>.next; Big Picture's own game wins; the program's end forgets it */
+ mkdir(STEAM_LAUNCH_DIR,0777);
+ {FILE *m=fopen(STEAM_LAUNCH_DIR "/220.modes","w");
+  fputs("name=Half-Life 2\ncurrent=0\nrecommended=1\nunavailable=24\nexe=hl2.exe\nexe=hl2launcher.exe\n",m);fclose(m);
+  m=fopen(STEAM_LAUNCH_DIR "/400.modes","w");fputs("name=Two\ncurrent=0\nrecommended=0\nunavailable=0\nexe=game.exe\n",m);fclose(m);
+  m=fopen(STEAM_LAUNCH_DIR "/401.modes","w");fputs("name=Three\ncurrent=0\nrecommended=0\nunavailable=0\nexe=game.exe\n",m);fclose(m);}
+ steam_program("other.exe",1);assert(!steam_app);
+ steam_program("game.exe",1);assert(!steam_app);  /* two games with that name: no guess */
+ steam_program("HL2.exe",1);assert(steam_app==220 && steam_found && steam_mode_now==0 && steam_mode_off==24 && steam_mode_rec==1);
+ snprintf(edit_program,sizeof(edit_program),"HL2.exe");
+ reset_choices();section=SEC_STEAM;item=0;focus=FOCUS_ITEMS;view=VIEW_PANEL;assert(steam_tab.live);
+ panel_input(0,NAV_RIGHT);assert(steam_mode_choice==1);
+ panel_input(0,NAV_RIGHT);assert(steam_mode_choice==2);
+ panel_input(0,NAV_RIGHT);assert(steam_mode_choice==2);  /* compat and online: not for this game */
+ panel_input(0,NAV_LEFT);panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(steam_mode_next==1);
+ {FILE *n=fopen(STEAM_LAUNCH_DIR "/220.next","r");char w[16]={0};assert(n && fgets(w,sizeof(w),n) && !strcmp(w,"api\n"));fclose(n);}
+ assert(pw_hw_steam_mode_take(220)==1);  /* (Big Picture takes only its own game's; the file stays for the client) */
+ pw_hw_steam_modes(33230,1,4,0);assert(steam_app==33230 && !steam_found);
+ steam_program("hl2.exe",1);assert(steam_app==33230);  /* Big Picture's game wins */
+ pw_hw_steam_modes(0,-1,-1,0);
+ steam_program("hl2launcher.exe",1);assert(steam_app==220 && steam_mode_next==1);  /* the kept choice read back */
+ snprintf(edit_program,sizeof(edit_program),"hl2launcher.exe");reset_choices();assert(steam_tab.live && steam_tab.next==1);
+ panel_input(0,NAV_LEFT);panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(steam_mode_next<0);
+ {FILE *n=fopen(STEAM_LAUNCH_DIR "/220.next","r");assert(!n);}  /* back to the mode in effect: the file goes */
+ steam_program("hl2.exe",0);assert(steam_app==220);  /* not the program it was found by */
+ steam_program("hl2launcher.exe",0);assert(!steam_app && !steam_found);
+ /* 05.86: the game closed (Balatro in Big Picture): its EXE PROFILE still offers its modes, from its file; X keeps the
+  * choice in <app>.next for its next start */
+ snprintf(edit_program,sizeof(edit_program),"hl2.exe");reset_choices();
+ assert(steam_tab.app==220 && !steam_tab.live && steam_tab.now==0 && steam_tab.rec==1 && steam_mode_choice==0);
+ if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
+  lang=LANG_EN;for(int i=0;i<PW*PH;i++)px[i]=0xff303640;panel_input(0,NAV_RIGHT);draw_panel(&ps,0,0);
+  ppm("panel-steam-closed.ppm",&ps);panel_input(0,NAV_LEFT);free(px);}
+ panel_input(0,NAV_RIGHT);panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(steam_tab.next==1 && steam_mode_next<0 && !steam_app);
+ {FILE *n=fopen(STEAM_LAUNCH_DIR "/220.next","r");char w[16]={0};assert(n && fgets(w,sizeof(w),n) && !strcmp(w,"api\n"));fclose(n);}
+ reset_choices();assert(steam_tab.next==1 && steam_mode_choice==1);  /* read back */
+ panel_input(0,NAV_LEFT);panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(steam_tab.next<0);
+ {FILE *n=fopen(STEAM_LAUNCH_DIR "/220.next","r");assert(!n);}
+ snprintf(edit_program,sizeof(edit_program),"%s",kept_profile);
+ section=SEC_SYSTEM;
+ reset_choices();
  fps_choice=2;fps_choose();framegen_toggle();type_choice=TYPE_X360;pad_choose();profile_store(IT_SWAPBUTTONS,1);
  mkdir(PADMAP_DIR,0777);FILE *keys=fopen(PADMAP_DIR "/MDK.exe.ini","w");fputs("cross = space\n",keys);fclose(keys);
- /* SYSTEM's third item opens the screen and asks the registry worker once */
+ /* SYSTEM's fifth item opens the screen and asks the registry worker once */
  enum {W=1280,H=720};uint32_t *pixels=calloc(W*H,sizeof(*pixels));struct surface s={pixels,W,W,H};
- focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=2;assert(section_items[SEC_SYSTEM][2]==IT_SHARE);
+ focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=3;assert(section_items[SEC_SYSTEM][3]==IT_SHARE);
  if(argc>1)for(int l=0;l<LANGS;l++){lang=l;for(int i=0;i<W*H;i++)pixels[i]=0xff303640;draw_panel(&s,0,0);ppm(l==LANG_EN?"panel-system-en.ppm":"panel-system-es.ppm",&s);}
  lang=LANG_EN;
  panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(view==VIEW_SHARE && share_state==SHARE_WAITING);
@@ -209,7 +456,7 @@ int main(int argc,char **argv){
  pw_hw_overlay_share_result("0 translator 0 MDK.exe\tdxgi:native, builtin|d3d9:builtin");
  assert(share_state==SHARE_READY && share_answered && share_saved && share_qr_ok && share_qr_of_url);
  char *text=slurp(COMPAT_DIR "/MDK.exe.txt");assert(text);
- assert(strstr(text,"Execution mode: translator\r\n") && strstr(text,"DLL overrides: dxgi=native,builtin\r\n"));
+ assert(strstr(text,"Execution mode: translator\r\n") && strstr(text,"DLL overrides: dxgi=native,builtin d3d9=builtin\r\n"));
  assert(strstr(text,"FPS limit: 60\r\n") && strstr(text,"Frame generation: on\r\n") && strstr(text,"Controller: x360\r\n"));
  assert(strstr(text,"Swap A/B and X/Y: on\r\n") && strstr(text,"Key mapping: custom\r\n") && strstr(text,"Renderer: default\r\n"));
  assert(strstr(text,"OrbisDesk version: 05.73 ALPHA-2\r\n") && strstr(text,share_snippet) && strstr(text,share_url));
@@ -256,15 +503,16 @@ def test_overlay(d):
                     '-o', str(d / 'overlay')], check=True)
     work = d / 'run'
     work.mkdir()
-    out = subprocess.run([str(d / 'overlay')] + (['preview'] if args.preview_dir else []), cwd=work, check=True,
+    out = subprocess.run([str(d / "overlay")] + (["preview"] if args.preview_dir else []), cwd=work, check=False,
                          timeout=60, capture_output=True, text=True)
+    if out.returncode: raise SystemExit(out.stderr[-3000:])
     print(out.stdout.strip().split('\n')[-1])
     url = (work / 'url.txt').read_text()
     got, version, level, _ = qr_reader.read(matrix((work / 'qr-answered.txt').read_text()))
     assert got.decode() == url and level in 'LM', (version, level)
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
     report = cr.build_report(cr.parse_issue_body(issue_body(query['snippet'][0])), 11, '2026-12-05')
-    assert report['execution_mode'] == 'translator' and report['dll_overrides'] == {'dxgi': 'native,builtin'}
+    assert report['execution_mode'] == 'translator' and report['dll_overrides'] == {'dxgi': 'native,builtin', 'd3d9': 'builtin'}
     assert report['overlay']['fps_limit'] == '60' and report['overlay']['controller'] == 'x360'
     if args.preview_dir:
         args.preview_dir.mkdir(parents=True, exist_ok=True)

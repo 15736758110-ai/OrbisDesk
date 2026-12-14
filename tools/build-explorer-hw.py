@@ -1635,13 +1635,13 @@ revise('startmenu.c','#define MENU_ID_STEAM 3\n','''#define MENU_ID_STEAM 3
 #define MENU_ID_ROOT 4
 
 /* W292: the title's native side (native/hw_pad.c pw_wine_pad_profile) through xinput1_3's Unix library,
- * call 3, as C:\\\\orbis\\\\steam-open.exe asks it; the 260-byte request is answered in place */
+ * call 3, as C:\\\\orbis\\\\steam-open.exe asks it; the 1024-byte profile request is answered in place */
 static BOOL orbis_native_call( const char *request, char *reply, size_t size )
 {
     typedef LONG (WINAPI *query_fn)( HANDLE, LPCVOID, ULONG, PVOID, SIZE_T, SIZE_T * );
     typedef LONG (WINAPI *dispatch_fn)( UINT64, unsigned int, void * );
     struct { USHORT Length, MaximumLength; WCHAR *Buffer; } name = { 18, 20, (WCHAR *)L"xinput1_3" };
-    struct { char exe[260]; UINT32 load; } params;
+    struct { char exe[1024]; UINT32 load; } params;
     /* 04.94: loaded once, as ps4_overlay_call and ps4_guest_pad_profile do. The overlay registry worker
      * (04.58) calls this every 150 ms; loading by name each time preceded every THAW/CS abort (04.90-04.93). */
     static void **dispatcher;
@@ -2766,6 +2766,9 @@ revise('desktop.c','''        if (!using_root && enable_launchers)
 # The pinned build's own commands for the explorer objects and link, from make -n.
 registry_worker=ROOT/'platform/ps4/pw_overlay_registry_guest.inc.c'
 shutil.copyfile(registry_worker,overlay/registry_worker.name)
+# EXECUTION MODE and DLL PRESET: the worker shares winecfg's execution profiles and DLL presets
+registry_headers=[ROOT/'platform/ps4'/h for h in ('pw_execution_mode.h','pw_dll_presets.h','pw_dll_preset_table.h')]
+for header in registry_headers:shutil.copyfile(header,overlay/header.name)
 revise('startmenu.c','static int orbis_root_mode(void)',
        '#include "pw_overlay_registry_guest.inc.c"\n\nstatic int orbis_root_mode(void)',
        '04.58: independent desktop registry worker; no first-guest requirement.')
@@ -2792,6 +2795,7 @@ for command in commands:
 target=out/'explorer.exe';shutil.copyfile(work/'explorer.exe',target)
 manifest={'schema_version':1,'wine_commit':commit,'explorer':{'path':'explorer.exe','sha256':sha(target)},
           'registry_worker_source_sha256':sha(ROOT/'platform/ps4/pw_overlay_registry_guest.inc.c'),
+          'registry_worker_headers_sha256':{h.name:sha(h) for h in registry_headers},
           'revisions':revisions,'commands':commands,
           'overlay_sha256':{p.name:sha(p) for p in sorted(overlay.glob('*.c'))},
           'open_protocol_sha256':sha(ROOT/'platform/ps4/pw_shell_open.h'),

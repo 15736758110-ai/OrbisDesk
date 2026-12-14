@@ -15,6 +15,10 @@ def build(version, cache_mode='reuse'):
     require_clean_workspace()
     cache = ProductCache(cache_mode)
     prepare_sources()
+    # DXVK 2.7.1 is rebuilt for one targeted 32-bit DXGI fix. Its four submodules are pinned
+    # by the source commit's gitlinks; initialize them after the clean checkout is verified.
+    step('dxvk-submodules', ['git', '-C', ROOT / '.deps/dxvk/source', 'submodule',
+                            'update', '--init', '--recursive', '--depth', '1'])
     # The dependency blocks come from actions/cache, else from the prebuilt release assets of
     # prebuilt-blocks.lock.json when their key equals the computed one, else they are built here.
     graphics_reused = cache.use('graphics')
@@ -35,18 +39,20 @@ def build(version, cache_mode='reuse'):
     for name in ('stage-wine-pe64', 'stage-wine-gui', 'stage-wine-programs', 'stage-wine-i386',
                  'stage-wine-extras', 'build-bcrypt-x64', 'build-dmsynth-i386', 'stage-mshtml-hw',
                  'stage-dshow-i386', 'stage-wine-gecko', 'stage-wine-mono', 'stage-vlc',
-                 'stage-dxvk', 'stage-vkd3d-proton', 'build-wowprospero-ps4', 'build-wow64native-ps4', 'build-freetype-ps4',
+                 'stage-dxvk', 'stage-dxvk-alternate', 'stage-dxvk-async', 'stage-vkd3d-proton', 'build-wowprospero-ps4', 'build-wow64native-ps4', 'build-freetype-ps4',
                  'build-win32u-ps4', 'build-winevulkan-batch', 'build-winevulkan-ps4',
-                 'build-unixlibs-ps4', 'build-audio-ps4', 'build-xinput-hw', 'build-hidstack-hw',
+                 'build-winedmo-ps4', 'build-unixlibs-ps4', 'build-audio-ps4', 'build-xinput-hw', 'build-hidstack-hw',
                  'build-dinput-hw', 'build-joycpl-hw', 'build-env-ps4', 'build-signal-ps4',
                  'build-telemetry-ps4', 'link-wine-boot', 'build-wine-delete-server',
                  'build-wine-directory-ps4', 'build-wow64-world-ps4', 'build-ddraw-hw',
                  'build-wined3d-hw', 'build-wmvcore-hw', 'build-msstyles-hw',
-                 'build-nsi-hw', 'build-dxgi-hw', 'build-winevulkan-hw', 'build-winmm-hw',
-                 'build-taskmgr-hw', 'build-winecfg-hw', 'build-explorer-hw', 'build-guest-hw',
+                 'build-nsi-hw', 'build-dxgi-hw', 'build-faudio-hw', 'build-winevulkan-hw', 'build-winmm-hw',
+                 'build-taskmgr-hw', 'build-winecfg-hw', 'build-shell32-hw', 'build-explorer-hw', 'build-guest-hw',
                  'build-wfm', 'build-dos-runtime', 'build-games', 'make-icons', 'make-start-menu', 'make-app-icon'):
         python(name)
     python('build-guest-hw', '--process32-only')
+    # Issue #226: wmadmod.dll with FFmpeg's WMA decoders; --fetch downloads the pinned FFmpeg (tools/ffmpeg.lock.json)
+    python('build-wmadmod-hw', '--fetch')
     # MangoJuice: its pinned MSYS2 GTK4 runtime and Ubuntu host tools are downloaded here (mangojuice.lock.json)
     python('build-mangojuice-hw', '--fetch')
     step('product-assets', [sys.executable, ROOT / 'tools/ci/product-fixtures.py'])
@@ -61,6 +67,9 @@ def build(version, cache_mode='reuse'):
     # the separate-process loader (PR #38): build-wine-hardware stages out/process-loader/elfldr.elf, built with the
     # PS4 payload SDK that --fetch downloads and verifies (tools/process-loader.lock.json)
     python('build-process-loader', '--fetch')
+    # 05.84 (PR #228): pwregworker.dll, the overlay's registry worker for a program that runs alone; build-wine-hardware
+    # stages out/pwregworker (MinGW, as the HID stack)
+    python('build-pwregworker')
     # --home-forwarder build: the PS4 Home tile forwarder, checked against this build's wine.elf; without it the
     # package carries no tile files and Big Picture offers no ADD TO PS4 HOME (dev 04.51, run 47556799810)
     python('build-wine-hardware', '--app-version', version, '--home-forwarder', 'build')

@@ -61,7 +61,9 @@ static DWORD WINAPI pw_title_launch_watch(void *arg)
         CloseHandle(file);
         DeleteFileW(PW_TITLE_LAUNCH_FILE);
         text[got] = 0;
-        for (p = text, k = 0; k < 5 && p && *p; k++) { line[k] = p; p = strchr(p, '\n'); if (p) *p++ = 0; }
+        /* 05.84: all six lines. Five dropped "play" once the environment line came (05.67), and the 32-bit relaunch
+         * dialog sat behind Big Picture again for a non-Steam game (Titan Quest, run-0067) */
+        for (p = text, k = 0; k < 6 && p && *p; k++) { line[k] = p; p = strchr(p, '\n'); if (p) *p++ = 0; }
         if (line[0] && line[0][0])
         {
             struct pw_shell_launch_request *launch = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*launch));

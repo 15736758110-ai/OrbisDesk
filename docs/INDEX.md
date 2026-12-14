@@ -226,9 +226,11 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [CI.md](CI.md) — Running CI and measuring the platform matrix
 - [COMPATIBILITY_REPORTS.md](COMPATIBILITY_REPORTS.md) — Compatibility reports and site
 - [DESKTOP_BACKGROUND.md](DESKTOP_BACKGROUND.md) — Desktop background dialog: your own pictures as wallpaper (draft)
+- [FILE_DATES.md](FILE_DATES.md) — File dates before 1980
 - [FPS_LIMIT.md](FPS_LIMIT.md) — FPS limit (per program)
 - [FRAME_GENERATION.md](FRAME_GENERATION.md) — Frame generation (experimental)
 - [GUEST_COMPATIBILITY.md](GUEST_COMPATIBILITY.md) — Guest launch compatibility: 04.59 candidate
+- [HOLLOW_KNIGHT_MEDIA-AND-CLOUD-2026-12-12.md](HOLLOW_KNIGHT_MEDIA-AND-CLOUD-2026-12-12.md) — Hollow Knight media and Cloud saves — 2026-12-12
 - [HOME_TILES.md](HOME_TILES.md) — PS4 Home-screen tiles for games
 - [INPROC_SYNC.md](INPROC_SYNC.md) — In-process synchronization (events, semaphores, mutexes without the wineserver)
 - [MANAGE_INSTALLATION.md](MANAGE_INSTALLATION.md) — Manage installation
@@ -240,6 +242,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [RELEASES.md](RELEASES.md) — Product builds, releases and the development branch
 - [RELEASE_LICENSES.md](RELEASE_LICENSES.md) — Release licenses (alpha-1)
 - [RELEASE_TRACES.md](RELEASE_TRACES.md) — Release traces: one switch for alpha-1
+- [RELEASE_UPDATES.md](RELEASE_UPDATES.md) — OrbisDesk release updates
 - [RUNTIME_SIZE.md](RUNTIME_SIZE.md) — Runtime size
 - [SEAMONKEY_DESCRIPTORS.md](SEAMONKEY_DESCRIPTORS.md) — SeaMonkey and the title's file descriptors
 - [SEAMONKEY_FILE_LOCKS.md](SEAMONKEY_FILE_LOCKS.md) — SeaMonkey, SQLite and byte-range file locks
@@ -248,8 +251,10 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [SEAMONKEY_RESPONSIVENESS.md](SEAMONKEY_RESPONSIVENESS.md) — SeaMonkey responsiveness on the console
 - [SERVER_KQUEUE.md](SERVER_KQUEUE.md) — The in-process wineserver waits with kqueue
 - [SHADER_CACHE.md](SHADER_CACHE.md) — Shader compiles, frame time and the disk shader cache
+- [TITAN_QUEST_DX11.md](TITAN_QUEST_DX11.md) — Titan Quest DX11 launch investigation
 - [UBISOFT_STANDIN.md](UBISOFT_STANDIN.md) — Ubisoft launcher, offline stand-ins
 - [VCRUNTIME_FALLBACK.md](VCRUNTIME_FALLBACK.md) — Visual C++ runtime DLLs after a redistributable's uninstall (04.92)
 - [WARCRAFT3.md](WARCRAFT3.md) — Warcraft III 1.07: Storm's static imports and the AVI intro movies
 - [WINE_MONO.md](WINE_MONO.md) — Wine Mono: .NET programs
+- [WMA_DECODER.md](WMA_DECODER.md) — WMA decoding: wmadmod.dll with FFmpeg
 - [WOW64_TRANSLATOR_MODE.md](WOW64_TRANSLATOR_MODE.md) — 32-bit translator mode and relaunch settings

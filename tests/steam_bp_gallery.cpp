@@ -75,7 +75,8 @@ static GameView game_installed() {
   g.frame = frame(kLibrary);
   g.cover = cover(220, "Half-Life 2", true, "E:", -1, false, true);
   g.state = kInstalled;
-  g.status = "INSTALLED ON E: USB 1  \xc2\xb7  CROSS TO PLAY";
+  g.status = "INSTALLED ON E: USB 1";
+  g.cross_hint = true;  // #217: DrawGame adds CROSS TO <the selected button>
   g.buttons = {"PLAY", "VERIFY & UPDATE", "MOVE", "LANGUAGE"};
   g.facts = {{"SIZE", "6.2 GB"}, {"LOCATION", "E:\\Steam Games\\220"}, {"STARTS", "hl2.exe \xc2\xb7 32-bit"},
              {"LANGUAGE", "English"}, {"STEAM API EMULATOR", "On  \xc2\xb7  TRIANGLE TURNS IT OFF"}};
@@ -154,18 +155,37 @@ int main(int argc, char** argv) {
   }
   {
     GameView g = game_installed();
-    shot("03-game-installed", [&](Painter& p) { DrawGame(p, g); }, {"Half-Life 2", "PLAY", "VERIFY & UPDATE", "USB 1", "hl2.exe"});
+    shot("03-game-installed", [&](Painter& p) { DrawGame(p, g); },
+         {"Half-Life 2", "PLAY", "VERIFY & UPDATE", "USB 1", "hl2.exe", "CROSS TO PLAY"});
+    {
+      // #217: the selection on VERIFY & UPDATE: it is the highlighted button, and Cross is named for it, in the status
+      // line and the hint bar; on a disabled button neither names an action
+      GameView v = game_installed();
+      v.focus = 1;
+      const std::string s = shot("03f-game-focus-second", [&](Painter& p) { DrawGame(p, v); }, {"CROSS TO VERIFY & UPDATE"});
+      if (s.find("CROSS TO PLAY") != std::string::npos) {
+        std::cerr << "FAIL 03f-game-focus-second: still says CROSS TO PLAY\n" << s << "\n";
+        ++failures;
+      }
+      v.disabled = {false, true, false, false};
+      const std::string d = shot("03g-game-focus-disabled", [&](Painter& p) { DrawGame(p, v); });
+      if (d.find("CROSS TO") != std::string::npos) {
+        std::cerr << "FAIL 03g-game-focus-disabled: names an action for a disabled button\n" << d << "\n";
+        ++failures;
+      }
+    }
     GameView n;
     n.frame = frame(kLibrary);
     n.cover = cover(620, "Portal 2");
     n.state = kNotInstalled;
-    n.status = "NOT INSTALLED  \xc2\xb7  NEEDS 12.3 GB  \xc2\xb7  CROSS TO INSTALL";
+    n.status = "NOT INSTALLED  \xc2\xb7  NEEDS 12.3 GB";
+    n.cross_hint = true;
     n.buttons = {"INSTALL", "LANGUAGE"};
     n.facts = {{"INSTALL SIZE", "12.3 GB"}, {"INSTALL TO", "Asks every time  \xc2\xb7  SETTINGS CHANGES IT"},
                {"LANGUAGE", "English"}, {"WINDOWS", "Windows depots found for this account"}};
     n.note = "Play opens the game through the desktop once it is installed.";
     n.hints = {{kCross, "", "INSTALL"}, {kSquare, "", "LANGUAGE"}, {kCircle, "", "BACK"}};
-    shot("03b-game-not-installed", [&](Painter& p) { DrawGame(p, n); }, {"NOT INSTALLED", "INSTALL"});
+    shot("03b-game-not-installed", [&](Painter& p) { DrawGame(p, n); }, {"NOT INSTALLED", "INSTALL", "CROSS TO INSTALL"});
     GameView r = game_installed();
     r.state = kRunning;
     r.status = "RUNNING  \xc2\xb7  STARTED FROM STEAM";
@@ -283,6 +303,17 @@ int main(int argc, char** argv) {
     s.detail = "The desktop is one step away under Exit to desktop. If Big Picture can't open, OrbisDesk starts the desktop instead.";
     s.saved = "Applies from the next start. Saved on the console in /data/orbisdesk/startup.ini.";
     shot("08-settings", [&](Painter& p) { DrawSettings(p, s); }, {"Start OrbisDesk in", "STEAM BIG PICTURE", "startup.ini"});
+    // More rows than the panel holds: the list scrolls with the selection and the description stays inside
+    s.rows = {{"Start OrbisDesk in", "STEAM BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
+              {"Steam language", "English", false, false}, {"Download connections", "8", true, false},
+              {"Exit to desktop", "CROSS", false, true}, {"Add a non-Steam game", "CROSS", false, true},
+              {"Create shortcuts", "CROSS", false, true}, {"Steam Online", "NOT RUNNING", false, true},
+              {"OrbisDesk updates", "UP TO DATE", false, false}, {"Steam account", "orbis_player", false, false}};
+    s.selected = 8;
+    s.lead = "Check for the latest published OrbisDesk release. Drafts and CI artifacts are ignored.";
+    s.detail = "OrbisDesk 04.56 is up to date. Press X to check again.";
+    s.saved.clear();
+    shot("08b-settings-scroll", [&](Painter& p) { DrawSettings(p, s); }, {"OrbisDesk updates", "Steam account"});
   }
   {
     MenuView m;
@@ -316,7 +347,7 @@ int main(int argc, char** argv) {
     m.warn = true;
     m.buttons = {"UNINSTALL", "KEEP IT"};
     m.focus = 1;
-    m.hints = {{kCross, "", "UNINSTALL"}, {kCircle, "", "KEEP IT"}};
+    m.hints = {{kCross, "", "KEEP IT"}, {kNoButton, kLeftRight, "CHOOSE"}, {kCircle, "", "KEEP IT"}};  // as AskYesNo: Cross names the focus
     shot("10-message", [&](Painter& p) { DrawMessage(p, m); }, {"UNINSTALL", "KEEP IT"});
   }
   shot("11-splash", [&](Painter& p) { DrawSplash(p, "OPENING STEAM BIG PICTURE"); }, {"ORBISDESK", "OPENING STEAM BIG PICTURE"});
@@ -472,7 +503,7 @@ int main(int argc, char** argv) {
     // SteamStub recommends Valve Steam Online; full emulation remains a separate experimental option.
     GameView g = game_installed();
     g.cover = cover(33230, "Assassin's Creed II", true, "E:");
-    g.status = "INSTALLED ON USB 1  \xc2\xb7  CROSS TO PLAY";
+    g.status = "INSTALLED ON USB 1";
     g.status_chip = "COLDCLIENT \xc2\xb7 EXPERIMENTAL";
     g.facts = {{"SIZE", "7.9 GB"}, {"LOCATION", "E:\\Steam Games\\33230"},
                {"STARTS", "AssassinsCreedIIGame.exe \xc2\xb7 32-bit \xc2\xb7 through the ColdClient loader"},

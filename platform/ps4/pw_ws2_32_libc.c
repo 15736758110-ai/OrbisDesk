@@ -59,10 +59,68 @@ struct address {int family;unsigned char bytes[16];};
 #define RESOLVE_RETRIES 2
 #define NEGATIVE_SECONDS 5
 
+/* W303 (orbis-win 02.62, Splinter Cell Conviction): the console's resolver is libSceNet, so it reads
+ * neither the console's /etc/hosts nor the prefix's, and a title that talks to a retired service has
+ * nowhere to be redirected. The prefix's hosts file is read first, which lets a title-local entry send
+ * such a name (Ubisoft's gconnect) to 127.0.0.1 without changing name resolution for the rest of the
+ * console. Adapted from prospero-win's 0138 patch (THIRD_PARTY.md); the prefix is WINEPREFIX, else the
+ * title's own, as native/pop_wine_join_core.h reads it. The first line naming the host wins, one
+ * address, of the family asked for; a line's names run to its end or its comment. A name the hosts
+ * file answers never reaches the console's resolver, so it is never remembered as a failed lookup. */
+static int prefix_hosts_resolve(const char *name,int family,struct address answers[2],int *count)
+{
+    const char *prefix=getenv("WINEPREFIX");
+    char path[512],line[512];
+    FILE *hosts;
+    int written;
+    *count=0;
+    if(!prefix || !*prefix) prefix="/data/wine-prefix";
+    written=snprintf(path,sizeof(path),"%s/drive_c/windows/system32/drivers/etc/hosts",prefix);
+    if(written<0 || (size_t)written>=sizeof(path)) return EAI_NONAME;
+    if(!(hosts=fopen(path,"r"))) return EAI_NONAME;
+    while(fgets(line,sizeof(line),hosts)) {
+        struct address answer;char *cursor=line,*start;size_t length;int parsed=0;
+        memset(&answer,0,sizeof(answer));
+        while(*cursor==' ' || *cursor=='\t' || *cursor=='\r' || *cursor=='\n') cursor++;
+        if(!*cursor || *cursor=='#') continue;
+        start=cursor;
+        while(*cursor && *cursor!=' ' && *cursor!='\t' && *cursor!='\r' && *cursor!='\n' && *cursor!='#') cursor++;
+        if(!(length=(size_t)(cursor-start))) continue;
+        if(family!=AF_INET6 && length<INET_ADDRSTRLEN) {
+            char text[INET_ADDRSTRLEN];
+            memcpy(text,start,length);text[length]=0;
+            if(inet_pton(AF_INET,text,answer.bytes)==1) {answer.family=AF_INET;parsed=1;}
+        }
+        if(!parsed && family!=AF_INET && length<INET6_ADDRSTRLEN) {
+            char text[INET6_ADDRSTRLEN];
+            memcpy(text,start,length);text[length]=0;
+            if(inet_pton(AF_INET6,text,answer.bytes)==1) {answer.family=AF_INET6;parsed=1;}
+        }
+        if(!parsed) continue;
+        while(*cursor && *cursor!='#' && *cursor!='\r' && *cursor!='\n') {
+            while(*cursor==' ' || *cursor=='\t') cursor++;
+            if(!*cursor || *cursor=='#' || *cursor=='\r' || *cursor=='\n') break;
+            start=cursor;
+            while(*cursor && *cursor!=' ' && *cursor!='\t' && *cursor!='\r' && *cursor!='\n' && *cursor!='#') cursor++;
+            length=(size_t)(cursor-start);
+            if(strlen(name)==length && !strncasecmp(name,start,length)) {
+                answers[0]=answer;*count=1;
+                fclose(hosts);
+                fprintf(stderr,"PWNET hosts name=%s family=%d\n",name,family);
+                return 0;
+            }
+        }
+    }
+    fclose(hosts);
+    return EAI_NONAME;
+}
+
 static int console_resolve(const char *name,int family,struct address answers[2],int *count)
 {
     int pool,resolver,found=0,rc4=0,rc6=0;
     *count=0;
+    /* the prefix's hosts file before the console's resolver, and before libSceNet is started */
+    if(!prefix_hosts_resolve(name,family,answers,count)) return 0;
     sceNetInit();   /* once is enough; later calls return an error that changes nothing */
     if((pool=sceNetPoolCreate("orbisdesk-dns",0x4000,0))<0) {
         fprintf(stderr,"PWNET resolver pool_create rc=0x%08x\n",(unsigned)pool);return EAI_FAIL;

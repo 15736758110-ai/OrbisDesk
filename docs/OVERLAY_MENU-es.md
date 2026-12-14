@@ -59,6 +59,7 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | | GENERAR CUADROS | interruptor | por programa, `framegen.<exe>=on` |
 | | ESTADÍSTICAS: la lectura propia, o la tecla de MangoHud | interruptor, o `MANGOHUD` | no se guarda |
 | GRÁFICOS | RENDERIZADO: DXVK o wined3d, Vulkan u OpenGL | deslizador | por programa de 32 bits, registro de Wine (desde el próximo arranque) |
+| | VERSIÓN DE DXVK: 2.7.1 (predeterminada), 3.1.1 (experimental), 2.7.1 ASYNC o 3.1.1 ASYNC | desplegable | por programa, `dxvk.<exe>=`, desde el próximo arranque |
 | | ESTIRAR | interruptor | por programa, `stretch.<exe>=on` |
 | CONTROLES | CONTROL: genérico, Xbox 360, Xbox One, DualSense | deslizador | por programa, `pad.<exe>=` |
 | | INTERCAMBIAR STICKS | interruptor | por programa, `swapsticks.<exe>=on` |
@@ -67,13 +68,33 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | | CURSOR: juego, siempre, oculto | deslizador | por programa, `cursor.<exe>=` |
 | | MAPEO DE TECLAS (04.36) | acción: una pantalla con los botones del mando y sus teclas | por programa, `C:\orbis\padmaps\<exe>.ini` |
 | | TECLADO | acción: el teclado en pantalla | no |
-| SISTEMA | IDIOMA: español, inglés | deslizador | `lang=` |
+| SISTEMA | MODO DE EJECUCIÓN: automático, en el escritorio, procesos separados, exclusivo, exclusivo x86 | deslizador | por programa, registro de Wine, como winecfg (desde su próximo inicio) |
+| | DLL OVERRIDES: un preset y cada DLL en Wine o nativa | acción: una pantalla con las DLL del programa | por programa, `AppDefaults\<exe>\DllOverrides`, como winecfg (desde su próximo inicio) |
+| | CURSOR AL BOTÓN DEL DIÁLOGO: al abrirse un mensaje o diálogo, el cursor salta a su botón predeterminado (Aceptar, Sí; si no, el primer botón) y uno modal lo devuelve al cerrarse, si sigue sobre el diálogo. Encendido por defecto, para todos los programas, por encima del SPI_SETSNAPTODEFBUTTON de cada programa; se lee al abrirse cada diálogo (#215) | interruptor | `snaptobutton=off` (encendido no escribe línea) |
 | | COMPARTIR AJUSTES | acción: un código QR con los ajustes del perfil elegido para un reporte de compatibilidad | `C:\orbis\compat\<exe>.txt` (solo lectura) |
+| | IDIOMA: español, inglés, al pie de la sección | deslizador | `lang=` |
+| STEAM (05.83) | MODO DE INICIO: directo, emulador de Steam API, emulación completa, ColdClient + SteamStub, Steam de Valve (Online) | deslizador | por juego de Steam, `.orbisdesk-launch-mode.txt` en su carpeta, que escribe el cliente de Steam al cerrar el juego |
+| | STEAM BIG PICTURE (05.86: solo acá) | acción | no |
 | SALIR | CERRAR EL PROGRAMA (VOLVER AL ESCRITORIO para un programa que corre solo) | acción | no |
+
+Las versiones alternativas de DXVK se eligen antes de que el proceso raíz de Wine cargue sus DLL gráficas, así que solo
+se aplican a un juego que corre solo (**Exclusivo**); el escritorio compartido sigue con 2.7.1. Elegir una alternativa
+guarda el modo de ejecución del juego y lo pasa a Exclusivo; volver a 2.7.1 restaura el modo guardado
+(`dxvkmode.<exe>=` en `overlay.ini`). Pasar de una alternativa a otra deja el modo como está. Las opciones ASYNC son
+dxvk-gplasync, iniciado con `DXVK_ASYNC=1`: un pipeline que todavía no se compiló se salta en ese dibujo en lugar de
+frenar el cuadro. El loader registra `PWDXVK selected=<versión>`.
+
+Un programa que inicia un juego que corre solo, y que está configurado para correr en un proceso separado (por ejemplo
+`gta4Browser.exe`), arranca como proceso propio en lugar de reemplazar al juego (`PWSEP alone_started`).
+
+En una PS4 Pro (12.50), GTA IV arrancó con cada opción y la generación de cuadros produjo cuadros con las cuatro. 2.7.1
+mantuvo los tiempos de cuadro más parejos; 3.1.1 y las dos ASYNC no fueron más rápidas. Con la 06.37 las alternativas
+cargan la capa de MangoHud, así que su fila de FPS dice FG; esa build todavía no se probó en la consola.
 
 `overlay.ini`, `padtype.txt` y los valores del registro se escriben igual que antes. Los archivos existentes no necesitan cambios.
 
-El ítem de GRÁFICOS ahora se llama RENDERIZADO, para no repetir el nombre de la sección; sus mensajes también dicen RENDERIZADO. CONFIG ahora es SISTEMA → IDIOMA.
+El ítem de GRÁFICOS ahora se llama RENDERIZADO, para no repetir el nombre de la sección; sus mensajes también dicen RENDERIZADO. CONFIG ahora es SISTEMA → IDIOMA. Desde 05.81 IDIOMA va al pie de SISTEMA, después de un espacio vacío, y STEAM BIG PICTURE pasó de SISTEMA a SALIR, debajo de CERRAR EL PROGRAMA. Desde 05.86 STEAM BIG PICTURE está solo
+en STEAM, debajo de MODO DE INICIO, y ya no en SALIR. En 05.84 y 05.85 no estaba en ninguna de las dos.
 
 RENDERIZADO sólo se aplica a programas de 32 bits, así que queda en gris para uno de 64:
 
@@ -96,6 +117,117 @@ RENDERIZADO sólo se aplica a programas de 32 bits, así que queda en gris para 
 - El teclado y sus botones no cambian. O en el teclado sigue cerrando todo el menú.
 
 SALIR pide dos pulsaciones: X en la barra entra a la sección, y X en CERRAR EL PROGRAMA lo cierra. La ayuda avisa que el programa no pregunta y que lo no guardado se pierde.
+
+## MODO DE EJECUCIÓN y DLL OVERRIDES
+
+SISTEMA → MODO DE EJECUCIÓN y SISTEMA → DLL OVERRIDES cambian, para el perfil de EXE elegido, los mismos ajustes que
+winecfg: Applications → Execution mode, y Libraries. Se aplican en el próximo inicio del programa, así que la banda dice
+`PERFIL ELEGIDO: PRÓXIMO INICIO`. Los lee y escribe el worker de registro de Explorer, el mismo que usan RENDERIZADO y
+COMPARTIR AJUSTES; mientras responde los ítems dicen `LEYENDO...`, y si no responde en 3 segundos, `SIN RESPUESTA; X:
+REINTENTAR`.
+Desde 05.84 también responde un programa que corre solo (una tile del Home de PS4, un programa de 32 bits relanzado
+solo): no tiene Explorer, así que ntdll carga `pwregworker.dll` al iniciarlo, el mismo worker compilado para las dos
+arquitecturas (`native/pwregworker.c`, `tools/build-pwregworker.py`, `platform/ps4/pw_regworker_start.inc.c`). En
+05.83 Titan Quest solo (32 bits) mostraba `SIN RESPUESTA`.
+
+- **La ruta del programa.** Si el programa arrancó en esta sesión, el menú pasa su ruta completa y el worker la
+  guarda en `HKCU\Software\OrbisDesk\Programs\<exe>`. Si no, el worker usa la ruta guardada, o la del único perfil
+  de ejecución cuya ruta termina en ese nombre. Sin ruta se usa solo el nombre: el modo va a `AppDefaults\<exe>`, y
+  DLL OVERRIDES lista solo los overrides que el programa ya tiene.
+- **MODO DE EJECUCIÓN** escribe `OrbisExecutionMode` en `AppDefaults\<exe>`, el `Mode` de cada perfil de ejecución
+  cuya ruta termina en ese nombre, y el perfil de la ruta del programa. Automático y en el escritorio se rechazan
+  (`MODO: SUS DLL NECESITAN PROCESOS SEPARADOS`) mientras el programa tenga overrides de DLL que el escritorio
+  compartido no puede respetar, como en winecfg.
+- **DLL OVERRIDES** es una acción. Su valor es el preset con el que coinciden los overrides (`DIRECTDRAW POR
+  HARDWARE`), o `PERSONALIZADO` seguido de las DLL nativas cuando entran. X abre una pantalla sobre toda la salida,
+  con el estilo de COMPARTIR AJUSTES, que vuelve a leer el programa:
+  - una fila **PRESET**: izquierda y derecha recorren los presets que el programa puede usar y llenan toda la lista de
+    una vez; una lista que no coincide con ninguno muestra `PERSONALIZADO`. Una flecha aparece solo hacia un preset que
+    existe; un programa que no usa ninguna DLL con preset solo tiene `WINE, SIN OVERRIDES`, sin flechas y con `O: VOLVER`
+    solo (05.82). Los presets son los valores de Wine y los
+    que tienen una API que importa el programa (su EXE o una DLL a su lado) y cuyas DLL de reemplazo están instaladas:
+    DXVK D3D11, VKD3D-Proton D3D12, DirectDraw por hardware, DirectInput de OrbisDesk, el proveedor OpenGL nativo y el
+    DInput8 propio del juego primero ([la lista que usa winecfg](../platform/ps4/pw_dll_presets.h));
+  - **juegos conocidos** (05.88, issue 216): presets de juegos cuya configuración que funciona ya se conoce, cada uno
+    con el nombre de su EXE, sus DLL y su modo de ejecución ([la tabla](../platform/ps4/pw_dll_preset_table.h)): Titan
+    Quest (`TQ.exe`, `dxgi` nativa, Exclusivo) y MDK (`MDKD3D.EXE`, `dxgi` nativa, Exclusivo x86). El juego conocido
+    del propio programa viene justo después de `WINE, SIN OVERRIDES`, con el nombre `TITAN QUEST (CONOCIDO)` y una
+    línea bajo PRESET que dice qué modo elige; los otros juegos conocidos van al final, para un EXE con otro nombre.
+    Elegir uno también elige su modo: la línea del modo de ejecución lo muestra, y X guarda la lista y el modo juntos
+    (el worker del registro escribe primero el modo). Los presets de TQ y de MDK tienen las mismas DLL; se muestra el
+    que se eligió en la pantalla y, si no, el del propio programa. Son los mismos valores que una instalación nueva
+    siembra en `user.reg` (`tools/build-wine-hardware.py` los compara con la tabla);
+  - X en la fila PRESET, sin nada cambiado, abre la **lista de presets**: primero los juegos conocidos (el del propio
+    programa marcado `(RECOMENDADO)`), después `WINE, SIN OVERRIDES` y los presets que permiten sus imports, y al final
+    `PERSONALIZADO` (la lista actual). X aplica uno y O vuelve; nada se guarda hasta X en la pantalla de DLL;
+  - una fila por DLL de esos presets, y después los otros overrides del programa (12 como máximo), cada una `WINE`
+    (sin override) o `NATIVA` (`native,builtin`, o el orden nativo primero ya guardado). Un orden que dejó winecfg y
+    no es ninguno de los dos, como `builtin`, queda como tercera opción. Un `*` marca una DLL distinta de lo guardado;
+  - **+ AGREGAR DLL** (05.83), mientras la lista tiene lugar: X abre una lista de las DLL que importa el EXE y de las
+    que están a su lado con su arquitectura que todavía no son filas, y después `ESCRIBIR UN NOMBRE...`, que abre el
+    teclado en pantalla (OPTIONS agrega; `.dll` es opcional). La fila nueva entra como `NATIVA` y la X de la lista la
+    guarda, como "New override for library" de winecfg. D3D8 y D3D9 se rechazan ahí: son de RENDERIZADO. Desde 05.84
+    `ESCRIBIR UN NOMBRE...` va primero, y después de las sugerencias propias del EXE la lista ofrece, atenuadas, las
+    que ofrece el combo de winecfg (las DLL de la carpeta builtin de Wine, `wine/lib/wine/<arch>-windows`) y las DLL
+    de sistema del prefijo de la arquitectura del programa (`system32`, `syswow64`), filtradas como las filtra winecfg
+    (sin `wine*`, sin las de 16 bits, ninguna de su lista solo-builtin); izquierda y derecha pasan de página. En el
+    teclado, la línea bajo el nombre lista las coincidencias, y R1 al final del nombre lo completa con la primera. En
+    05.83 Titan Quest no recibía ninguna sugerencia mientras winecfg listaba 17;
+  - el modo de ejecución, y si respeta los overrides elegidos.
+
+  D3D8 y D3D9 quedan en RENDERIZADO: no se listan, y al guardar se conservan sus overrides. X guarda toda la lista
+  (solo si algo cambió) y vuelve a SISTEMA; O la descarta. Arriba y abajo recorren las filas.
+- **Procesos separados.** Los overrides que el escritorio compartido no puede respetar pasan un programa automático o
+  en el escritorio a procesos separados al guardar, como hace winecfg; uno exclusivo sigue exclusivo solo si su
+  reinicio respeta todos los overrides. La pantalla lo avisa antes de X (`EXCLUSIVO X86 NO RESPETA ESTOS OVERRIDES: AL
+  GUARDAR, EL EXE PASA A PROCESOS SEPARADOS.`), y el aviso después (`OVERRIDES OK. MODO: PROCESOS SEPARADOS`).
+  Desde 05.83 winecfg escribe ese modo en el registro cuando cambia su lista de Bibliotecas, como hace con la lista;
+  antes esperaba a OK o Aplicar, y Cancelar dejaba los overrides guardados con el modo anterior.
+- **Juegos conocidos en winecfg (05.88).** El Preset de Bibliotecas en winecfg lista los mismos juegos conocidos: el
+  del propio programa como `Titan Quest (TQ.exe), recommended` justo después de Wine defaults, y los otros al final como
+  `Known game: MDK (MDKD3D.EXE)`. Elegir uno escribe primero su modo de ejecución y después sus overrides, los dos en el
+  registro en el momento, y la nota bajo la lista lo dice (`Known preset for Titan Quest (TQ.exe). It also sets
+  Applications > Execution mode to exclusive.`).
+
+## STEAM (05.83)
+
+Una sección entre SISTEMA y SALIR, con un ícono de play en un círculo. **MODO DE INICIO** es el modo que elige
+Triángulo en la página del juego en Big Picture ([modos de inicio](STEAM_BIG_PICTURE-es.md#modos-de-arranque)), para un
+juego de la biblioteca de Steam que está abierto, lo haya iniciado Big Picture, su acceso directo o su tile del Home de
+PS4. Big Picture le pasa al overlay el modo del juego, el
+recomendado y los que no puede usar cuando Play lo inicia (`pw_hw_steam_modes`); izquierda y derecha saltean los que
+no puede usar. X guarda la elección; nada cambia en la carpeta del juego mientras corre, porque sus archivos de Steam
+pueden estar en uso. Al cerrar el juego, Big Picture toma la elección (`pw_hw_steam_mode_take`) y la aplica con el
+mismo código que Triángulo (`ApplyLaunchMode`: el emulador restaurado o instalado, el estado y el perfil de ColdClient,
+el archivo del modo, el plan de inicio y los accesos directos), así la carpeta del juego sigue siendo el único
+registro del modo. Elegir de nuevo el modo en uso descarta la elección guardada. La banda explica el modo del cursor y
+si es el recomendado.
+
+Desde 05.84 también cuenta un juego que inició su tile o su acceso directo. El cliente de Steam escribe
+`<app>.modes` junto al plan de inicio de cada juego instalado (`Z:\orbisdesk\steam\launch`): el nombre del juego, sus
+modos como los ofrece Triángulo y sus ejecutables. El overlay encuentra el juego por el programa que se abre (no si dos
+juegos comparten ese nombre). X escribe la elección en `<app>.next`; se aplica, con el mismo código, al cerrarse ese
+programa (con el cliente de Steam cerrado: `pw_hw_steam_apply_pending`, sus pantallas solo van al registro), al elegir
+la tile del juego o en Play de Big Picture, lo que pase primero.
+
+Desde 05.86 la pestaña sigue al programa que muestra PERFIL DE EXE, no al juego que esté corriendo. Si ese programa es
+el juego de Steam que corre, la pestaña funciona como arriba. Si es otro programa, busca un juego instalado de la
+biblioteca cuyo `<app>.modes` liste ese programa. Un programa que no es de ningún juego (speed2.exe mientras corría
+Balatro) muestra `--`. Antes mostraba los modos del juego que corría. Un juego cerrado (el perfil de Balatro con su
+página de Big Picture abierta) ofrece sus modos desde el mismo archivo, con la elección guardada en `<app>.next` si la
+hay. X escribe ese archivo, y el cliente de Steam lo aplica en el momento si está cerrado. Si no, lo aplica el próximo
+inicio del juego: Play en Big Picture o su tile.
+
+En 05.86, con Big Picture abierto en la página del juego, la página seguía mostrando el modo en uso mientras el
+overlay mostraba la elección pendiente en `<app>.next`. Desde 05.87 la página del juego toma esa elección en menos de
+un segundo, si no corre ningún programa del juego, y el overlay la despierta (`steam_ui_poke`). Una elección hecha con
+Triángulo borra un `<app>.next` anterior, así el próximo Play no vuelve a poner la elección del overlay. Registro:
+`PWSTEAM launch_mode overlay page app=... applied=...`.
+
+Sin un juego de la biblioteca de Steam (un programa que no es de Steam en PERFIL DE EXE) el ítem muestra `--` y solo `O: VOLVER`. El
+registro tiene `PWOVERLAY steam mode app=… next=… now=… live=…`, `PWOVERLAY steam found app=…`, `PWOVERLAY steam pending
+app=… applied=…`, `PWOVERLAY steam mode taken app=… mode=…`, `PWSTEAM launch_mode overlay app=… mode=… applied=…` y
+`PWSTEAM launch_mode pending app=… mode=… applied=…`.
 
 ## COMPARTIR AJUSTES
 

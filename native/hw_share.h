@@ -11,12 +11,12 @@
 #include <strings.h>
 
 #define PW_SHARE_FORM "https://github.com/jl-casella/OrbisDesk/issues/new?template=compat-report.yml"
-enum {PW_SHARE_DLLS=16};
+enum {PW_SHARE_DLLS=16, PW_SHARE_DLL_TEXT=800};
 struct pw_share {
     char exe[64];
     int bits;                 /* 32 or 64; 0 when not known */
     char mode[16];            /* auto, guest, separate, exclusive, translator; "" when the registry was not read */
-    char dlls[200];           /* "name:order|name:order", from pw_share_dlls; "" for none */
+    char dlls[PW_SHARE_DLL_TEXT]; /* "name:order|name:order", up to 16 entries, from pw_share_dlls */
     int dlls_read;            /* 0 when the registry was not read */
     const char *render;       /* default, dxvk-vulkan, dxvk-gl, wined3d-vulkan, wined3d-gl; NULL to leave it out */
     const char *fps,*pad,*cursor,*keys;  /* overlay words: fpslimit, pad, cursor; keys none or custom */
@@ -43,7 +43,7 @@ static int pw_share_exe_ok(const char *exe)
 }
 /* DLL overrides as the registry worker sends them ("name:order|..."; an order may hold spaces or capitals):
  * lower case, no spaces, ".dll" dropped, an empty order is "disabled"; only valid names and Wine's orders kept.
- * d3d8 and d3d9 belong to RENDERER and are left out. Returns the number kept. */
+ * d3d8/d3d9 are included: RENDERER and winecfg set them per executable. Returns the number kept. */
 static int pw_share_dlls(const char *raw,char *out,size_t size)
 {
     static const char *const orders[]={"native","builtin","native,builtin","builtin,native","disabled"};
@@ -66,7 +66,7 @@ static int pw_share_dlls(const char *raw,char *out,size_t size)
         order[oi]=0;
         if(ni>4 && !strcmp(name+ni-4,".dll")) name[ni-=4]=0;
         if(!oi) snprintf(order,sizeof(order),"disabled");
-        if(!ni || ni>32 || !pw_share_word(name,"_.-") || !strcmp(name,"d3d8") || !strcmp(name,"d3d9")) continue;
+        if(!ni || ni>32 || !pw_share_word(name,"_.-")) continue;
         int known=0;
         for(unsigned i=0;i<sizeof(orders)/sizeof(orders[0]);i++) if(!strcmp(order,orders[i])) known=1;
         if(!known) continue;

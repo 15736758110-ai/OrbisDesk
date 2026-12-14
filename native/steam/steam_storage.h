@@ -24,6 +24,13 @@ bool RememberGameStorage(std::uint32_t app, const GameStorage& storage, bool ins
 bool ForgetGameStorage(std::uint32_t app);
 std::string StorageWindowsPath(const std::string& root, const std::string& relative);
 bool StorageForGame(const std::string& root, GameStorage* storage);
+// Register the existing OrbisDesk install in Valve's libraryfolders list. The appmanifest is written in the game's
+// storage library and common/<installdir> is a symlink to `root`; game files are not copied.
+bool RegisterValveSteamGame(const std::string& root, const std::string& client_root,
+                            const std::string& client_windows_root, std::string* error, NoteFn note);
+// Remove only the appmanifest and alias that point at this installed root. Other files are never followed/deleted.
+bool UnregisterValveSteamGame(const InstalledRecord& record, const std::string& root,
+                              const std::string& client_root);
 
 struct MoveProgress {
   std::atomic<std::uint64_t> total{0}, copied{0}, verified{0}, files{0}, files_done{0};

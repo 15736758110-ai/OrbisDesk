@@ -39,6 +39,9 @@ int steam_ui_open(steam_ui_note note);
  * short second one its title. qr: text to show as a QR code beside it, or NULL (kept only as the drawn
  * modules, never logged). Buttons pressed before it are dropped. 0 on success; -1 when the QR text doesn't fit. */
 int steam_ui_show(const char *text, const char *qr);
+/* 05.84: while set (by the one thread that applies a launch mode the overlay kept, with the client closed), pages
+ * are only logged and a wait returns its mask's first button at once: no screen is showing them */
+extern volatile int steam_ui_quiet;
 
 /* A Big Picture frame: steam_ui_begin returns the canvas to draw on (the caller's thread draws; one frame at a
  * time), steam_ui_end publishes it. summary: the frame as text, for the host's stdout and tests (never logged

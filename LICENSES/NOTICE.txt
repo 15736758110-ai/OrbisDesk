@@ -80,6 +80,10 @@ WFM (MIT)
   Copyright (c) 2023 BrunoSX.
 pl_mpeg, compiled into pwmpeg1.ax (MIT)
   Dominic Szablewski - https://phoboslab.org
+FFmpeg 9.1 libavcodec and libavutil (avcodec-pw-63.dll, avutil-pw-61.dll, loaded by
+  wmadmod.dll) (LGPL-2.1-or-later, LGPL-2.1.txt)
+  Copyright the FFmpeg developers. Source: https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+  and each release's third-party sources; build: tools/build-wmadmod-hw.py.
 mingw-w64 runtime, statically linked into PE files built with llvm-mingw
   Copyright (c) 2009 - 2013 by the mingw-w64 project (see COPYING.MinGW-w64-runtime
   in the mingw-w64 source; ZPL-2.1, public domain and BSD/MIT-style files).
@@ -98,3 +102,8 @@ GeneralUser GS 2.0.3 (GeneralUser-GS-LICENSE.txt in C:\windows)
   Copyright S. Christian Collins.
 Desktop photograph "Green hill landscape under sky and clouds" (CC0-1.0)
   goodfreephotos.com.
+
+AC2 ServerBox MissionStep resolver in ubiorbitapi_r2.dll (MIT, AC2-Orbit-MIT.txt)
+  Copyright (c) 2026 zwaetschge.
+  Adapted from assassins-creed-2-android, runtime/src/ac2_orbit.c,
+  commit 6c43065147e54043e8d3e34c9f61a84bee4a274d.

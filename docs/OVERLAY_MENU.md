@@ -59,6 +59,7 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | | FRAME GEN | toggle | per program, `framegen.<exe>=on` |
 | | STATISTICS: the own readout, or MangoHud's key | toggle, or `MANGOHUD` | not saved |
 | GRAPHICS | RENDERER: DXVK or wined3d, Vulkan or OpenGL | slider | per 32-bit program, Wine's registry (from its next start) |
+| | DXVK VERSION: 2.7.1 (default), 3.1.1 (experimental), 2.7.1 ASYNC or 3.1.1 ASYNC | dropdown | per program, `dxvk.<exe>=`, next start |
 | | STRETCH | toggle | per program, `stretch.<exe>=on` |
 | CONTROLS | CONTROLLER: generic, Xbox 360, Xbox One, DualSense | slider | per program, `pad.<exe>=` |
 | | SWAP STICKS | toggle | per program, `swapsticks.<exe>=on` |
@@ -67,13 +68,33 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | | CURSOR: game, always, hidden | slider | per program, `cursor.<exe>=` |
 | | KEY MAPPING (04.36) | action: a screen of the pad's buttons and their keys | per program, `C:\orbis\padmaps\<exe>.ini` |
 | | KEYBOARD | action: the on-screen keyboard | no |
-| SYSTEM | LANGUAGE: Spanish, English | slider | `lang=` |
+| SYSTEM | EXECUTION MODE: automatic, inside the desktop, separate processes, exclusive, exclusive x86 | slider | per program, Wine's registry, as winecfg (from its next start) |
+| | DLL OVERRIDES: a preset and each DLL as Wine or native | action: a screen of the program's DLLs | per program, `AppDefaults\<exe>\DllOverrides`, as winecfg (from its next start) |
+| | SNAP TO DIALOG BUTTON: when a message box or dialog opens, the cursor jumps to its default button (OK, Yes; else the first button) and a modal one puts it back when it closes, if it is still over the dialog. On by default, for all programs, over a program's own SPI_SETSNAPTODEFBUTTON; read when each dialog opens (#215) | toggle | `snaptobutton=off` (on writes no line) |
 | | SHARE SETTINGS | action: a QR code of the selected profile's settings for a compatibility report | `C:\orbis\compat\<exe>.txt` (read only) |
+| | LANGUAGE: Spanish, English, at the foot of the section | slider | `lang=` |
+| STEAM (05.83) | LAUNCH MODE: direct, Steam API emulator, full emulation, ColdClient + SteamStub, Valve Steam (Online) | slider | per Steam game, its folder's `.orbisdesk-launch-mode.txt`, written by the Steam client when the game closes |
+| | STEAM BIG PICTURE (05.86: only here) | action | no |
 | EXIT | CLOSE THE PROGRAM (BACK TO THE DESKTOP for a program that runs alone) | action | no |
+
+The alternate DXVK builds are selected before the root Wine process loads its graphics DLLs, so they apply only to a
+game that runs alone (**Exclusive**); the shared desktop keeps 2.7.1. Choosing an alternate saves the game's execution
+mode and switches it to Exclusive; choosing 2.7.1 again restores the saved mode (`dxvkmode.<exe>=` in `overlay.ini`).
+Moving from one alternate to another leaves the mode as it is. The ASYNC choices are dxvk-gplasync, started with
+`DXVK_ASYNC=1`: a pipeline that is not compiled yet is skipped for that draw instead of stalling the frame. The loader
+records `PWDXVK selected=<version>`.
+
+A program that a game running alone starts, and that is set to run in a separate process (for example
+`gta4Browser.exe`), starts as its own process instead of replacing the game (`PWSEP alone_started`).
+
+On a PS4 Pro (12.50), GTA IV started with each choice and frame generation produced frames with all four. 2.7.1 kept
+the steadiest frame times; 3.1.1 and both ASYNC builds were not faster. With 06.37 the alternates load MangoHud's layer
+so its FPS row reads FG; that build has not been tested on the console yet.
 
 `overlay.ini`, `padtype.txt` and the registry values are written exactly as before. Existing files need no change.
 
-GRAPHICS's item is now called RENDERER, so that it does not repeat the section's name; its messages say RENDERER as well. CONFIG is now SYSTEM → LANGUAGE.
+GRAPHICS's item is now called RENDERER, so that it does not repeat the section's name; its messages say RENDERER as well. CONFIG is now SYSTEM → LANGUAGE. From 05.81 LANGUAGE sits at the foot of SYSTEM, after an empty gap, and STEAM BIG PICTURE moved from SYSTEM to EXIT, under CLOSE THE PROGRAM. From 05.86 STEAM BIG PICTURE is only in
+STEAM, under LAUNCH MODE, and no longer in EXIT. In 05.84 and 05.85 it was in neither section.
 
 RENDERER only applies to 32-bit programs, so it is greyed out for a 64-bit one:
 
@@ -96,6 +117,110 @@ RENDERER only applies to 32-bit programs, so it is greyed out for a 64-bit one:
 - The keyboard and its buttons are unchanged. O on the keyboard still closes the whole menu.
 
 EXIT takes two presses: X on the rail enters the section, then X on CLOSE THE PROGRAM closes it. The help explains that the program is not asked and unsaved work is lost.
+
+## EXECUTION MODE and DLL OVERRIDES
+
+SYSTEM → EXECUTION MODE and SYSTEM → DLL OVERRIDES change, for the selected EXE profile, the same settings as winecfg:
+Applications → Execution mode, and Libraries. They take effect at the program's next start, so the band says
+`SELECTED PROFILE: NEXT START`. Explorer's registry worker, the one RENDERER and SHARE SETTINGS use, reads and writes
+them; while it answers the items say `READING...`, and when it does not answer in 3 seconds, `NO RESPONSE; X: RETRY`.
+From 05.84 a program that runs alone (a PS4 Home tile, a 32-bit program relaunched alone) answers too: it has no
+Explorer, so ntdll loads `pwregworker.dll` at its start, the same worker built for both architectures
+(`native/pwregworker.c`, `tools/build-pwregworker.py`, `platform/ps4/pw_regworker_start.inc.c`). In 05.83 Titan
+Quest alone (32-bit) showed `NO RESPONSE`.
+
+- **The program's path.** When the program started in this session, the menu passes its full path, and the worker
+  keeps it under `HKCU\Software\OrbisDesk\Programs\<exe>`. Otherwise the worker uses the kept path, or the one
+  execution profile whose path ends in that name. Without a path only the name is used: the mode goes to
+  `AppDefaults\<exe>`, and DLL OVERRIDES lists only the program's existing overrides.
+- **EXECUTION MODE** writes `OrbisExecutionMode` under `AppDefaults\<exe>`, the `Mode` of every execution profile
+  whose path ends in that name, and the profile of the program's path. Automatic and inside the desktop are refused
+  (`MODE: ITS DLLS NEED SEPARATE PROCESSES`) while the program has DLL overrides that the shared desktop cannot honor,
+  as in winecfg.
+- **DLL OVERRIDES** is an action. Its value is the preset the overrides match (`HARDWARE DIRECTDRAW`), or `CUSTOM`
+  followed by the native DLLs when they fit (`CUSTOM: DDRAW DINPUT`). X opens a screen over the whole output, in the
+  style of SHARE SETTINGS, that reads the program again:
+  - a **PRESET** row: left and right step through the presets the program can use and fill the whole list at once;
+    a list that matches none shows `CUSTOM`. An arrow shows only toward a preset there is; a program that uses no DLL
+    with a preset only has `WINE DEFAULTS`, with no arrows and `O: BACK` alone (05.82). The presets are Wine's defaults and those whose API the program (its EXE
+    or a DLL beside it) imports and whose replacement DLLs are installed: DXVK D3D11, VKD3D-Proton D3D12, hardware
+    DirectDraw, OrbisDesk DirectInput, the native OpenGL provider and the game's own DInput8 first
+    ([the list winecfg uses](../platform/ps4/pw_dll_presets.h));
+  - **known games** (05.88, issue 216): presets for games whose working settings are known, each with its EXE name,
+    its DLLs and its execution mode ([the table](../platform/ps4/pw_dll_preset_table.h)): Titan Quest (`TQ.exe`,
+    `dxgi` native, Exclusive) and MDK (`MDKD3D.EXE`, `dxgi` native, Exclusive x86). The program's own known game comes
+    right after `WINE DEFAULTS`, named `TITAN QUEST (KNOWN)`, with a line under PRESET that says which mode it picks;
+    the other known games come last, for an EXE with another name. Picking one also picks its mode: the execution mode
+    line shows it, and X saves the list and the mode together (the registry worker writes the mode first). TQ's and
+    MDK's presets have the same DLLs; the one picked on the screen is the one shown, else the program's own. These are
+    the same values a new install seeds into `user.reg` (`tools/build-wine-hardware.py` checks them against the table);
+  - X on the PRESET row, with nothing changed, opens the **preset list**: the known games first (the program's own
+    marked `(RECOMMENDED)`), then `WINE DEFAULTS` and the presets its imports allow, then `CUSTOM` (the current list).
+    X applies one, O goes back; nothing is saved until X on the DLL screen;
+  - one row per DLL of those presets, then the program's other overrides (at most 12), each `WINE` (no override) or
+    `NATIVE` (`native,builtin`, or the native-first order already saved). An order winecfg left that is neither,
+    such as `builtin`, is kept as a third choice. A `*` marks a DLL that differs from what is saved;
+  - **+ ADD DLL** (05.83), while the list has room: X opens a list of the DLLs the EXE imports and those beside it of
+    its architecture that are not rows yet, then `TYPE A NAME...`, which opens the on-screen keyboard (OPTIONS adds;
+    `.dll` is optional). The new row enters as `NATIVE` and the list's X saves it, as with winecfg's
+    "New override for library". D3D8 and D3D9 are refused there: they belong to RENDERER. From 05.84
+    `TYPE A NAME...` comes first, and after the EXE's own suggestions the list offers, dimmed, what winecfg's combo
+    offers (the DLLs in Wine's builtin folder, `wine/lib/wine/<arch>-windows`) and the prefix's system DLLs of the
+    program's architecture (`system32`, `syswow64`), filtered as winecfg filters them (no `wine*`, no 16-bit ones, none
+    of its builtin-only list); left and right turn a page. On the keyboard the line under the name lists the matches,
+    and R1 at the end of the name completes it to the first one. In 05.83 Titan Quest got no suggestion at all while
+    winecfg listed 17;
+  - the execution mode, and whether it honors the chosen overrides.
+
+  D3D8 and D3D9 stay with RENDERER: they are not listed, and saving keeps their overrides. X saves the whole list
+  (only when something changed) and goes back to SYSTEM; O discards it. Up and down move between the rows.
+- **Separate processes.** Overrides that the shared desktop cannot honor switch an automatic or desktop program to
+  separate processes when saved, as winecfg does; an exclusive one stays exclusive only when its restart honors every
+  override. The screen says so before X (`EXCLUSIVE X86 DOES NOT HONOR THESE OVERRIDES: SAVING SWITCHES THE EXE TO
+  SEPARATE PROCESSES.`), and the toast after it (`OVERRIDES SAVED. MODE: SEPARATE PROCESSES`).
+  Since 05.83 winecfg writes that mode to the registry when its Libraries list changes, as it does the list itself;
+  before, it waited for OK or Apply, and Cancel left the overrides saved with the old mode.
+- **Known games in winecfg (05.88).** winecfg's Libraries → Preset lists the same known games: the program's own as
+  `Titan Quest (TQ.exe), recommended` right after Wine defaults, the others last as `Known game: MDK (MDKD3D.EXE)`.
+  Choosing one writes its execution mode first and then its overrides, both to the registry at once, and the note
+  under the list says so (`Known preset for Titan Quest (TQ.exe). It also sets Applications > Execution mode to
+  exclusive.`).
+
+## STEAM (05.83)
+
+A section between SYSTEM and EXIT, its icon a play sign in a ring. **LAUNCH MODE** is the mode Triangle chooses on the
+game's page in Big Picture ([launch modes](STEAM_BIG_PICTURE.md#launch-modes)), for a game of the Steam library that
+is running, whether Big Picture, its Desktop shortcut or its PS4 Home tile started it. Big Picture gives the overlay the game's mode, the recommended one and those it
+cannot use when Play starts the game (`pw_hw_steam_modes`); left and right skip the ones it cannot use. X keeps the
+choice; nothing in the game's folder changes while the game runs, since its Steam files may be in use. When the game
+closes, Big Picture takes the choice (`pw_hw_steam_mode_take`) and applies it with the code Triangle uses
+(`ApplyLaunchMode`: the emulator restored or installed, ColdClient's state and profile, the mode file, the launch plan
+and the shortcuts), so the game's folder stays the only record of the mode. Choosing the mode in effect again drops
+the kept choice. The band explains the mode under the cursor and whether it is recommended.
+
+From 05.84 a game its tile or shortcut started counts too. The Steam client writes `<app>.modes` beside each
+installed game's launch plan (`Z:\orbisdesk\steam\launch`): the game's name, its modes as Triangle offers them, and
+its executables. The overlay finds the game by the program that opens (not when two games share that name). X writes
+the choice to `<app>.next`; it is applied, with the same code, when that program closes (the Steam client closed:
+`pw_hw_steam_apply_pending`, its screens only logged), when the game's tile is selected, or at Play in Big Picture,
+whichever comes first.
+
+From 05.86 the tab follows the program shown in EXE PROFILE, not whichever game is running. When that program is the
+running Steam game, the tab works as above. When it is another program, the tab looks for an installed game of the
+library whose `<app>.modes` lists that program. A program of no game (speed2.exe while Balatro ran) shows `--`. Before,
+it showed the running game's modes. A game that is closed (Balatro's profile while its Big Picture page is open)
+offers its modes from the same file, with any choice kept in `<app>.next`. X writes that file, and the Steam client
+applies it at once when it is closed. Otherwise the game's next start applies it: Play in Big Picture or its tile.
+
+In 05.86, with Big Picture open on the game's page, the page kept the mode in effect while the overlay showed the
+choice waiting in `<app>.next`. From 05.87 the game page takes that choice within a second, while none of the game's
+programs runs, and the overlay wakes it (`steam_ui_poke`). A choice made with Triangle drops an older `<app>.next`,
+so the next Play does not put the overlay's choice back. Log: `PWSTEAM launch_mode overlay page app=... applied=...`.
+
+Without a game of the Steam library (a non-Steam program in EXE PROFILE) the item shows `--` and only `O: BACK`. The log has
+`PWOVERLAY steam mode app=… next=… now=… live=…`, `PWOVERLAY steam found app=…`, `PWOVERLAY steam pending app=… applied=…`,
+`PWOVERLAY steam mode taken app=… mode=…`, `PWSTEAM launch_mode overlay app=… mode=… applied=…` and
+`PWSTEAM launch_mode pending app=… mode=… applied=…`.
 
 ## SHARE SETTINGS
 

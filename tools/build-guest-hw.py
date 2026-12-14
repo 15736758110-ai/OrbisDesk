@@ -26,6 +26,10 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'.deps/wine/source';BUILD=ROOT/'.deps/wine/runtime/build'
 overlay=ROOT/'.deps/wine/guest-hw-overlay';work=ROOT/'build/guest-hw';out=ROOT/'out/guest-hw'
 def sha(path):return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
+# The programs MangoHud is never shown for: native/hw_mangohud_exclude.h, the one list (the launcher includes it too)
+NO_HUD_HEADER=ROOT/'native/hw_mangohud_exclude.h'
+NO_HUD=re.findall(r'"([a-z0-9_.-]+\.exe)"',re.sub(r'/\*.*?\*/','',NO_HUD_HEADER.read_text(),flags=re.S))
+if not NO_HUD:raise SystemExit('no program names in native/hw_mangohud_exclude.h')
 commit=subprocess.check_output(['git','-C',str(SOURCE),'rev-parse','HEAD'],text=True).strip()
 if commit!=json.loads((ROOT/'sources.lock.json').read_text())['sources']['wine']['commit']:
     raise SystemExit('Wine source is not the pinned revision')
@@ -78,10 +82,35 @@ struct ps4_guest
     INIT_ONCE version_once;          /* 04.59: version queries are cached per guest, not per desktop */
     RTL_OSVERSIONINFOEXW version_info;
 };
-/* TEB.UserReserved[0..1] holds the guest of the thread; [2] marks a guest image load */
+/* TEB.UserReserved[0..1] holds the guest of the thread; [2] marks a guest image load; [4] asks ntdll for memory
+ * below 4 GiB (05.91, PS4_GUEST_LOW_MEMORY below) */
 #define PS4_GUEST_LOADING 0x47345350
+/* 05.91 (Crysis 64, W303 05.90 run-0142: CrySoundSystem.dll stored a heap pointer of 0x2_0ad1_6ef8 in 32 bits and
+ * faulted on 0x0ad1_6ef8): Windows gives a 64-bit process whose EXE lacks IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA
+ * bottom-up memory below 4 GiB, which hides such truncations; in explorer's process the kernel places it above.
+ * The threads of such a guest carry this mark, and ntdll's map_view (tools/build-wow64-world-ps4.py) places their
+ * placement-free memory below 4 GiB first. */
+#define PS4_GUEST_LOW_MEMORY 0x4c345350
 static inline struct ps4_guest *ps4_guest_current(void) { return *(struct ps4_guest **)NtCurrentTeb()->UserReserved; }
-static inline void ps4_guest_set( TEB *teb, struct ps4_guest *guest ) { *(struct ps4_guest **)teb->UserReserved = guest; }
+static inline ULONG ps4_guest_memory_mark( struct ps4_guest *guest )
+{
+#ifdef _WIN64
+    IMAGE_NT_HEADERS *nt;
+
+    if (!guest || !guest->module || !(nt = RtlImageNtHeader( guest->module ))) return 0;
+    if (nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
+        nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) return 0;
+    if (nt->OptionalHeader.DllCharacteristics & IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA) return 0;
+    return PS4_GUEST_LOW_MEMORY;
+#else
+    return 0;  /* 32-bit guests: the 32-bit world places their memory */
+#endif
+}
+static inline void ps4_guest_set( TEB *teb, struct ps4_guest *guest )
+{
+    *(struct ps4_guest **)teb->UserReserved = guest;
+    teb->UserReserved[4] = ps4_guest_memory_mark( guest );  /* 05.91 */
+}
 /* W274 (W273: Max Payne's rlmfc.dll takes its folder from GetCommandLineA in its DllMain, while the guest EXE
  * loads): kernelbase process.c; the guest whose image a thread is loading */
 extern struct ps4_guest *ps4_guest_loading;
@@ -96,6 +125,8 @@ void ps4_guest_file_opened( HANDLE handle, void *caller );
 void ps4_guest_file_closing( HANDLE handle );
 /* PoP D.6: kernelbase process.c; CreateMutexA/W and CreateEventA/W of a guest thread */
 void ps4_guest_object_made( HANDLE handle, void *caller );
+/* 05.82: kernelbase process.c; CreateSemaphoreW and CreateSemaphoreExW of a guest thread */
+void ps4_guest_semaphore_made( HANDLE handle, void *caller );
 /* W208: kernelbase process.c; VirtualAlloc and VirtualFree of a guest thread */
 void ps4_guest_memory_reserved( void *base, void *caller );
 void ps4_guest_memory_released( void *base );
@@ -380,6 +411,103 @@ revise('user32','class','''    atom = NtUserRegisterClassExWOW( wc, &name, &vers
        '''    if (!wc->hInstance) { own = *wc; own.hInstance = GetModuleHandleW( NULL ); wc = &own; }  /* W304 */
     atom = NtUserRegisterClassExWOW( wc, &name, &version, menu_name, 0, 0, NULL );''',
        'A NULL-instance class belongs to the calling program (W304).')
+# #215: Snap To. Windows moves the cursor to a dialog's default button when the dialog appears if
+# SPI_GETSNAPTODEFBUTTON is on; Wine stores the setting and never acts on it. OrbisDesk answers it from the overlay's
+# SNAP TO DIALOG BUTTON (tools/build-win32u-ps4.py, on by default), so with the controller the cursor lands on OK or
+# Yes. ps5drv's SetCursorPos tells the pad's pointer (native/hw_pad.c, pw_hw_pad_pointer_at), so the stick moves on
+# from there. Once per dialog, when it first shows; a modal one (MessageBox, DialogBox) puts the cursor back where it
+# was when it closes, if the cursor is still over it (a click on one of its buttons), which Windows does not do.
+revise('user32','dialog','''static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,''','''/* OrbisDesk #215: Snap To; where the cursor was, kept for the way back (0 when absent: the bits are flipped) */
+static const WCHAR pw_snap_prop[] = L"OrbisDeskSnapFrom";
+/* a push button that is shown and enabled */
+static BOOL pw_snap_push_button( HWND child )
+{
+    WCHAR name[8];
+    LONG style = GetWindowLongW( child, GWL_STYLE );
+
+    if (!(style & WS_VISIBLE) || (style & WS_DISABLED)) return FALSE;
+    if (!GetClassNameW( child, name, ARRAY_SIZE(name) ) || wcsicmp( name, L"Button" )) return FALSE;
+    return (style & BS_TYPEMASK) == BS_PUSHBUTTON || (style & BS_TYPEMASK) == BS_DEFPUSHBUTTON;
+}
+/* also called by defdlg.c when the dialog is shown later (USER_DefDlgProc); once: a dialog that snapped keeps the prop */
+void pw_snap_to_default( HWND hwnd )
+{
+    BOOL snap = FALSE;
+    DWORD id;
+    HWND button = 0, child;
+    RECT rect;
+    POINT was;
+
+    if (GetPropW( hwnd, pw_snap_prop )) return;
+    if (!SystemParametersInfoW( SPI_GETSNAPTODEFBUTTON, 0, &snap, 0 ) || !snap) return;
+    if (GetWindowLongW( hwnd, GWL_STYLE ) & WS_CHILD || !IsWindowVisible( hwnd ) || IsIconic( hwnd )) return;
+    /* the button Enter presses: the push button with the focus, which a dialog draws as its default (Add/Remove
+     * Programs' Install inside its property sheet, 05.53 hardware test: DM_GETDEFID said the sheet's OK); else the
+     * default button (DM_GETDEFID); else the first push button that is shown and enabled */
+    if ((child = GetFocus()) && IsChild( hwnd, child ) && pw_snap_push_button( child )) button = child;
+    if (!button && HIWORD(id = SendMessageW( hwnd, DM_GETDEFID, 0, 0 )) == DC_HASDEFID)
+        button = GetDlgItem( hwnd, LOWORD(id) );
+    if (button && (!IsWindowVisible( button ) || !IsWindowEnabled( button ))) button = 0;
+    for (child = GetWindow( hwnd, GW_CHILD ); !button && child; child = GetWindow( child, GW_HWNDNEXT ))
+        if (pw_snap_push_button( child )) button = child;
+    if (!button || !GetWindowRect( button, &rect ) || !GetCursorPos( &was )) return;
+    SetPropW( hwnd, pw_snap_prop, (HANDLE)(ULONG_PTR)(MAKELONG( was.x, was.y ) ^ 0x80008000) );
+    NtUserSetCursorPos( (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2 );
+}
+/* OrbisDesk #215: a modal dialog closing: the cursor goes back if it is still over the dialog */
+static void pw_snap_back( HWND hwnd )
+{
+    ULONG_PTR from = (ULONG_PTR)RemovePropW( hwnd, pw_snap_prop );
+    RECT rect;
+    POINT now;
+
+    if (!from || !GetCursorPos( &now ) || !GetWindowRect( hwnd, &rect ) || !PtInRect( &rect, now )) return;
+    from ^= 0x80008000;
+    NtUserSetCursorPos( (short)LOWORD(from), (short)HIWORD(from) );
+}
+
+static HWND DIALOG_CreateIndirect( HINSTANCE hInst, LPCVOID dlgTemplate,''','Snap To: the helpers (#215).')
+revise('user32','dialog','''            NtUserShowWindow( hwnd, SW_SHOWNORMAL ); /* SW_SHOW doesn't always work */
+            UpdateWindow( hwnd );
+        }
+        return hwnd;''','''            NtUserShowWindow( hwnd, SW_SHOWNORMAL ); /* SW_SHOW doesn't always work */
+            UpdateWindow( hwnd );
+        }
+        if (GetWindowLongW( hwnd, GWL_STYLE ) & WS_VISIBLE) pw_snap_to_default( hwnd );  /* OrbisDesk #215 */
+        return hwnd;''','Snap To: a dialog shown when created (#215).')
+revise('user32','dialog','''                    /* ShowWindow the first time the queue goes empty */
+                    NtUserShowWindow( hwnd, SW_SHOWNORMAL );''','''                    /* ShowWindow the first time the queue goes empty */
+                    if (!NtUserShowWindow( hwnd, SW_SHOWNORMAL )) pw_snap_to_default( hwnd );  /* OrbisDesk #215 */''',
+       'Snap To: a modal dialog shown when the queue empties (#215).')
+revise('user32','dialog','''            if (bFirstEmpty && msg.message == WM_TIMER)
+            {
+                NtUserShowWindow( hwnd, SW_SHOWNORMAL );''','''            if (bFirstEmpty && msg.message == WM_TIMER)
+            {
+                if (!NtUserShowWindow( hwnd, SW_SHOWNORMAL )) pw_snap_to_default( hwnd );  /* OrbisDesk #215 */''',
+       'Snap To: a modal dialog shown at its first timer (#215).')
+revise('user32','dialog','''    retval = dlgInfo->idResult;
+    NtUserNotifyWinEvent( EVENT_SYSTEM_DIALOGEND, hwnd, OBJID_WINDOW, 0 );''','''    retval = dlgInfo->idResult;
+    pw_snap_back( hwnd );  /* OrbisDesk #215 */
+    NtUserNotifyWinEvent( EVENT_SYSTEM_DIALOGEND, hwnd, OBJID_WINDOW, 0 );''','Snap To: back where the cursor was (#215).')
+# a dialog created hidden and shown later by the program (CreateDialog, then ShowWindow): its first show, after the
+# program's dialog procedure has seen it
+revise('user32','defdlg','''LRESULT WINAPI USER_DefDlgProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, BOOL unicode )
+{
+    if (unicode)
+        return USER_DefDlgProcW( hwnd, msg, wParam, lParam );
+    else
+        return USER_DefDlgProcA( hwnd, msg, wParam, lParam );
+}''','''void pw_snap_to_default( HWND hwnd );  /* OrbisDesk #215: dialog.c */
+
+LRESULT WINAPI USER_DefDlgProc( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, BOOL unicode )
+{
+    LRESULT ret = unicode ? USER_DefDlgProcW( hwnd, msg, wParam, lParam ) : USER_DefDlgProcA( hwnd, msg, wParam, lParam );
+
+    if (msg == WM_WINDOWPOSCHANGED && lParam && (((WINDOWPOS *)lParam)->flags & SWP_SHOWWINDOW) && IsWindow( hwnd ))
+        pw_snap_to_default( hwnd );  /* OrbisDesk #215 */
+    return ret;
+}''','Snap To: a dialog the program shows itself (#215).')
+
 revise('kernelbase','thread','#include "kernelbase.h"','#include "kernelbase.h"\n#include "ps4_guest.h"','Guest state.')
 revise('kernelbase','thread','''    if (actctx)
     {
@@ -848,7 +976,7 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
 {
     struct ps4_guest *guest, *parent;
     IMAGE_NT_HEADERS *nt;
-    WCHAR flag[4];
+    WCHAR flag[4], cpl_control[MAX_PATH], cpl_command[MAX_PATH * 2 + 1024];  /* Issue #289's .cpl redirect */
     HANDLE thread, copy;
     DWORD tid;
     WORD subsystem;
@@ -1213,6 +1341,49 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
         len = WideCharToMultiByte( CP_UTF8, 0, dir, -1, text + n, sizeof(text) - n - 2, NULL, NULL );
         n += len > 0 ? len - 1 : 0; text[n++] = '\\n';
 
+        /* 06.29 (hardware, 06.27 runs 0312-0313: Prince of Persia's launcher from its tile sat on "shell" while the
+         * title's windows were on "Default", so it got no key and could not find the game's window): the caller's
+         * desktop, "WinSta0\\\\name", beside the job, for the new process's startup information
+         * (native/pop_wine_child.c job_read_desktop). Written before the request the watcher acts on; with none
+         * the new process takes "shell", as before. user32 is the title's own, already loaded. */
+        {
+            HMODULE user32 = GetModuleHandleW( L"user32.dll" );
+            HANDLE (WINAPI *get_thread_desktop)( DWORD ) =
+                user32 ? (void *)GetProcAddress( user32, "GetThreadDesktop" ) : NULL;
+            HANDLE (WINAPI *get_station)( void ) = user32 ? (void *)GetProcAddress( user32, "GetProcessWindowStation" ) : NULL;
+            BOOL (WINAPI *get_info)( HANDLE, int, void *, DWORD, DWORD * ) =
+                user32 ? (void *)GetProcAddress( user32, "GetUserObjectInformationW" ) : NULL;
+            WCHAR station[32], desk[32], path[96], line[72];
+            char utf8[80];
+            HANDLE out, hdesk = get_thread_desktop ? get_thread_desktop( GetCurrentThreadId() ) : 0;
+            HANDLE hsta = get_station ? get_station() : 0;
+            DWORD size, put = 0;
+            int bytes;
+
+            if (get_info && hdesk && hsta && get_info( hsta, 2 /* UOI_NAME */, station, sizeof(station), &size ) &&
+                get_info( hdesk, 2 /* UOI_NAME */, desk, sizeof(desk), &size ) && station[0] && desk[0])
+            {
+                lstrcpyW( line, station ); lstrcatW( line, L"\\\\" ); lstrcatW( line, desk );
+                lstrcpyW( path, L"Z:\\\\orbisdesk\\\\process-p014\\\\desktop-" );
+                {
+                    WCHAR digits[12]; int d = 0, s = lstrlenW( path ); DWORD v = token;
+                    do { digits[d++] = '0' + v % 10; v /= 10; } while (v);
+                    while (d) path[s++] = digits[--d];
+                    path[s] = 0;
+                }
+                bytes = WideCharToMultiByte( CP_UTF8, 0, line, -1, utf8, sizeof(utf8), NULL, NULL );
+                out = bytes > 1 ? CreateFileW( path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL )
+                                : INVALID_HANDLE_VALUE;
+                if (out != INVALID_HANDLE_VALUE)
+                {
+                    WriteFile( out, utf8, bytes - 1, &put, NULL );
+                    CloseHandle( out );
+                }
+                ERR( "PWSEP separate_desktop %s token=%lu written=%lu\\n", debugstr_w(line), token, put );
+            }
+            else ERR( "PWSEP separate_desktop unknown token=%lu\\n", token );
+        }
+
         file = CreateFileW( request_name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL );
         if (file == INVALID_HANDLE_VALUE)
         {
@@ -1275,10 +1446,50 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
         status = info->hProcess ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
         goto done;
     }
-    if (ps4_guest_launch( app_name, tidy_cmdline, flags, info ))
+    /* 05.38: a guest shares this process's current directory, and CreateProcess's was not applied: it ran in
+     * explorer's. Soul Reaver 1&2 Remastered's sr1.dll opens a .big file ("...es.big" on the stack) by a relative path; the open failed and
+     * SRX.exe's fseek ended the title with c0000409 (05.37 run-0089). As on Windows, the guest starts in the
+     * directory it was given; the last guest started sets it. When it ends, the directory it replaced comes
+     * back (ps4_guest_live_remove), so a game's folder is not left open. */
     {
-        status = STATUS_SUCCESS;
-        goto done;
+        WCHAR before[MAX_PATH];
+        DWORD had = cur_dir && *cur_dir ? GetCurrentDirectoryW( MAX_PATH, before ) : 0;
+        BOOL fits = had && had < MAX_PATH, set, launched, noted = FALSE, mine = FALSE;
+
+        InterlockedIncrement( &ps4_cwd_launching );
+        set = fits && SetCurrentDirectoryW( cur_dir );
+        if (fits) ERR( "PWGUEST cwd %s -> %s set=%d\\n", debugstr_w(before), debugstr_w(cur_dir), set );
+        if (set)
+        {
+            RtlAcquireSRWLockExclusive( &ps4_live_lock );
+            if (!ps4_cwd_thread)   /* one launch at a time is noted; another keeps the directory it set */
+            {
+                ps4_cwd_thread = GetCurrentThreadId();
+                ps4_cwd_before = before;
+                ps4_cwd_taken = FALSE;
+                mine = TRUE;
+            }
+            RtlReleaseSRWLockExclusive( &ps4_live_lock );
+        }
+        launched = ps4_guest_launch( app_name, tidy_cmdline, flags, info );
+        if (!launched) ps4_launch_error = GetLastError();
+        if (mine)
+        {
+            RtlAcquireSRWLockExclusive( &ps4_live_lock );
+            noted = ps4_cwd_taken;
+            ps4_cwd_thread = 0;
+            ps4_cwd_before = NULL;
+            ps4_cwd_taken = FALSE;
+            RtlReleaseSRWLockExclusive( &ps4_live_lock );
+        }
+        InterlockedDecrement( &ps4_cwd_launching );
+        /* not a guest, or not a 64-bit one that keeps it: explorer's own directory back */
+        if (set && (!launched || (mine && !noted))) SetCurrentDirectoryW( before );
+        if (launched)
+        {
+            status = STATUS_SUCCESS;
+            goto done;
+        }
     }
 #ifndef _WIN64
     if (ps4_execution_mode( app_name ) == PW_EXEC_GUEST)
@@ -1574,6 +1785,21 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
             }
             /* W183: a 64-bit program marked to run alone (ps4_runs_alone) takes the same path */
             if (!pe32 && ps4_runs_alone( app_name )) alone = TRUE;
+#ifdef _WIN64
+            /* hardware 2026-12-09 (Crysis Warhead's Bin64\\\\Crysis64.exe, base 0x37000000 and no relocations, error 50):
+             * a 64-bit program that could not load because another guest holds its fixed base (error 487, as W262's
+             * PE32 case) runs alone too; without this the start was refused (PWOPEN reject_title_replacement) */
+            else if (!pe32 && ps4_launch_error == ERROR_INVALID_ADDRESS)
+            {
+                alone = TRUE;
+                ERR( "PWOPEN base_taken64 relaunch image=%s\\n", debugstr_w(app_name) );
+                swprintf( world_text, ARRAY_SIZE(world_text),
+                          L"Este programa necesita una dirección de memoria que todavía ocupa otro programa del "
+                          L"escritorio, y no se puede mover.\\n\\n"
+                          L"Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; al cerrarlo vuelve al escritorio. "
+                          L"Se cerrarán los programas abiertos. ¿Continuar?" );
+            }
+#endif
         }
 #ifdef _WIN64
         /* W235 (pe32-en-explorer-plan.md P7): a PE32 runs as a guest of explorer's 32-bit world. The
@@ -1748,6 +1974,7 @@ revise('kernelbase','process','''    USHORT machine = 0;
     BOOL ps4_base_taken = FALSE;
 #endif
     static DWORD ps4_separate_thread;  /* PoP D.7: this thread's next start runs in a separate process */
+    DWORD ps4_launch_error = 0;  /* the guest launch's error, read before other calls change it */
 
     /* Process the AppName and/or CmdLine to get module name and path */''','The i386 relaunch of a program whose base is taken (W262).')
 
@@ -1811,6 +2038,26 @@ for name, inner, args in (('CreateEventA', 'CreateEventExA', 'sa, name, flags, E
     revise('kernelbase','sync','    return %s( %s );\n}' % (inner, args),
            '    HANDLE ret = %s( %s );\n\n    if (name && ps4_guest_current()) ps4_guest_object_made( ret, __builtin_return_address( 0 ) );  /* PoP D.6 */\n    return ret;\n}' % (inner, args),
            'Record the named objects a guest makes (%s).' % name)
+# 05.82 (Assassin's Creed II, closed and started again, found its own scimitar_semaphore and quit with 0 after two
+# seconds): a guest's named semaphores are closed when it exits as well. CreateSemaphoreA/ExA are kernel32's and
+# reach kernelbase's CreateSemaphoreExW, so kernel32 there stands for the program (ps4_guest_semaphore_made).
+revise('kernelbase','sync','    return CreateSemaphoreExW( sa, initial, max, name, 0, SEMAPHORE_ALL_ACCESS );\n}',
+       '    HANDLE ret = CreateSemaphoreExW( sa, initial, max, name, 0, SEMAPHORE_ALL_ACCESS );\n\n'
+       '    if (name && ret && ps4_guest_current()) ps4_guest_semaphore_made( ret, __builtin_return_address( 0 ) );  /* 05.82 */\n'
+       '    return ret;\n}',
+       'Record the named semaphores a guest makes (CreateSemaphoreW).')
+revise('kernelbase','sync','''    status = NtCreateSemaphore( &ret, access, &attr, initial, max );
+    if (status == STATUS_OBJECT_NAME_EXISTS)
+        SetLastError( ERROR_ALREADY_EXISTS );
+    else
+        SetLastError( RtlNtStatusToDosError(status) );
+    return ret;''','''    status = NtCreateSemaphore( &ret, access, &attr, initial, max );
+    if (status == STATUS_OBJECT_NAME_EXISTS)
+        SetLastError( ERROR_ALREADY_EXISTS );
+    else
+        SetLastError( RtlNtStatusToDosError(status) );
+    if (name && ret && ps4_guest_current()) ps4_guest_semaphore_made( ret, __builtin_return_address( 0 ) );  /* 05.82 */
+    return ret;''','Record the named semaphores a guest makes (CreateSemaphoreExW, and kernel32\'s A variants).')
 revise('kernelbase','file','''    TRACE("returning %p\\n", ret);
     return ret;
 }''','''    /* W206: closed when the guest exits (ps4_guest_unload) */
@@ -1895,6 +2142,23 @@ void ps4_guest_object_made( HANDLE handle, void *caller )
     if (handle && guest && ps4_guest_own_code( caller ) && ps4_guest_object_index( handle, &index ))
         ps4_guest_handle_add( guest, handle, index );
     SetLastError( error );
+}
+
+/* 05.82: kernel32's CreateSemaphoreA/ExA only convert the name and call kernelbase's CreateSemaphoreExW, so a call
+ * from kernel32 there is the program's own; any other caller is judged as for a mutex. A call from kernelbase is
+ * its CreateSemaphoreW, which records with its own caller. */
+void ps4_guest_semaphore_made( HANDLE handle, void *caller )
+{
+    LDR_DATA_TABLE_ENTRY *mod;
+    DWORD error = GetLastError();
+
+    if (!LdrFindEntryForAddress( caller, &mod ) && mod->BaseDllName.Buffer)
+    {
+        if (!wcsicmp( mod->BaseDllName.Buffer, L"kernelbase.dll" )) return;
+        if (!wcsicmp( mod->BaseDllName.Buffer, L"kernel32.dll" )) caller = NULL;  /* outside any module: own code */
+    }
+    SetLastError( error );
+    ps4_guest_object_made( handle, caller );
 }
 
 void ps4_guest_file_opened( HANDLE handle, void *caller )
@@ -2820,6 +3084,86 @@ revise('kernelbase','process','''            ERR( "PWGUEST unload_end module=%p 
         ps4_guest_unload_own( guest, FALSE );  /* W208 */
         ps4_guest_live_remove( guest );  /* W209 */''','Then its own modules (W208).')
 
+# 05.38 (#223 review): a guest starts in its own folder (CreateProcessInternalW), and Wine keeps the current
+# directory open without FILE_SHARE_DELETE (RtlSetCurrentDirectory_U). Left there, a game's folder could not be
+# deleted or moved from WFM after the game closed, and a program started later with no directory of its own ran
+# in it. services.exe runs as a guest for the whole session, so "the last guest" never ends (05.89 run-0085:
+# Balatro's folder stayed the current directory). Each guest launched in its own folder notes the directory it
+# replaced; when it ends, that directory comes back if no later guest changed it, and a later one still running
+# inherits it instead. A program that a 64-bit guest did not take (a 32-bit one, through orbis32host, which sets
+# its own world's directory) gives explorer's directory back right away.
+revise('kernelbase','process','''static RTL_SRWLOCK ps4_live_lock = RTL_SRWLOCK_INIT;''','''struct ps4_cwd_entry  /* 05.38: a guest launched in its own folder, and the directory it replaced */
+{
+    struct ps4_guest *guest;
+    WCHAR before[MAX_PATH];
+};
+static struct ps4_cwd_entry ps4_cwd_stack[8];  /* the last one set the current directory */
+static UINT ps4_cwd_depth;
+static DWORD ps4_cwd_thread;           /* the thread launching a guest in its folder, 0 when none */
+static WCHAR *ps4_cwd_before;          /* that launch's previous directory, on its stack */
+static BOOL ps4_cwd_taken;             /* a 64-bit guest of that launch noted it */
+static LONG ps4_cwd_launching;         /* launches changing the current directory now */
+static RTL_SRWLOCK ps4_live_lock = RTL_SRWLOCK_INIT;''',"05.38: the directory each guest replaced.")
+revise('kernelbase','process','''    if (ps4_live_count < ARRAY_SIZE(ps4_live_guests)) ps4_live_guests[ps4_live_count++] = guest;
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );''','''    if (ps4_live_count < ARRAY_SIZE(ps4_live_guests)) ps4_live_guests[ps4_live_count++] = guest;
+    /* 05.38: launched in its own folder by this thread: it notes the directory it replaced */
+    if (ps4_cwd_thread == GetCurrentThreadId() && !ps4_cwd_taken && ps4_cwd_depth < ARRAY_SIZE(ps4_cwd_stack))
+    {
+        ps4_cwd_stack[ps4_cwd_depth].guest = guest;
+        wcscpy( ps4_cwd_stack[ps4_cwd_depth].before, ps4_cwd_before );
+        ps4_cwd_depth++;
+        ps4_cwd_taken = TRUE;
+    }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );''',"05.38: a guest launched in its folder notes the directory it replaced.")
+revise('kernelbase','process','''    UINT i;
+
+    RtlAcquireSRWLockExclusive( &ps4_live_lock );
+    for (i = 0; i < ps4_live_count; i++)
+        if (ps4_live_guests[i] == guest)
+        {
+            ps4_live_guests[i] = ps4_live_guests[--ps4_live_count];
+            break;
+        }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+}''','''    UINT i;
+    WCHAR back[MAX_PATH];
+    BOOL restore = FALSE;
+
+    RtlAcquireSRWLockExclusive( &ps4_live_lock );
+    for (i = 0; i < ps4_live_count; i++)
+        if (ps4_live_guests[i] == guest)
+        {
+            ps4_live_guests[i] = ps4_live_guests[--ps4_live_count];
+            break;
+        }
+    /* 05.38: the directory it replaced comes back if it set the current one; else the next guest inherits it */
+    for (i = 0; i < ps4_cwd_depth; i++)
+        if (ps4_cwd_stack[i].guest == guest)
+        {
+            if (i == ps4_cwd_depth - 1)
+            {
+                wcscpy( back, ps4_cwd_stack[i].before );
+                restore = TRUE;
+            }
+            else wcscpy( ps4_cwd_stack[i + 1].before, ps4_cwd_stack[i].before );
+            memmove( &ps4_cwd_stack[i], &ps4_cwd_stack[i + 1], (ps4_cwd_depth - i - 1) * sizeof(ps4_cwd_stack[0]) );
+            ps4_cwd_depth--;
+            break;
+        }
+    /* a guest being launched in its folder now replaced this one's: it inherits the directory to give back */
+    if (restore && ps4_cwd_thread && !ps4_cwd_taken)
+    {
+        wcscpy( ps4_cwd_before, back );
+        restore = FALSE;
+    }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+    if (restore && !ps4_cwd_launching)
+    {
+        BOOL set = SetCurrentDirectoryW( back );
+        ERR( "PWGUEST cwd back %s set=%d\\n", debugstr_w(back), set );
+    }
+}''',"05.38: the directory a guest replaced comes back when it ends.")
+
 # W208 (W207: Pale Moon's unhandled fault took the whole title down through ntdll's
 # NtTerminateProcess): an unhandled exception on a guest thread ends the guest only.
 revise('kernelbase','debug','#include "kernelbase.h"','#include "kernelbase.h"\n#include "ps4_guest.h"','Guest state.')
@@ -3136,7 +3480,7 @@ revise('kernelbase','process','#include "kernelbase.h"\n#include "ps4_guest.h"',
  * winecrt0's __wine_load_unix_lib/__wine_unix_call are not linked into kernelbase, so this does
  * what they do: load the library by name through NtQueryVirtualMemory, and call it through
  * ntdll's exported __wine_unix_call_dispatcher. */
-struct ps4_pad_profile_params { char exe[260]; UINT32 load; };
+struct ps4_pad_profile_params { char exe[1024]; UINT32 load; }; /* tools/build-xinput-hw.py's xinput_profile_params */
 static void ps4_guest_pad_profile( const WCHAR *path, BOOL load )
 {
     static NTSTATUS (WINAPI *dispatcher)( UINT64, unsigned int, void * );
@@ -4427,6 +4771,24 @@ static void ps4_overlay_closer_start(void)
     parent = ps4_guest_current();
     ps4_guest_set( NtCurrentTeb(), NULL );  /* not a thread of a guest that starts a program (W184) */
     thread = CreateThread( NULL, 0, ps4_overlay_closer, NULL, 0, NULL );
+#ifdef _WIN64
+    /* 05.82 (Assassin's Creed II from its PS4 Home tile saw no Xbox pad, from Big Picture it did): a program the
+     * launcher runs alone (a tile, launch.txt) has no explorer desktop, and explorer's desktop is what loads
+     * pwhidhost.dll, the HID stack that makes the pad an XInput gamepad (tools/build-hidstack-hw.py). Loaded here,
+     * outside any guest, before the program's first guest. */
+    {
+        static const WCHAR explorer[] = L"\\\\explorer.exe";
+        const UNICODE_STRING *image = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
+        const size_t length = image->Buffer ? image->Length / sizeof(WCHAR) : 0, tail = ARRAY_SIZE(explorer) - 1;
+
+        if (length < tail || wcsnicmp( image->Buffer + length - tail, explorer, tail ))
+        {
+            HMODULE hid = LoadLibraryW( L"pwhidhost.dll" );
+            ERR( "PWHID alone %s: pwhidhost.dll %s, error %lu\\n", debugstr_wn( image->Buffer, length ), hid ? "loaded" : "not loaded",
+                 hid ? 0 : GetLastError() );
+        }
+    }
+#endif
     ps4_guest_set( NtCurrentTeb(), parent );
     if (thread) CloseHandle( thread );
     else ERR( "PWOVERLAY closer: no thread, error %lu\\n", GetLastError() );
@@ -4438,6 +4800,54 @@ revise('kernelbase','process','''    if (!GetEnvironmentVariableW( L"WINE_PS4_GU
         return FALSE;''','''    if (!GetEnvironmentVariableW( L"WINE_PS4_GUESTS", flag, ARRAY_SIZE(flag) )) return FALSE;
     ps4_overlay_closer_start();  /* W236: also when this is a PE32 for the 32-bit world */
     if (!(subsystem = ps4_guest_image( app_name ))) return FALSE;''','Start the overlay closer with the first program (W236).')
+
+# Issue #289: a .cpl is a DLL-style applet, not an executable. The guest CreateProcess path
+# runs it through control.exe and quotes the resolved applet path as the command-line argument;
+# whatever followed the applet in the original command line follows it here. The buffers are
+# ps4_guest_launch's own (declared with its locals): it reads app_name and cmd_line until it returns.
+revise('kernelbase','process','''    if (!GetEnvironmentVariableW( L"WINE_PS4_GUESTS", flag, ARRAY_SIZE(flag) )) return FALSE;
+    ps4_overlay_closer_start();  /* W236: also when this is a PE32 for the 32-bit world */
+    if (!(subsystem = ps4_guest_image( app_name ))) return FALSE;''',r'''    if (!GetEnvironmentVariableW( L"WINE_PS4_GUESTS", flag, ARRAY_SIZE(flag) )) return FALSE;
+    ps4_overlay_closer_start();  /* W236: also when this is a PE32 for the 32-bit world */
+    {
+        const WCHAR *ext = wcsrchr( app_name, '.' ), *args = cmd_line;
+        WCHAR target[MAX_PATH], system_dir[MAX_PATH];
+        DWORD system_len, target_len;
+
+        if (ext && !wcsicmp( ext, L".cpl" ))
+        {
+            system_len = GetSystemDirectoryW( system_dir, ARRAY_SIZE(system_dir) );
+            target_len = GetFullPathNameW( app_name, ARRAY_SIZE(target), target, NULL );
+            if (!system_len || system_len >= ARRAY_SIZE(system_dir) || !target_len || target_len >= ARRAY_SIZE(target))
+            {
+                ERR( "PWGUEST cpl redirect path failed app=%s system=%lu target=%lu error=%lu\n",
+                     debugstr_w(app_name), system_len, target_len, GetLastError() );
+                return FALSE;
+            }
+            /* the original command line's first token is the applet; the rest are its arguments */
+            if (args)
+            {
+                while (*args == ' ' || *args == '\t') args++;
+                if (*args == '"') { args = wcschr( args + 1, '"' ); args = args ? args + 1 : L""; }
+                else while (*args && *args != ' ' && *args != '\t') args++;
+                while (*args == ' ' || *args == '\t') args++;
+            }
+            else args = L"";
+            if (swprintf( cpl_control, ARRAY_SIZE(cpl_control), L"%s\\control.exe", system_dir ) < 0 ||
+                swprintf( cpl_command, ARRAY_SIZE(cpl_command), L"\"%s\" \"%s\"%s%s", cpl_control, target,
+                          *args ? L" " : L"", args ) < 0)
+            {
+                ERR( "PWGUEST cpl redirect command overflow app=%s\n", debugstr_w(app_name) );
+                return FALSE;
+            }
+            ERR( "PWGUEST cpl redirect app=%s control=%s args=%s\n", debugstr_w(target), debugstr_w(cpl_control),
+                 debugstr_w(args) );
+            app_name = cpl_control;
+            cmd_line = cpl_command;
+        }
+    }
+    if (!(subsystem = ps4_guest_image( app_name ))) return FALSE;''',
+       'Redirect a .cpl applet through control.exe in the guest path, keeping its arguments (Issue #289).')
 
 # W244 (W242: gta-vc.exe faulted in ntdll32's alloc_tls_slot writing its TLS index, 0x006DF9E0): a guest EXE's
 # layout and protections are traced before that write; writable sections the mapping left read-only become
@@ -4556,7 +4966,30 @@ revise('ntdll','loader','''    if (thread) NtClose( thread );
              debugstr_w(mod->BaseDllName.Buffer), i, ps4_skipped );
     if (!ps4_guest_image_check( mod, dir )) return FALSE;  /* W244 */''',"Only 32-bit TEBs get a module's TLS block (04.26).")
 
-# W248 (W246: SuperMarioKart left the desktop at its 800x600): a guest's display mode is undone when it ends.
+# 05.49 (05.48 run-0138, Cyberpunk2077.exe +196a347 writing 0x14): Windows always gives the EXE TLS slot 0,
+# and MSVC builds an EXE's thread_local accesses and the guards of its function statics as
+# ThreadLocalStoragePointer[0] without reading _tls_index. In explorer's process a guest EXE loads after
+# DLLs with static TLS, so it got another slot and slot 0 held some DLL's block: Cyberpunk's memory pool
+# owner read a "thread epoch" there that said it was already constructed, and the empty pool returned
+# NULL (05.43-05.48: intermittent, which DLL had slot 0 varied). A DLL never takes slot 0; an EXE (each
+# process's main EXE, a guest EXE) looks from 0. One PWTLS line names each EXE's slot.
+revise('ntdll','loader','''    for (i = 0; i < tls_module_count; i++)
+    {
+        if (!tls_dirs[i].StartAddressOfRawData && !tls_dirs[i].EndAddressOfRawData &&''','''    /* PS4 hardware build (05.49): slot 0 is the EXE's, as on Windows */
+    i = (mod->Flags & LDR_IMAGE_IS_DLL) ? 1 : 0;
+    if (!i && RtlImageNtHeader( mod->DllBase ) &&
+        (RtlImageNtHeader( mod->DllBase )->FileHeader.Characteristics & IMAGE_FILE_DLL)) i = 1;
+    for (; i < tls_module_count; i++)
+    {
+        if (!tls_dirs[i].StartAddressOfRawData && !tls_dirs[i].EndAddressOfRawData &&''',"An EXE gets TLS slot 0 (05.49).")
+revise('ntdll','loader','''    *(DWORD *)dir->AddressOfIndex = i;
+    tls_dirs[i] = *dir;''','''    *(DWORD *)dir->AddressOfIndex = i;
+    tls_dirs[i] = *dir;
+    if (!(RtlImageNtHeader( mod->DllBase )->FileHeader.Characteristics & IMAGE_FILE_DLL))
+        ERR( "PWTLS exe %s tls slot %lu%s\\n", debugstr_w(mod->BaseDllName.Buffer), i,
+             i ? " (slot 0 taken: thread_local of this EXE reads another block)" : "" );''',"An EXE gets TLS slot 0 (05.49).")
+
+# W248(W246: SuperMarioKart left the desktop at its 800x600): a guest's display mode is undone when it ends.
 revise('kernelbase','process','''#include "winnls.h"
 #include "wincontypes.h"''','''#include "winnls.h"
 #include "wingdi.h"  /* W248: DEVMODEW */
@@ -5237,16 +5670,20 @@ revise('kernelbase','process','''        for (k = 0; k < live_dir_count; k++)
 # 05.71 (PR 147, MDK run-0147, 04.97): MDKD3D.EXE presented frames, then faulted at libMangoHud.dll+0x9352 in the 32-bit
 # layer; it is on the list too. A program that runs alone (a relaunch) is the title's main program, not a guest: the
 # list is then checked against the main image, so the same answer reaches its Vulkan loader.
+# Titan Quest (issue 210, 05.22): with the i386 layer, TQ.exe's DXVK entered MangoHud's vkCreateInstance hook and did
+# not return (run 0023); without it the game ran (run 0024, DISABLE_MANGOHUD=1). It is on the list too.
 # 04.26 (run-0234, every MangoHud program that stops presenting): the closer counted MangoHud in front only while a
 # Vulkan swapchain had presented to the window in front in the last 2 s. A page that does not change presents nothing,
 # so with SeaMonkey in front the report went 0 and 1 (window=0x900ba presented=0) and ESTADISTICAS toggled the
 # overlay's own readout instead of MangoHud: MangoHud could not be hidden. The window in front keeps the state it had
 # while it presented until another window comes in front.
+# The list itself is native/hw_mangohud_exclude.h (NO_HUD above), which native/wine_hardware.c includes too: a program on
+# it started on its own also gets DISABLE_MANGOHUD=1 from the launcher. Add a program there only.
 revise('kernelbase','process','''#ifdef _WIN64
 /* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','''/* 04.26: the programs for which MangoHud is never shown (tools/build-guest-hw.py), by the guest EXE's file name */
 static BOOL ps4_guest_no_hud( struct ps4_guest *guest )
 {
-    static const WCHAR *const excluded[] = { L"seamonkey.exe", L"mdkd3d.exe" };
+    static const WCHAR *const excluded[] = { '''+', '.join('L"%s"'%n for n in NO_HUD)+''' };
     void *module = guest ? guest->module : NtCurrentTeb()->Peb->ImageBaseAddress;  /* alone: the main program */
     LDR_DATA_TABLE_ENTRY *mod;
     UINT i;
@@ -5259,7 +5696,7 @@ static BOOL ps4_guest_no_hud( struct ps4_guest *guest )
 }
 
 #ifdef _WIN64
-/* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','MangoHud is never shown for seamonkey.exe or mdkd3d.exe (04.26, 05.71).')
+/* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','MangoHud is never shown for seamonkey.exe, mdkd3d.exe or tq.exe (04.26, 05.71, issue 210).')
 revise('kernelbase','process','''    HWND hwnd = front ? front() : NULL, presented = NULL;
     const char *at = reply;
     int loaded = ps4_overlay_mangohud_loaded(), guest64 = 0, loaded32, hud;
@@ -8202,6 +8639,29 @@ revise('sechost','service','''        err = svcctl_OpenSCManagerW( machine, data
 
     SetLastError( err );
     return handle;''','The first OpenSCManager with no manager starts services.exe as a guest (04.78).')
+# No service manager call under the loader lock (W303 run-0354/run-0365, Soul Reaver 1&2 Remastered: Galaxy64.dll
+# loads Secur32.dll, whose DllMain runs start_samss). When services.exe already runs (the pad's winebus driver starts
+# it at boot), the 05.69 guard below is never reached: OpenSCManager's RPC goes to services.exe, a guest of this
+# process, which needs the loader lock the caller holds to answer. The title hung for good: the game, the shell and
+# the hang monitor all waited for the lock. Under the loader lock the call fails at once with
+# RPC_S_SERVER_UNAVAILABLE, whether or not services.exe runs; Secur32 then goes on without LSA packages
+revise('sechost','service','''    TRACE( "%s %s %#lx\\n", debugstr_w(machine), debugstr_w(database), access );
+
+    __TRY
+    {
+        err = svcctl_OpenSCManagerW( machine, database, access, &handle );''','''    TRACE( "%s %s %#lx\\n", debugstr_w(machine), debugstr_w(database), access );
+
+#ifdef _WIN64
+    if (!machine && ps4_scm_loader_locked())
+    {
+        ERR( "PWSCM no manager call: the loader lock is held (a DllMain)\\n" );
+        SetLastError( RPC_S_SERVER_UNAVAILABLE );
+        return NULL;
+    }
+#endif
+    __TRY
+    {
+        err = svcctl_OpenSCManagerW( machine, database, access, &handle );''','No service manager call under the loader lock (a DllMain): services.exe would wait for it.')
 # 04.79 (run-0122 of 20261125T182114Z: rpcss.exe, started by services.exe as a guest, called
 # StartServiceCtrlDispatcher, which made the whole title a Wine system process; with no user process left the server
 # ended it, "PWEXIT last thread aborted nb_threads=0", 10 s after boot): a service run as a guest leaves the title
@@ -8269,6 +8729,7 @@ revise('kernel32','process','''BOOL WINAPI GetExitCodeProcess( HANDLE hProcess, 
 for module in ('kernelbase', 'ntdll'):
     for header in ('pw_guest_steamstub.inc.c', 'pw_steamstub_profile.h'):
         shutil.copyfile(ROOT/'platform/ps4'/header, overlay/module/header)
+shutil.copyfile(ROOT/'platform/ps4/pw_regworker_start.inc.c', overlay/'ntdll/pw_regworker_start.inc.c')  # 05.84
 revise('kernelbase','process','''static DWORD WINAPI ps4_guest_start( void *param )''',
        '''#include "pw_guest_steamstub.inc.c"
 
@@ -8283,8 +8744,9 @@ revise('kernelbase','process','''    return ((DWORD (WINAPI *)(void *))guest->en
        'Load the opt-in startup addon before the guest entry point.')
 revise('ntdll','loader','''void loader_init( CONTEXT *context, void **entry )''',
        '''#include "pw_guest_steamstub.inc.c"
+#include "pw_regworker_start.inc.c"
 
-void loader_init( CONTEXT *context, void **entry )''', 'SteamStub startup helper for native Wine processes.')
+void loader_init( CONTEXT *context, void **entry )''', 'SteamStub startup helper (and 05.84 the overlay registry worker alone) for native Wine processes.')
 revise('ntdll','loader','''    static int attach_done;
     NTSTATUS status;''','''    static int attach_done;
     BOOL steamstub_first_start = FALSE;
@@ -8303,11 +8765,12 @@ revise('ntdll','loader','''    RtlLeaveCriticalSection( &loader_section );
  *           RtlImageDirectoryEntryToData''','''    RtlLeaveCriticalSection( &loader_section );
     if (steamstub_first_start && !ps4_steamstub_start( NtCurrentTeb()->Peb->ImageBaseAddress ))
         NtTerminateProcess( GetCurrentProcess(), STATUS_DLL_INIT_FAILED );
+    if (steamstub_first_start) ps4_regworker_start();  /* 05.84: a program alone answers the overlay's registry requests */
 }
 
 
 /***********************************************************************
- *           RtlImageDirectoryEntryToData''', 'Load the process startup addon after releasing the loader lock.')
+ *           RtlImageDirectoryEntryToData''', 'Load the process startup addon (05.84: and pwregworker.dll alone) after releasing the loader lock.')
 
 # 04.78: programs built like the DLLs (their folder and file); 64-bit only, the i386 guests start none of them
 PROGRAMS={'services':('programs/services','services.exe')}
@@ -8339,6 +8802,412 @@ _cryptnet.write_text(_cryptnet_text.replace('    return ps4_cryptnet_wait(contex
 revisions.append({'path':'dlls/cryptnet/cryptnet_main.c','module':'cryptnet',
                   'why':'Every wait on a pending request goes through ps4_cryptnet_wait (%d sites, 05.48).'%_cryptnet_count})
 
+# 05.91 (W303 run-0094, Prince of Persia: The Sands of Time, 32-bit): the first POP.exe's exit ended 23 threads at any
+# point, with only the loader lock held, while its Bink thread faulted and ran a second exit of the same guest. The
+# next POP.exe faulted in heap_allocate_block on a free-list block of the 32-bit process heap whose subheap was not
+# mapped: the heap was already damaged. A thread ended while waiting on a heap's lock leaves its LockCount raised (a
+# later release wakes no one, and two threads can own the lock); one ended inside the heap leaves its lists half
+# updated. A heap gate now keeps the threads of an exiting guest out of the heaps: such a thread waits before it takes
+# a heap's lock or starts an LFH operation. The exiting thread closes the gate, takes the process heap's lock once no
+# thread waits on it and no LFH operation is under way, ends the other threads holding it, and opens the gate when they
+# are gone. Reading and setting the gate go through RtlQueryHeapInformation and RtlSetHeapInformation with the class
+# PW_HEAP_GATE, which Windows does not have. A second exit of a guest that is already exiting ends only its own thread.
+revise('ntdll','heap','''static inline void heap_lock( struct heap *heap, ULONG flags )
+{
+    if (flags & HEAP_NO_SERIALIZE) return;
+    RtlEnterCriticalSection( &heap->cs );
+}''','''/* OrbisDesk 05.91 (W303 run-0094): the heap gate. While a guest exits, its other threads wait here before they take a
+ * heap's lock or start an LFH operation, so none is ended holding or waiting on a heap's lock, or inside the LFH. The
+ * guest is TEB.UserReserved[0..1] (kernelbase's ps4_guest_set); the exiting thread itself passes. */
+#define PW_HEAP_GATE 0x505c
+static void *volatile pw_heap_gate_guest;
+static volatile DWORD pw_heap_gate_thread;
+static LONG pw_heap_lfh_inside;  /* LFH operations under way, of any thread */
+
+static inline BOOL pw_heap_gated(void)
+{
+    void *guest = *(void **)NtCurrentTeb()->UserReserved;
+
+    return guest && guest == pw_heap_gate_guest &&
+           HandleToULong( NtCurrentTeb()->ClientId.UniqueThread ) != pw_heap_gate_thread;
+}
+
+static void pw_heap_gate_wait(void)
+{
+    LARGE_INTEGER timeout;
+
+    /* 05.93 (run-0157: the nine d3d9.dll worker threads of the second POP.exe waited here; the server could not signal
+     * them, "thread_signal unavailable ... sig=3", and a non-alertable NtDelayExecution never calls the server, so they
+     * never stopped and the guest stayed loaded, native_quiet active=9): the exiting thread ends this one with
+     * TerminateThread, which on PS4 takes effect at the thread's next server call (W064). Each turn makes one. */
+    timeout.QuadPart = -10000;  /* 1 ms */
+    while (pw_heap_gated())
+    {
+        THREAD_BASIC_INFORMATION basic;
+
+        NtDelayExecution( FALSE, &timeout );
+        NtQueryInformationThread( GetCurrentThread(), ThreadBasicInformation, &basic, sizeof(basic), NULL );
+    }
+}
+
+static inline void pw_heap_lfh_enter(void)
+{
+    for (;;)
+    {
+        InterlockedIncrement( &pw_heap_lfh_inside );  /* counted before the gate is read: an exit waits for it */
+        if (!pw_heap_gate_guest || !pw_heap_gated()) return;
+        InterlockedDecrement( &pw_heap_lfh_inside );
+        pw_heap_gate_wait();
+    }
+}
+
+static inline NTSTATUS pw_heap_lfh_leave( NTSTATUS status )
+{
+    InterlockedDecrement( &pw_heap_lfh_inside );
+    return status;
+}
+
+static inline void heap_lock( struct heap *heap, ULONG flags )
+{
+    if (flags & HEAP_NO_SERIALIZE) return;
+    if (pw_heap_gate_guest) pw_heap_gate_wait();  /* 05.91 */
+    RtlEnterCriticalSection( &heap->cs );
+}''','The threads of an exiting guest wait at a heap gate before they take a heap\'s lock (05.91, W303 run-0094).')
+revise('ntdll','heap','''    else if (heap->bins && !heap_allocate_block_lfh( heap, heap_flags, block_size, size, &ptr ))''',
+       '''    else if (heap->bins && !pw_heap_lfh_leave( (pw_heap_lfh_enter(), heap_allocate_block_lfh( heap, heap_flags, block_size, size, &ptr )) ))  /* 05.91 */''',
+       'An LFH allocation passes the heap gate and is counted (05.91, W303 run-0094).')
+revise('ntdll','heap','''    else if (!heap_free_block_lfh( heap, heap_flags, block ))
+        status = STATUS_SUCCESS;''','''    else if (!pw_heap_lfh_leave( (pw_heap_lfh_enter(), heap_free_block_lfh( heap, heap_flags, block )) ))  /* 05.91 */
+        status = STATUS_SUCCESS;''','An LFH free passes the heap gate and is counted (05.91, W303 run-0094).')
+revise('ntdll','heap','''        return heap_resize_block_lfh( block, flags, block_size, size, old_size, ret );''',
+       '''        return pw_heap_lfh_leave( (pw_heap_lfh_enter(), heap_resize_block_lfh( block, flags, block_size, size, old_size, ret )) );  /* 05.91 */''',
+       'An LFH resize passes the heap gate and is counted (05.91, W303 run-0094).')
+revise('ntdll','heap','''    if (info_class == (HEAP_INFORMATION_CLASS)PW_HEAP_GUEST)  /* alpha-1 (run-0203) */
+    {
+        if (!(heap = unsafe_heap_from_handle( handle, 0, &flags ))) return STATUS_INVALID_HANDLE;
+        if (size_out) *size_out = sizeof(void *);''','''    if (info_class == (HEAP_INFORMATION_CLASS)PW_HEAP_GATE)  /* 05.91 (W303 run-0094) */
+    {
+        /* for the thread that holds the gate and the process heap's lock: the threads waiting on that lock, and the
+         * LFH operations under way */
+        const RTL_CRITICAL_SECTION *cs = &process_heap->cs;
+
+        if (size_out) *size_out = sizeof(LONG);
+        if (size_in < sizeof(LONG)) return STATUS_BUFFER_TOO_SMALL;
+        if (cs->OwningThread != NtCurrentTeb()->ClientId.UniqueThread) return STATUS_RESOURCE_NOT_OWNED;
+        *(LONG *)info = cs->LockCount - (cs->RecursionCount - 1) + ReadNoFence( &pw_heap_lfh_inside );
+        return STATUS_SUCCESS;
+    }
+
+    if (info_class == (HEAP_INFORMATION_CLASS)PW_HEAP_GUEST)  /* alpha-1 (run-0203) */
+    {
+        if (!(heap = unsafe_heap_from_handle( handle, 0, &flags ))) return STATUS_INVALID_HANDLE;
+        if (size_out) *size_out = sizeof(void *);''','The heap gate\'s state can be read (05.91, W303 run-0094).')
+revise('ntdll','heap','''    if (info_class == (HEAP_INFORMATION_CLASS)PW_HEAP_GUEST)  /* alpha-1 (run-0203) */
+    {
+        if (size < sizeof(void *)) return STATUS_BUFFER_TOO_SMALL;''','''    if (info_class == (HEAP_INFORMATION_CLASS)PW_HEAP_GATE)  /* 05.91 (W303 run-0094) */
+    {
+        /* a guest closes the gate for its other threads (busy while another guest holds it); NULL opens it again, for
+         * the thread that closed it */
+        DWORD self = HandleToULong( NtCurrentTeb()->ClientId.UniqueThread );
+        void *guest;
+
+        if (size < sizeof(void *)) return STATUS_BUFFER_TOO_SMALL;
+        if (!(guest = *(void **)info))
+        {
+            if (self != pw_heap_gate_thread) return STATUS_RESOURCE_NOT_OWNED;
+            pw_heap_gate_thread = 0;
+            InterlockedExchangePointer( (void **)&pw_heap_gate_guest, NULL );
+            return STATUS_SUCCESS;
+        }
+        if (InterlockedCompareExchangePointer( (void **)&pw_heap_gate_guest, guest, NULL )) return STATUS_DEVICE_BUSY;
+        pw_heap_gate_thread = self;  /* this thread passes; it takes no heap lock in between */
+        return STATUS_SUCCESS;
+    }
+
+    if (info_class == (HEAP_INFORMATION_CLASS)PW_HEAP_GUEST)  /* alpha-1 (run-0203) */
+    {
+        if (size < sizeof(void *)) return STATUS_BUFFER_TOO_SMALL;''','The heap gate can be closed and opened (05.91, W303 run-0094).')
+revise('kernelbase','process','''static void WINAPI ps4_guest_exit_process( struct ps4_guest *guest, DWORD status )
+{''','''/* 05.91 (W303 run-0094): the guest whose exit is under way, and its exiting thread */
+static struct ps4_guest *volatile ps4_guest_exiting;
+static volatile DWORD ps4_guest_exiting_thread;
+
+/* 05.91 (W303 run-0094): the heap gate (the guest ntdll's heap.c revision). Closed for the exiting guest's other
+ * threads, and the process heap's lock taken once no thread waits on it and no LFH operation is under way (up to 2 s
+ * each); 2 when both are done, 1 with the gate only, 0 without the gate */
+#define PW_HEAP_GATE 0x505c
+static UINT ps4_guest_heap_gate_close( struct ps4_guest *guest )
+{
+    HANDLE heap = GetProcessHeap();
+    void *gate = guest;
+    LONG busy = -1;
+    int tries;
+
+    for (tries = 0; tries < 200; tries++)
+    {
+        if (!RtlSetHeapInformation( heap, (HEAP_INFORMATION_CLASS)PW_HEAP_GATE, &gate, sizeof(gate) )) break;
+        Sleep( 10 );  /* another guest's exit holds it */
+    }
+    if (tries == 200)
+    {
+        ERR( "PWGUEST heap_gate module=%p not closed: another exit holds it\\n", guest->module );
+        return 0;
+    }
+    for (tries = 0; tries < 2000; tries++)
+    {
+        RtlLockHeap( heap );
+        if (RtlQueryHeapInformation( heap, (HEAP_INFORMATION_CLASS)PW_HEAP_GATE, &busy, sizeof(busy), NULL )) busy = -1;
+        if (!busy) break;
+        RtlUnlockHeap( heap );
+        Sleep( 1 );
+    }
+    ERR( "PWGUEST heap_gate module=%p closed, process heap %s (tries=%d busy=%ld)\\n", guest->module,
+         busy ? "not locked" : "locked", tries, busy );
+    return busy ? 1 : 2;
+}
+
+static void ps4_guest_heap_gate_open( UINT state )
+{
+    HANDLE heap = GetProcessHeap();
+    void *gate = NULL;
+
+    if (state == 2) RtlUnlockHeap( heap );
+    if (state) RtlSetHeapInformation( heap, (HEAP_INFORMATION_CLASS)PW_HEAP_GATE, &gate, sizeof(gate) );
+}
+
+static void WINAPI ps4_guest_exit_process( struct ps4_guest *guest, DWORD status )
+{''','The heap gate in kernelbase (05.91, W303 run-0094).')
+revise('kernelbase','process','''    BOOL loader_locked;
+
+    ERR( "PS4 guest module %p exits status %lu\\n", guest->module, status );''','''    BOOL loader_locked, exiting_marked = FALSE;
+    UINT heap_gate;
+
+    ERR( "PS4 guest module %p exits status %lu\\n", guest->module, status );
+    /* 05.91 (W303 run-0094: POP.exe's Bink thread faulted during its exit, and its filter ran a second exit of the same
+     * guest at once): the guest's first exit ends every other thread of it, this one too; a second ends only itself */
+    {
+        struct ps4_guest *busy = InterlockedCompareExchangePointer( (void **)&ps4_guest_exiting, guest, NULL );
+
+        if (busy == guest && ps4_guest_exiting_thread != self)
+        {
+            ERR( "PWGUEST exit module=%p already under way (thread %04lx): this thread ends\\n", guest->module,
+                 ps4_guest_exiting_thread );
+            for (;;) NtTerminateThread( GetCurrentThread(), status );
+        }
+        if (!busy)
+        {
+            ps4_guest_exiting_thread = self;
+            exiting_marked = TRUE;
+        }
+    }''','A second exit of a guest that is already exiting ends only its own thread (05.91, W303 run-0094).')
+revise('kernelbase','process','''        ERR( "PS4 guest module %p: loader_lock=%u tries=%d\\n", guest->module, loader_locked, tries );
+    }
+    RtlEnterCriticalSection( &guest->lock );''','''        ERR( "PS4 guest module %p: loader_lock=%u tries=%d\\n", guest->module, loader_locked, tries );
+    }
+    heap_gate = ps4_guest_heap_gate_close( guest );  /* 05.91: after the loader lock, as a loader may allocate */
+    RtlEnterCriticalSection( &guest->lock );''','The exiting guest closes the heap gate before its other threads end (05.91, W303 run-0094).')
+revise('kernelbase','process','''        ERR( "PS4 guest module %p: other_threads_wait=%lu count=%u\\n", guest->module, wait, other_count );
+    }
+    if (loader_locked) LdrUnlockLoaderLock( 0, loader_magic );''','''        ERR( "PS4 guest module %p: other_threads_wait=%lu count=%u\\n", guest->module, wait, other_count );
+    }
+    ps4_guest_heap_gate_open( heap_gate );  /* 05.91 */
+    if (exiting_marked)
+    {
+        ps4_guest_exiting_thread = 0;
+        InterlockedExchangePointer( (void **)&ps4_guest_exiting, NULL );
+    }
+    if (loader_locked) LdrUnlockLoaderLock( 0, loader_magic );''','The heap gate opens once the exiting guest\'s other threads are gone (05.91, W303 run-0094).')
+
+# W303 run-0237 (Skyrim SE): a launcher relaunched alone (base_taken64) is the title's main program. Its Play starts
+# SkyrimSE.exe as a guest and the launcher then exits, as it does on Windows; its ExitProcess ended the PS4 process
+# and the game with it (PWEXIT process_exit status=0, 11.6 s). On Windows the game outlives its launcher. Now the main
+# program of a title that runs alone (not explorer) waits in ExitProcess for the guests it started; the process ends
+# when the last one has ended. kernelbase keeps a named event set while no guest is live (conhost is not counted);
+# ntdll's RtlExitUserProcess waits on it only when it exists, which is never in explorer.
+revise('kernelbase','process','''/* at a guest's launch, before its EXE loads */''','''#ifdef _WIN64
+/* W303 run-0237: in a title that runs alone, an event set while no guest is live (ntdll RtlExitUserProcess waits on
+ * it before the main program's exit ends the process) */
+static void ps4_alone_guests_note(void)
+{
+    static const WCHAR explorer[] = L"\\\\explorer.exe";
+    static WCHAR event_name[] = L"\\\\BaseNamedObjects\\\\OrbisDeskAloneGuests";
+    static HANDLE event;
+    static LONG alone = -1;
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attr;
+    UINT i, live = 0;
+
+    if (alone < 0)
+    {
+        const UNICODE_STRING *image = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
+        const size_t length = image->Buffer ? image->Length / sizeof(WCHAR) : 0, tail = ARRAY_SIZE(explorer) - 1;
+
+        alone = !(length >= tail && !wcsnicmp( image->Buffer + length - tail, explorer, tail ));
+    }
+    if (!alone) return;
+    RtlAcquireSRWLockExclusive( &ps4_live_lock );
+    for (i = 0; i < ps4_live_count; i++) if (!ps4_live_guests[i]->console_host) live++;
+    if (!event)
+    {
+        RtlInitUnicodeString( &name, event_name );
+        InitializeObjectAttributes( &attr, &name, OBJ_OPENIF, 0, NULL );
+        if (NtCreateEvent( &event, EVENT_ALL_ACCESS, &attr, NotificationEvent, TRUE ) < 0) event = 0;
+    }
+    if (event)
+    {
+        if (live) NtResetEvent( event, NULL );
+        else NtSetEvent( event, NULL );
+    }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+}
+#else
+static void ps4_alone_guests_note(void) {}
+#endif
+
+/* at a guest's launch, before its EXE loads */''','W303 run-0237: an event that says whether a title that runs alone has live guests.')
+revise('kernelbase','process','''        ps4_cwd_taken = TRUE;
+    }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+}''','''        ps4_cwd_taken = TRUE;
+    }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+    ps4_alone_guests_note();  /* W303 run-0237 */
+}''','W303 run-0237: a guest\'s launch is noted for the main program\'s exit.')
+revise('kernelbase','process','''    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+    if (restore && !ps4_cwd_launching)''','''    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+    ps4_alone_guests_note();  /* W303 run-0237 */
+    if (restore && !ps4_cwd_launching)''','W303 run-0237: a guest\'s end is noted for the main program\'s exit.')
+revise('ntdll','loader','''    if (guest && guest[0]) ((void (WINAPI *)(void *, DWORD))guest[0])( guest, status );
+    RtlEnterCriticalSection( &loader_section );''','''    if (guest && guest[0]) ((void (WINAPI *)(void *, DWORD))guest[0])( guest, status );
+#ifdef _WIN64
+    /* W303 run-0237 (Skyrim SE): the main program of a title that runs alone (kernelbase ps4_alone_guests_note)
+     * waits for the guests it started, as a game outlives its launcher on Windows; the process then ends */
+    {
+        static WCHAR event_name[] = L"\\\\BaseNamedObjects\\\\OrbisDeskAloneGuests";
+        UNICODE_STRING name;
+        OBJECT_ATTRIBUTES attr;
+        LARGE_INTEGER zero;
+        HANDLE event;
+
+        RtlInitUnicodeString( &name, event_name );
+        InitializeObjectAttributes( &attr, &name, 0, 0, NULL );
+        if (!NtOpenEvent( &event, SYNCHRONIZE, &attr ))
+        {
+            zero.QuadPart = 0;
+            if (NtWaitForSingleObject( event, FALSE, &zero ) == STATUS_TIMEOUT)
+            {
+                ERR( "PWGUEST alone_exit status=%#lx: the main program waits for its guests\\n", (unsigned long)status );
+                NtWaitForSingleObject( event, FALSE, NULL );
+                ERR( "PWGUEST alone_exit status=%#lx: its guests ended\\n", (unsigned long)status );
+            }
+            NtClose( event );
+        }
+    }
+#endif
+    RtlEnterCriticalSection( &loader_section );''','W303 run-0237: the main program of a title that runs alone exits after its guests.')
+
+# W303 06.61 (DMC HD Collection, run-0388/0389 and run-0179 on 05.55): as a guest ended, free_modref met a modref
+# whose InLoadOrderLinks.Blink was NULL (unlinked once already; RemoveEntryList clears both links) and wrote through
+# it. The fault came while the exiting thread held the loader lock; the debugger was started and the lock never
+# released, so the overlay's closer and every later launch from the desktop waited for it ("The desktop did not
+# answer the start request"). A modref whose links are broken is left mapped and pinned instead, with its name
+# logged; any other fault during an unload ends that unload and still releases the lock.
+revise('ntdll','loader','''static void free_modref( WINE_MODREF *wm )
+{
+    SINGLE_LIST_ENTRY *entry;
+    LDR_DEPENDENCY *dep;
+
+    /* PS4 hardware build (W197): a guest EXE leaves no FLS callback behind (tools/build-guest-hw.py) */''','''/* PS4 hardware build (W303 06.61): whether a list entry is linked both ways */
+static BOOL ps4_link_ok( const LIST_ENTRY *entry )
+{
+    return entry->Flink && entry->Blink && entry->Flink->Blink == entry && entry->Blink->Flink == entry;
+}
+
+/* PS4 hardware build (W303 06.61, DMC run-0388): whether free_modref may unlink a modref. One whose links
+ * are broken is logged; reading a broken link that points nowhere counts as broken too. */
+static BOOL ps4_modref_links_ok( WINE_MODREF *wm )
+{
+    volatile BOOL ok = FALSE;
+
+    __TRY
+    {
+        const char *bad = NULL;
+
+        if (!ps4_link_ok( &wm->ldr.InLoadOrderLinks )) bad = "load_order";
+        else if (!ps4_link_ok( &wm->ldr.InMemoryOrderLinks )) bad = "memory_order";
+        else if (!ps4_link_ok( &wm->ldr.HashLinks )) bad = "hash";
+        else if (wm->ldr.InInitializationOrderLinks.Flink && !ps4_link_ok( &wm->ldr.InInitializationOrderLinks ))
+            bad = "init_order";
+        else if (!ps4_link_ok( &wm->ldr.NodeModuleLink )) bad = "node";
+        if (bad)
+            ERR( "PWGUEST free_modref corrupt module=%p %s flags=%#lx load=%d bad=%s load_links=%p/%p: left mapped\\n",
+                 wm->ldr.DllBase, debugstr_w( wm->ldr.FullDllName.Buffer ), (unsigned long)wm->ldr.Flags,
+                 (int)wm->ldr.LoadCount, bad, wm->ldr.InLoadOrderLinks.Flink, wm->ldr.InLoadOrderLinks.Blink );
+        else ok = TRUE;
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        ERR( "PWGUEST free_modref corrupt module=%p: its links point nowhere, left mapped\\n", wm->ldr.DllBase );
+        ok = FALSE;
+    }
+    __ENDTRY
+    return ok;
+}
+
+static void free_modref( WINE_MODREF *wm )
+{
+    SINGLE_LIST_ENTRY *entry;
+    LDR_DEPENDENCY *dep;
+
+    /* PS4 hardware build (W303 06.61): a modref whose links are broken is left mapped and pinned (never
+     * freed again) rather than unlinked through a NULL link with the loader lock held */
+    if (!ps4_modref_links_ok( wm ))
+    {
+        wm->ldr.LoadCount = -1;
+        return;
+    }
+
+    /* PS4 hardware build (W197): a guest EXE leaves no FLS callback behind (tools/build-guest-hw.py) */''',
+       'A modref with broken list links is left mapped, not unlinked through NULL (W303 06.61, DMC run-0388).')
+revise('ntdll','loader','''        if ( free_lib_count <= 1 )
+        {
+            process_detach();
+            MODULE_FlushModrefs();
+        }''','''        if ( free_lib_count <= 1 )
+        {
+            /* PS4 hardware build (W303 06.61, DMC run-0388): a fault while detaching or freeing modules
+             * ends this unload, and the loader lock below is still released. Unhandled, it started the
+             * debugger with the lock held, and the desktop could start nothing more. */
+            __TRY
+            {
+                process_detach();
+                MODULE_FlushModrefs();
+            }
+            __EXCEPT_PAGE_FAULT
+            {
+                ERR( "PWGUEST unload_fault module=%p: the unload stopped; the loader lock is released\\n", hModule );
+            }
+            __ENDTRY
+        }''','A fault during an unload still releases the loader lock (W303 06.61, DMC run-0388).')
+
+def prepare_dxvk_loader():
+    helper = 'pw_dxvk_root.inc.c'
+    shutil.copyfile(ROOT/'platform/ps4'/helper, overlay/'ntdll'/helper)
+    signature = 'static NTSTATUS load_dll( const WCHAR *load_path, const WCHAR *libname, DWORD flags, WINE_MODREF** pwm, BOOL system )\n{'
+    revise('ntdll', 'loader', signature, '#include "pw_dxvk_root.inc.c"\n\n' + signature,
+           'Read the DXVK choice in the root Wine process.')
+    old = '    if (system && system_dll_path.Buffer)\n        nts = search_dll_file('
+    new = '''    const WCHAR *dxvk_path = pw_root_dxvk_path( libname );
+    if (dxvk_path != libname)
+    {
+        libname = dxvk_path;
+        system = FALSE;
+    }
+    if (system && system_dll_path.Buffer)
+        nts = search_dll_file('''
+    revise('ntdll', 'loader', old, new, 'Resolve the selected DXVK suite before a basename lookup.')
+
+
 def build(arch,work,out):
     for folder in (work,out):folder.mkdir(parents=True,exist_ok=True)
     modules={}
@@ -8366,9 +9235,12 @@ def build(arch,work,out):
         shutil.copyfile(work/module/name,out/name)
         modules[name]={'path':name,'sha256':sha(out/name),'units':units,'commands':commands}
     manifest={'schema_version':1,'wine_commit':commit,'modules':modules,'revisions':revisions,
-              'startup_sources':{'tools/wine_steamstub_startup.py':sha(ROOT/'tools/wine_steamstub_startup.py')},
+              'startup_sources':{'tools/wine_steamstub_startup.py':sha(ROOT/'tools/wine_steamstub_startup.py'),
+                                 'platform/ps4/pw_dxvk_root.inc.c':sha(ROOT/'platform/ps4/pw_dxvk_root.inc.c'),
+                                 'platform/ps4/pw_regworker_start.inc.c':sha(ROOT/'platform/ps4/pw_regworker_start.inc.c')},
               'quiescence_sources':{name:sha(ROOT/name) for name in ('platform/ps4/pw_thread_quiesce.h','platform/ps4/pw_guest_quiesce.inc.c')},
               'compiler_sources':{name:sha(ROOT/name) for name in ('platform/ps4/pw_compiler_policy.h','platform/ps4/pw_compiler_guest.inc.c')},
+              'mangohud_exclusion_sources':{'native/hw_mangohud_exclude.h':sha(NO_HUD_HEADER)},
               'fault_context_sources':{'platform/ps4/pw_guest_fault_context.inc.c':sha(ROOT/'platform/ps4/pw_guest_fault_context.inc.c')},
               'input_sha256':{str((ROOT/'platform/ps4'/p.name).relative_to(ROOT)):sha(p) for p in
                               (overlay/'kernelbase/pw_execution_mode.h',overlay/'kernelbase/pw_execution_policy.h',
@@ -8378,6 +9250,7 @@ def build(arch,work,out):
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     return modules
 if guest_cli.prepare_only:
+    prepare_dxvk_loader()
     print(json.dumps({'overlay':str(overlay),'revisions':len(revisions),'status':'prepared, not built'}))
     raise SystemExit(0)
 if guest_cli.process32_only:
@@ -8388,13 +9261,15 @@ if guest_cli.process32_only:
         (overlay/module).mkdir(parents=True,exist_ok=True)
     for header in ('pw_guest_steamstub.inc.c','pw_steamstub_profile.h','pw_execution_mode.h','pw_execution_policy.h'):
         shutil.copyfile(ROOT/'platform/ps4'/header,overlay/'kernelbase'/header)
-    for header in ('pw_guest_steamstub.inc.c','pw_steamstub_profile.h'):
+    for header in ('pw_guest_steamstub.inc.c','pw_steamstub_profile.h','pw_regworker_start.inc.c'):
         shutil.copyfile(ROOT/'platform/ps4'/header,overlay/'ntdll'/header)
     (overlay/'ntdll/loader.c').write_text(patch_root_loader((SOURCE/'dlls/ntdll/loader.c').read_text()))
     sources={'ntdll':{'loader':'dlls/ntdll/loader.c'}}
+    prepare_dxvk_loader()
     process_modules=build('i386',ROOT/'build/steamstub-process32',ROOT/'out/steamstub-process32')
     print(json.dumps({'process32':process_modules,'classification':'built, hardware pending'}))
     raise SystemExit(0)
+prepare_dxvk_loader()
 modules=build('x86_64',work,out)
 modules32=build('i386',ROOT/'build/guest-hw-i386',ROOT/'out/guest-hw-i386')
 print(json.dumps({name:e['sha256'] for name,e in modules.items()}|{'i386:'+name:e['sha256'] for name,e in modules32.items()}|{'revisions':len(revisions)}))

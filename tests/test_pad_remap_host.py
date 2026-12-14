@@ -13,6 +13,7 @@ def fn(name):
 def decl(prefix):
     a=source.index(prefix);return source[a:source.index('};',a)+2]+'\n'
 code='''#include <assert.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <string.h>
 #include <pthread.h>
@@ -27,6 +28,11 @@ static void start(void){}
 static uint64_t sceKernelGetProcessTime(void){return 123456;}
 '''+''.join(fn(n) for n in ('thumb','pad_state','pw_wine_pad_dualsense'))+r'''
 int main(void){
+ { /* issue 278: key-driven sticks read centred by the game */
+  OrbisPadData s;memset(&s,0,sizeof(s));s.leftStick.x=0;s.leftStick.y=255;s.rightStick.x=200;s.rightStick.y=10;
+  pw_pad_hide_sticks(&s,1,0);assert(s.leftStick.x==128 && s.leftStick.y==128 && s.rightStick.x==200 && s.rightStick.y==10);
+  pw_pad_hide_sticks(&s,0,1);assert(s.rightStick.x==128 && s.rightStick.y==128);
+ }
  const uint32_t physical[]={ORBIS_PAD_BUTTON_CROSS,ORBIS_PAD_BUTTON_CIRCLE,ORBIS_PAD_BUTTON_SQUARE,ORBIS_PAD_BUTTON_TRIANGLE,ORBIS_PAD_BUTTON_L3,ORBIS_PAD_BUTTON_R3};
  const unsigned xb[]={0x1000,0x2000,0x4000,0x8000,0x40,0x80},ds[]={0x20,0x40,0x10,0x80,0x40,0x80};
  for(unsigned options=0;options<8;options++)for(unsigned mask=0;mask<64;mask++){

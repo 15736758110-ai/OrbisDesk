@@ -56,7 +56,9 @@ class Painter {
   void Row(float x, float y, float w, float h, const std::string& label, const std::string& value, int state,
            std::uint32_t value_color = kAccent, float size = 20);
   // returns the width; focus draws the double ring
-  float ButtonAt(float x, float y, const std::string& label, bool primary, bool focus, bool disabled, int icon = -1);
+  // accent: filled although never focused (a screen's main action the pad doesn't select)
+  float ButtonAt(float x, float y, const std::string& label, bool primary, bool focus, bool disabled, int icon = -1,
+                 bool accent = false);
   float ButtonWidth(const std::string& label, bool primary, int icon = -1) const;  // ButtonAt's width
   void Bar(float x, float y, float w, float h, int permille, std::uint32_t color = kAccent, std::uint32_t back = kBg);
   void Chip(float x, float y, const std::string& text, bool warn = false);
@@ -95,6 +97,7 @@ struct Frame {  // what every tab shows above and below its own content
   int download_permille = -1;
   std::string clock;
   std::string brand = "ORBISDESK \xc2\xb7 STEAM";
+  std::string update_banner;  // stable OrbisDesk release available; points to Settings
 };
 
 struct HomeView {
@@ -129,6 +132,7 @@ struct GameView {
   Cover cover;
   GameState state = kNotInstalled;
   std::string status;  // the line under the name
+  bool cross_hint = false;  // #217: DrawGame adds "CROSS TO <the selected button>" to the status line
   std::vector<std::string> buttons;
   std::vector<bool> disabled;
   int focus = 0;
@@ -189,8 +193,8 @@ struct DownloadsView {
   DownloadRow current;
   int permille = 0;
   std::string percent_line, speed_line, state_line;
-  std::vector<DownloadRow> paused, finished;
-  int selected = 0;  // over active (if any), paused, finished
+  std::vector<DownloadRow> queued, paused, finished;
+  int selected = 0;  // over active (if any), queued, paused, finished
 };
 void DrawDownloads(Painter& p, const DownloadsView& view);
 

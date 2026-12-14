@@ -13,11 +13,13 @@ static int profile_select(const char *name)
     if(render_request && (render_taken || render_request==RENDER_SET)) {
         set_toast(str(S_PROFILE_WAIT));return 0;
     }
+    if(wine_request && (wine_taken || wine_request!=WINE_GET)) {set_toast(str(S_WINE_WAIT));return 0;}
     snprintf(edit_program,sizeof(edit_program),"%s",name);
     snprintf(render_program,sizeof(render_program),"%s",name);
     profile_default_pad=pad_default();
     render_saved=-1;render_choice=0;render_taken=render_error=0;render_request=RENDER_GET;
     render_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
+    wine_get();
     reset_choices();
     if(pw_trace_on()) fprintf(stderr,"PWOVERLAY profile selected exe=%s running=%d live=%d\n",name,profile_running(name),profile_live());
     return 1;
@@ -30,7 +32,7 @@ static void profile_editor_begin(void)
         for(int i=0;i<cursor_saved_count;i++) if(pw_profile_allowed(cursor_saved[i].name)) {name=cursor_saved[i].name;break;}
     }
     if(!name[0]) {
-        edit_program[0]=render_program[0]=0;profile_default_pad=pad_default();return;
+        edit_program[0]=render_program[0]=0;profile_default_pad=pad_default();wine_get();return;
     }
     profile_select(name);
 }

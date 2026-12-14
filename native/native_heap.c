@@ -258,6 +258,16 @@ void *__wrap___mmap(void *addr, size_t len, int prot, int flags, int fd, long of
                                                   0 /* WB_ONION */, &offset)))
     {
         rc = sceKernelMapDirectMemory(&at, size, prot, 0, offset, HEAP_DIRECT_PAGE);
+        /* Cyberpunk 2077 (run-0123): the game's reservations filled the range the
+         * kernel picks addresses from, and this map failed with ENOMEM although direct memory was free.
+         * Then it is asked once more with an address hint of 1 TiB, not fixed: the kernel searches upward
+         * from there for free space, so Wine's high reservations (64 GiB up, tools/build-audio-ps4.py) that
+         * reach past 1 TiB are skipped instead of refused. */
+        if (rc)
+        {
+            at = (void *)0x10000000000ULL;
+            rc = sceKernelMapDirectMemory(&at, size, prot, 0, offset, HEAP_DIRECT_PAGE);
+        }
         if (rc) sceKernelReleaseDirectMemory(offset, size);
     }
     if (!rc)

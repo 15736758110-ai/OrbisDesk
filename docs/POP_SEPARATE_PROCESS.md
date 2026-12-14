@@ -74,7 +74,7 @@ The first version read only the program's own imports. Warcraft III's `war3.exe`
 
 With that fix (app version 04.09, run-0174) `war3.exe` counted as drawing (`folder_dlls=1 last=Game.dll`), its launcher moved to the separate process, and the game ran in the title. It then said "Warcraft III was unable to initialize": the launcher handed it over with no working directory, so explorer started it in its own and the game found none of its `.mpq` files. Explorer now uses the program's own folder when the hand-over names none, and logs it as `PWLAUNCH ... dir=` ([patch-explorer-open.py](../tools/patch-explorer-open.py)). Not yet checked on the console.
 
-A guest that ends now also closes the named mutexes and events that its own code created with `CreateMutexA/W` and `CreateEventA/W`, as it already closed its files (W206). Without that, Prince of Persia's launcher started again found the guest copy's `POP_Launcher` and said the game was running. Semaphores, the `...Ex` variants and `OpenMutex`/`OpenEvent` are not tracked.
+A guest that ends now also closes the named mutexes and events that its own code created with `CreateMutexA/W` and `CreateEventA/W`, as it already closed its files (W206). Without that, Prince of Persia's launcher started again found the guest copy's `POP_Launcher` and said the game was running. From 05.82 named semaphores are closed too (`CreateSemaphoreA/W` and `CreateSemaphoreExA/W`): Assassin's Creed II, closed and started again, found its own `scimitar_semaphore` and quit after two seconds without a window. The `...Ex` variants of mutexes and events and `OpenMutex`/`OpenEvent`/`OpenSemaphore` are not tracked.
 
 ## Direct3D in the separate process
 

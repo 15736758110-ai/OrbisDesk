@@ -1,0 +1,13 @@
+diff -ru a/src/update/file_ops.cpp b/src/update/file_ops.cpp
+--- a/src/update/file_ops.cpp
++++ b/src/update/file_ops.cpp
+@@ -1,5 +1,6 @@
+ #include "update/file_ops.h"
+ 
++#include "orbis/orbis_rmdir.h"
+ #include <dirent.h>
+ #include <fcntl.h>
+ #include <sys/stat.h>
+@@ -57 +58 @@
+-    if (rmdir(path.c_str()) == 0) ++removed;
++    if (pw_steam_rmdir(path.c_str()) == 0) ++removed;

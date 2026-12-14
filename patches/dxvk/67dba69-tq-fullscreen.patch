@@ -1,0 +1,54 @@
+From 67dba691fc01a0ae1b8821daafe97fbc53c5ceda Mon Sep 17 00:00:00 2001
+From: Zhiyi Zhang <zzhang@codeweavers.com>
+Date: Tue, 23 Jun 2026 11:17:52 +0800
+Subject: [PATCH] [dxgi] Create a windowed swapchain instead when the
+ fullscreen mode scanline order or scaling is invalid.
+
+Titan Quest Anniversary Edition (SteamID: 475150) tries to create a fullscreen swapchain with an
+invalid scanline order and scaling and gets a windowed swapchain instead on Windows. Wine creates
+a fullscreen swapchain in this case and thus causes some unexpected window management bugs such
+as the taskbar showing up on top of the game window. On Windows 11, DXGI_STATUS_OCCLUDED is returned
+when creating a fullscreen swapchain in such cases and S_OK is returned on Windows 10 <= 22H2.
+Choose S_OK here because I worry that some applications might not handle DXGI_STATUS_OCCLUDED
+gracefully.
+---
+ src/dxgi/dxgi_swapchain.cpp | 19 ++++++++++++++++++-
+ 1 file changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/src/dxgi/dxgi_swapchain.cpp b/src/dxgi/dxgi_swapchain.cpp
+index 0aa3fc70147..aee9a334b3d 100644
+--- a/src/dxgi/dxgi_swapchain.cpp
++++ b/src/dxgi/dxgi_swapchain.cpp
+@@ -40,7 +40,10 @@ namespace dxvk {
+     
+     // Apply initial window mode and fullscreen state
+     if (!m_descFs.Windowed && FAILED(EnterFullscreenMode(nullptr)))
+-      throw DxvkError("DXGI: Failed to set initial fullscreen state");
++    {
++      Logger::warn("DXGI: EnterFullscreenMode failed. Creating a windowed swapchain instead.");
++      m_descFs.Windowed = TRUE;
++    }
+ 
+     // Ensure that RGBA16 swap chains are scRGB if supported
+     UpdateColorSpace(m_desc.Format, m_colorSpace);
+@@ -717,6 +720,20 @@ namespace dxvk {
+ 
+     if (!wsi::isWindow(m_window))
+       return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
++
++    if (!(m_descFs.ScanlineOrdering >= DXGI_MODE_SCANLINE_ORDER_UNSPECIFIED
++     && m_descFs.ScanlineOrdering <= DXGI_MODE_SCANLINE_ORDER_LOWER_FIELD_FIRST))
++    {
++      Logger::err(str::format("DXGI: EnterFullscreenMode: Invalid scanline order ", m_descFs.ScanlineOrdering));
++      return DXGI_ERROR_INVALID_CALL;
++    }
++
++    if (!(m_descFs.Scaling >= DXGI_MODE_SCALING_UNSPECIFIED
++     && m_descFs.Scaling <= DXGI_MODE_SCALING_STRETCHED))
++    {
++      Logger::err(str::format("DXGI: EnterFullscreenMode: Invalid scaling ", m_descFs.Scaling));
++      return DXGI_ERROR_INVALID_CALL;
++    }
+     
+     if (output == nullptr) {
+       if (FAILED(GetOutputFromMonitor(wsi::getWindowMonitor(m_window), &output))) {

@@ -12,7 +12,7 @@ Licence review for publishing OrbisDesk alpha-1 as one package with its runtime 
 | --- | --- | --- |
 | GPL compatibility of the ELF (Playden GPL-3.0-or-later with Wine, Mesa, Crema, DolphinPS4, own code) | No GPL-2.0-only code found; the combination can be distributed as GPL-3.0-or-later | No |
 | Licence texts, copyright notices and source pointer inside the package/runtime | Missing in W301 (the Steam texts too, since the client moved into the ELF). Builder change applied to `tools/build-wine-hardware.py` after W301; not yet built | **Yes**, until a build ships it |
-| Corresponding source published with the release (own code, Wine, Mesa, VLC, Wine Gecko, DOSBox Pure, gbe_fork and the ELF's libraries) | Publishing from `main` creates the tag and attaches the source archive (section 5); no release published yet | **Yes**, until the first published release |
+| Corresponding source published with the release (own code, Wine, Mesa, VLC, Wine Gecko, FFmpeg, DOSBox Pure, gbe_fork and the ELF's libraries) | Publishing from `main` creates the tag and attaches the source archive (section 5); no release published yet | **Yes**, until the first published release |
 | `libcdio.dll` (GPL-3.0-or-later) is a prebuilt binary from the WFM repository with no known corresponding source | Removed (the user's decision): WFM is built without it and loses "Load ISO image"; the upload deletes the console's copy. Not yet built | No, once a build without it ships |
 | Build PC identity in the runtime (`C:\users\jose`, `JCASELLA`, `/mnt/c/Users/...` strings) | Found; the registry names are fixed in the builder (not yet built) | No (privacy/cleanliness) |
 | `THIRD_PARTY.md` entries | Added (MangoHud, VLC, Wine Gecko, Vulkan loader, DXVK, DOSBox Pure, GeneralUser GS, WFM, libcdio, pl_mpeg, mingw-w64, Mesa's bundled code, OpenOrbis package files) | Done |
@@ -56,7 +56,7 @@ What each licence asks of this binary distribution:
 | --- | --- | --- |
 | GPL-3.0-or-later | The ELF as a whole | Licence text; Corresponding Source of the whole ELF (every linked library and the build scripts) offered in one of the GPL-3 §6 ways; Appropriate Legal Notices in interactive interfaces where the program already shows them (§5d) |
 | GPL-2.0(-or-later) | VLC, DOSBox Pure, ReactOS Spider | Licence text; complete source accompanying the binary or a written offer valid three years (§3). Offering the source from the same place as the binary counts |
-| LGPL-2.1/3.0 | Wine (PE and Unix), libVLC, cards.dll, Gecko's FFmpeg parts, gbe_fork | Licence text; source of the library as distributed, including changes |
+| LGPL-2.1/3.0 | Wine (PE and Unix), libVLC, cards.dll, Gecko's FFmpeg parts, FFmpeg's libavcodec/libavutil (`wmadmod.dll`, issue #226), gbe_fork | Licence text; source of the library as distributed, including changes |
 | MPL-2.0 | Wine Gecko, CA bundle, Crema's repository files | Licence text and how to obtain the source form of MPL files |
 | MIT, BSD, Zlib, BSL, Apache-2.0 | Mesa, MangoHud, ImGui, DXVK, Vulkan loader, curl, Mbed TLS, zstd, etc. | Keep the licence text and copyright notices with the binary (Apache: also its NOTICE if any; none of the shipped Apache projects has one) |
 
@@ -99,7 +99,7 @@ Mechanism: a Git tag per version on the public repository, and on the same relea
 
 Implemented in `tools/ci/release.py publish`. The tag is `orbisdesk-<version>-<commit[:12]>`, the same name the package's `C:\orbis\licenses\SOURCE.txt` gives (`tools/build-wine-hardware.py`). Before tagging, the publish job fetches every source pinned in [third-party-sources.lock.json](../third-party-sources.lock.json) and checks it against its SHA-256 or commit:
 
-- VLC, Wine Gecko, SeaMonkey and OpenOrbis toolchain source archives;
+- VLC, Wine Gecko, SeaMonkey, FFmpeg and OpenOrbis toolchain source archives;
 - the source downloads of `product-assets.lock.json` (LLVM, the Steam client's libraries, gbe_fork, pl_mpeg);
 - the Mesa and libdrm archives;
 - a `git archive` of each pinned repository in `dependencies.lock.json` except the emulator.

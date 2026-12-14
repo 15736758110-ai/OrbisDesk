@@ -25,6 +25,11 @@ PINS={'mbedtls-3.6.6.tar.bz2':'8fb65fae8dcae5840f793c0a334860a411f884cc537ea290c
       'lzma-24.09/Compiler.h':'959dac87ac7109502f6467e910d0722b932176e243153bf8c663479aa8c29b20'}
 CURL_PATCH=(ROOT/'upstream/playden-ps5/scripts/network-deps/patches/curl-ps5-native-nonblock.patch',
             '8ad3d3b23ed6c526d89e289c0acc11784df994f6ba99a3d6392cac0f5065e526')
+# Playden f85ad1e "Fix damaged Steam Cloud uploads" (after our pin), unchanged: with Mbed TLS, a blocked upload write
+# was encrypted a second time when a TLS 1.3 session ticket arrived meanwhile, so Steam Cloud's Azure storage received
+# one 16 KiB record twice and kept a save of the right size with the wrong bytes.
+CURL_BLOCKED_SEND_PATCH=(ROOT/'patches/curl/curl-mbedtls-blocked-send.patch',
+                         '5ce73bd80ee955542b3c052453cf2c09e84da91e347e17334abaf34daf46fd4d')
 parser=argparse.ArgumentParser();parser.add_argument('--target',choices=['host','ps4'],required=True)
 args=parser.parse_args()
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
@@ -33,6 +38,7 @@ for name,expected in PINS.items():
     if not path.is_file() or sha(path)!=expected:
         raise SystemExit('missing or changed: %s (docs/STEAM_S1.md lists the downloads)'%path)
 if args.target=='ps4' and sha(CURL_PATCH[0])!=CURL_PATCH[1]:raise SystemExit('changed: %s'%CURL_PATCH[0])
+if sha(CURL_BLOCKED_SEND_PATCH[0])!=CURL_BLOCKED_SEND_PATCH[1]:raise SystemExit('changed: %s'%CURL_BLOCKED_SEND_PATCH[0])
 work=ROOT/('build/steam-deps-'+args.target);src=work/'src';prefix=work/'prefix'
 shutil.rmtree(work,ignore_errors=True);src.mkdir(parents=True);(prefix/'lib').mkdir(parents=True);(prefix/'include').mkdir()
 def run(command,cwd=work,env=None):
@@ -74,8 +80,9 @@ shutil.copyfile(ROOT/'native/steam/mbedtls_user_config.h',prefix/'include/mbedtl
 # curl: as Playden's PS5 build (scripts/network-deps/prepare-ps5-deps.sh), plus no CA paths of its
 # own: the client hands the bundle as a blob (CURLOPT_CAINFO_BLOB), since MBEDTLS_FS_IO is off
 curl=src/'curl-8.22.0'
+if args.target=='ps4':run(['patch','--fuzz=0','-p1','-i',CURL_PATCH[0]],cwd=curl)
+run(['patch','--fuzz=0','-p1','-i',CURL_BLOCKED_SEND_PATCH[0]],cwd=curl)
 if args.target=='ps4':
-    run(['patch','--fuzz=0','-p1','-i',CURL_PATCH[0]],cwd=curl)
     lib=curl/'lib'
     sources=sorted([*lib.glob('*.c'),*[s for d in ('curlx','vauth','vdns','vquic','vssh','vtls') for s in (lib/d).glob('*.c')]])
     archive('libcurl.a',sources,['-w','-DHAVE_CONFIG_H','-DBUILDING_LIBCURL','-DCURL_STATICLIB','-I',ROOT/'native/steam/orbis',

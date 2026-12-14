@@ -12,7 +12,7 @@ Revisión de licencias para publicar OrbisDesk alpha-1 como un solo paquete con 
 | --- | --- | --- |
 | Compatibilidad GPL del ELF (Playden GPL-3.0-or-later con Wine, Mesa, Crema, DolphinPS4 y código propio) | No se encontró código GPL-2.0-only; la combinación se puede distribuir como GPL-3.0-or-later | No |
 | Textos de licencia, avisos de copyright e indicación de la fuente dentro del paquete/runtime | Faltan en la W301 (también los de Steam, desde que el cliente pasó al ELF). Cambio aplicado en `tools/build-wine-hardware.py` después de la W301; todavía sin build | **Sí**, hasta que una build los lleve |
-| Fuente correspondiente publicada con el release (código propio, Wine, Mesa, VLC, Wine Gecko, DOSBox Pure, gbe_fork y las bibliotecas del ELF) | El publish de `main` crea el tag y adjunta el archivo de fuentes (sección 5); todavía no se publicó ningún release | **Sí**, hasta el primer release publicado |
+| Fuente correspondiente publicada con el release (código propio, Wine, Mesa, VLC, Wine Gecko, FFmpeg, DOSBox Pure, gbe_fork y las bibliotecas del ELF) | El publish de `main` crea el tag y adjunta el archivo de fuentes (sección 5); todavía no se publicó ningún release | **Sí**, hasta el primer release publicado |
 | `libcdio.dll` (GPL-3.0-or-later) es un binario precompilado del repositorio de WFM, sin fuente correspondiente conocida | Quitada (decisión del usuario): WFM se compila sin ella y pierde "Load ISO image"; la subida borra la copia de la consola. Todavía sin build | No, cuando salga una build sin ella |
 | Identidad de la PC de build en el runtime (`C:\users\jose`, `JCASELLA`, cadenas `/mnt/c/Users/...`) | Encontrada; los nombres del registro se corrigen en el builder (todavía sin build) | No (privacidad/prolijidad) |
 | Entradas de `THIRD_PARTY.md` | Agregadas (MangoHud, VLC, Wine Gecko, cargador Vulkan, DXVK, DOSBox Pure, GeneralUser GS, WFM, libcdio, pl_mpeg, mingw-w64, código incluido en Mesa, archivos de paquete de OpenOrbis) | Hecho |
@@ -56,7 +56,7 @@ Qué pide cada licencia a esta distribución binaria:
 | --- | --- | --- |
 | GPL-3.0-or-later | El ELF completo | Texto de la licencia; Fuente Correspondiente de todo el ELF (cada biblioteca enlazada y los scripts de build) ofrecida de una de las formas de la GPL-3 §6; Avisos Legales Apropiados en las interfaces interactivas donde el programa ya los muestra (§5d) |
 | GPL-2.0(-or-later) | VLC, DOSBox Pure, Spider de ReactOS | Texto de la licencia; fuente completa junto al binario u oferta escrita válida por tres años (§3). Ofrecer la fuente desde el mismo lugar que el binario cuenta |
-| LGPL-2.1/3.0 | Wine (PE y Unix), libVLC, cards.dll, las partes FFmpeg de Gecko, gbe_fork | Texto de la licencia; fuente de la biblioteca tal como se distribuye, con sus cambios |
+| LGPL-2.1/3.0 | Wine (PE y Unix), libVLC, cards.dll, las partes FFmpeg de Gecko, libavcodec/libavutil de FFmpeg (`wmadmod.dll`, issue #226), gbe_fork | Texto de la licencia; fuente de la biblioteca tal como se distribuye, con sus cambios |
 | MPL-2.0 | Wine Gecko, bundle de CA, archivos del repositorio de Crema | Texto de la licencia y cómo obtener la forma fuente de los archivos MPL |
 | MIT, BSD, Zlib, BSL, Apache-2.0 | Mesa, MangoHud, ImGui, DXVK, cargador Vulkan, curl, Mbed TLS, zstd, etc. | Mantener el texto de la licencia y los avisos de copyright junto al binario (Apache: también su NOTICE si lo hay; ninguno de los proyectos Apache incluidos tiene) |
 
@@ -99,7 +99,7 @@ Mecanismo: un tag de Git por versión en el repositorio público y, en la misma 
 
 Implementado en `tools/ci/release.py publish`. El tag es `orbisdesk-<versión>-<commit[:12]>`, el mismo nombre que da el `C:\orbis\licenses\SOURCE.txt` del paquete (`tools/build-wine-hardware.py`). Antes de crear el tag, el job de publicación descarga cada fuente fijada en [third-party-sources.lock.json](../third-party-sources.lock.json) y la verifica contra su SHA-256 o su commit:
 
-- los archivos de fuentes de VLC, Wine Gecko, SeaMonkey y el toolchain de OpenOrbis;
+- los archivos de fuentes de VLC, Wine Gecko, SeaMonkey, FFmpeg y el toolchain de OpenOrbis;
 - las descargas de fuentes de `product-assets.lock.json` (LLVM, las bibliotecas del cliente de Steam, gbe_fork, pl_mpeg);
 - los archivos de Mesa y libdrm;
 - un `git archive` de cada repositorio fijado en `dependencies.lock.json`, salvo el emulador.

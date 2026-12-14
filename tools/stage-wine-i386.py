@@ -36,11 +36,11 @@ TARGETS=('ddraw','wined3d','dinput','d3dxof','dplayx','wsock32','dsound','mmdeva
          'dmime','dmusic','dmloader','dmstyle','dmband','dmcompos','dswave','dmscript',
          # W260 (W259: Portal): Portal.exe imports shfolder ("Failed to load module SHFOLDER.dll", c0000135) and
          # hl2.exe's bin\valve_avi.dll imports avifil32 ("Library AVIFIL32.dll ... not found"): the engine gave up.
-         'avifil32','shfolder')
+         'avifil32','shfolder','winedmo','mfasfsrcsnk')
 # W120: Windows audio (phase 3) also for 64-bit programs: mmdevapi loads the wineps4 driver,
 # dsound and msacm32 sit on it. winmm x64 is already staged.
 # W260: avifil32 and shfolder for 64-bit programs too (their closure adds msvfw32, absent from system32).
-X64_TARGETS=('mmdevapi','dsound','msacm32','avifil32','shfolder')
+X64_TARGETS=('mmdevapi','dsound','msacm32','avifil32','shfolder','winedmo','mfasfsrcsnk')
 
 # W261 (W259/W260: games found Wine's DLLs missing one at a time): every other module of the pinned tree a Windows
 # program could import, absent from both views, for each view. Left out, with the reason: W261_LEFT_OUT.
@@ -192,7 +192,7 @@ W261_LEFT_OUT={
         ('localspl.dll', 'localui.dll', 'ntprint.dll', 'printui.dll', 'prntvpt.dll', 'spoolss.dll',
          'wineps.drv', 'winprint.dll', 'xpsprint.dll',),
     'its Unix side (.so) is not in the Orbis ELF (platform/ps4/pw_wine_unixlibs.c)':
-        ('ctapi32.dll', 'dwrite.dll', 'kerberos.dll', 'msv1_0.dll', 'odbc32.dll', 'qcap.dll', 'winedmo.dll',),
+        ('ctapi32.dll', 'dwrite.dll', 'kerberos.dll', 'msv1_0.dll', 'odbc32.dll', 'qcap.dll',),
     '16-bit Windows support; no 16-bit layer here':
         ('olethk32.dll', 'vdmdbg.dll', 'w32skrnl.dll', 'wow32.dll',),
     'API set schema: the 64-bit one comes from out/wine-pe64; not loaded as a DLL by programs':
@@ -218,8 +218,6 @@ W261_LEFT_OUT={
          'windows.ui.xaml.dll', 'windows.web.dll',),
     'imports winegstreamer, whose GStreamer side does not exist here (W225)':
         ('ir50_32.dll', 'wmadmod.dll',),
-    'imports winedmo, whose Unix side is not in the Orbis ELF':
-        ('mfasfsrcsnk.dll', 'mfmp4srcsnk.dll', 'mfsrcsnk.dll',),
     'imports odbc32, whose Unix side is not in the Orbis ELF':
         ('msdasql.dll',),
     "x86_64 only: x64 DirectShow: its filter registration is stage-dshow-i386.py's work, i386 only so far":

@@ -12,7 +12,9 @@ static int pw_profile_allowed(const char *name)
 {
     static const char *const internal[]={"wfm.exe","explorer.exe","services.exe","winedevice.exe",
         "plugplay.exe","rpcss.exe","svchost.exe","conhost.exe","wineboot.exe","winemenubuilder.exe",
-        "orbis32host.exe","start.exe","rundll32.exe"};
+        "orbis32host.exe","start.exe","rundll32.exe",
+        /* the Steam client's helpers (native/steam): never a game's profile */
+        "steam-open.exe","steamclient_loader_x64.exe"};
     size_t n=name?strlen(name):0;
     if(n<=4 || n>=64 || strcasecmp(name+n-4,".exe") || name[0]==' ' || name[0]=='.') return 0;
     for(const unsigned char *p=(const unsigned char *)name;*p;p++)

@@ -7,7 +7,7 @@
  *  - successes are delivered from MgOrbitdllUpdate on the game's thread, failures at once, as the
  *    launcher's DLL does;
  *  - StartLauncher answers "attached, keep running" (false); GetLoginDetails gives the Windows user,
- *    an empty password and no CD key; AC2 has an experimental local OSI transport; savegames are the launcher's
+ *    an empty password and no CD key; AC2 uses a local OSI mission service; savegames are the launcher's
  *    .save files under %APPDATA%\OrbisDesk\Ubisoft\savegames\<uplay id>. */
 #include "ubi_common.h"
 #include <stdlib.h>

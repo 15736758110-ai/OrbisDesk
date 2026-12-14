@@ -24,10 +24,10 @@ Abrí un issue nuevo con el formulario **Compatibility report** (`.github/ISSUE_
 | Opción | Dónde se cambia | Valores |
 | --- | --- | --- |
 | Arquitectura | el programa | `32`, `64`, `dos`, `unknown` |
-| Modo de ejecución | winecfg → Applications ([pw_execution_mode.h](../platform/ps4/pw_execution_mode.h)) | `auto`, `guest`, `separate`, `exclusive`, `translator` |
+| Modo de ejecución | winecfg → Applications → Execution mode; L3+R3 → SISTEMA → MODO DE EJECUCIÓN ([pw_execution_mode.h](../platform/ps4/pw_execution_mode.h)) | `auto`, `guest`, `separate`, `exclusive`, `translator` |
 | Modo de lanzamiento de Steam | Big Picture → Triángulo → Launch mode ([STEAM_BIG_PICTURE-es.md](STEAM_BIG_PICTURE-es.md)) | `direct`, `api`, `coldclient`, `compat`, `online` |
 | Ejecutable de Steam | Big Picture → EXECUTABLE | una ruta dentro de la carpeta del juego |
-| DLL overrides | winecfg → Libraries (`AppDefaults\<exe>\DllOverrides`) | `dll=orden`, orden `native`, `builtin`, `native,builtin`, `builtin,native`, `disabled` |
+| DLL overrides | winecfg → Libraries (programa a la izquierda, preset y overrides a la derecha); L3+R3 → SISTEMA → DLL OVERRIDES (`AppDefaults\<exe>\DllOverrides`) | `dll=orden`, orden `native`, `builtin`, `native,builtin`, `builtin,native`, `disabled` |
 | Renderer | L3+R3 → GRAPHICS → RENDERER ([OVERLAY_MENU-es.md](OVERLAY_MENU-es.md)) | `default`, `dxvk-vulkan`, `dxvk-gl`, `wined3d-vulkan`, `wined3d-gl` |
 | Límite de FPS | L3+R3 → PERFORMANCE | `30` (predeterminado), `off`, `60`, `auto` |
 | Generación de cuadros, estirar, intercambiar sticks, intercambiar A/B y X/Y, mouse en el stick derecho | L3+R3 | activado o no |

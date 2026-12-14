@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "scope": "FFmpeg for wmadmod.dll's WMA decoders (tools/build-wmadmod-hw.py, issue #226) and Wine's PS4 winedmo ASF/WMV and MP4/H.264 demux/decode path (tools/build-winedmo-ps4.py). Kept out of product-assets.lock.json so that it does not change the prebuilt block keys; the source tarball is also listed in third-party-sources.lock.json for the release.",
+  "ffmpeg": {
+    "version": "9.1",
+    "url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+    "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433",
+    "bytes": 12557532,
+    "signature": "ffmpeg-9.1.tar.xz.asc, good signature by FFmpeg release signing key FCF986EA15E6E293A5644F10B4322F04D67658D8 (checked 2026-12-07)",
+    "license": "LGPL-2.1-or-later (configured without --enable-gpl, --enable-version3 or --enable-nonfree)"
+  }
+}

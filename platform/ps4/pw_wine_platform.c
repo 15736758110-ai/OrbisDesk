@@ -232,3 +232,11 @@ __attribute__((weak)) int pw_hw_switch_program(const char *image,const char *com
     errno=ENOSYS;
     return -1;
 }
+/* 06.35: a separate program started by a title that runs alone; only the hardware launcher has the spawn watcher */
+__attribute__((weak)) int pw_hw_separate_child(const char *image,const char *command,const char *dir,
+                                               unsigned int *pid,unsigned int *tid)
+{
+    (void)command;(void)dir;*pid=*tid=0;
+    fprintf(stderr,"PWBOOT separate_child unavailable image=%s\n",image);
+    return -1;
+}

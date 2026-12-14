@@ -24,10 +24,10 @@ game** on the site. The form asks for:
 | Setting | Where it is set | Values |
 | --- | --- | --- |
 | Architecture | the program | `32`, `64`, `dos`, `unknown` |
-| Execution mode | winecfg → Applications ([pw_execution_mode.h](../platform/ps4/pw_execution_mode.h)) | `auto`, `guest`, `separate`, `exclusive`, `translator` |
+| Execution mode | winecfg → Applications → Execution mode; L3+R3 → SYSTEM → EXECUTION MODE ([pw_execution_mode.h](../platform/ps4/pw_execution_mode.h)) | `auto`, `guest`, `separate`, `exclusive`, `translator` |
 | Steam launch mode | Big Picture → Triangle → Launch mode ([STEAM_BIG_PICTURE.md](STEAM_BIG_PICTURE.md)) | `direct`, `api`, `coldclient`, `compat`, `online` |
 | Steam launch executable | Big Picture → EXECUTABLE | a path inside the game folder |
-| DLL overrides | winecfg → Libraries (`AppDefaults\<exe>\DllOverrides`) | `dll=order`, order `native`, `builtin`, `native,builtin`, `builtin,native`, `disabled` |
+| DLL overrides | winecfg → Libraries (program at the left, preset and overrides at the right); L3+R3 → SYSTEM → DLL OVERRIDES (`AppDefaults\<exe>\DllOverrides`) | `dll=order`, order `native`, `builtin`, `native,builtin`, `builtin,native`, `disabled` |
 | Renderer | L3+R3 → GRAPHICS → RENDERER ([OVERLAY_MENU.md](OVERLAY_MENU.md)) | `default`, `dxvk-vulkan`, `dxvk-gl`, `wined3d-vulkan`, `wined3d-gl` |
 | FPS limit | L3+R3 → PERFORMANCE | `30` (default), `off`, `60`, `auto` |
 | Frame generation, stretch, swap sticks, swap A/B and X/Y, right stick mouse | L3+R3 | on or off |
@@ -201,8 +201,9 @@ result, the console model and firmware. See [the overlay menu](OVERLAY_MENU.md#s
 - **Where the registry values come from:** Explorer's registry worker, the one RENDERER uses, reads the execution mode
   as winecfg does (a per-path profile under `HKCU\Software\OrbisDesk\Execution` whose path ends in the EXE name, then
   `AppDefaults\<exe>\OrbisExecutionMode`, then `OrbisRunsAlone`) and the values of `AppDefaults\<exe>\DllOverrides`.
-  `d3d8` and `d3d9` are left out: RENDERER owns them. Two paths with the same EXE name and different modes give no
-  mode. With no answer within three seconds, the screen and file say the mode and DLL overrides were not read.
+  Per-program `d3d8` and `d3d9` overrides are included alongside the separate RENDERER choice. Two paths with the same
+  EXE name and different modes give no mode. With no answer within three seconds, the screen and file say the mode
+  and DLL overrides were not read.
 - **What it never contains:** paths, registry seed values, account names, tokens, IP addresses or console ids.
 - **The QR code:** OrbisDesk's own encoder ([hw_qr.h](../native/hw_qr.h)), byte mode, level M (L when M does not
   fit), up to version 20. A typical form link is about 210 characters, version 15. A link too long for version 20

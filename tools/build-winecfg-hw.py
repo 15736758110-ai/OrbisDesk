@@ -10,6 +10,7 @@ Other threads windows get the change posted (SWP_ASYNCWINDOWPOS). The W182 timin
 theme reaches disk before the title is killed. Applications has a per-path execution selector;
 legacy OrbisRunsAlone choices are read as Exclusive. Add application writes its profile on Apply,
 and that Apply writes HKCU to disk too; appdefaults.c is revised along with theme.c.
+Libraries is two halves: the program (Applications' list) at the left, its DLL overrides at the right.
 The overlay is compiled with the pinned build's own commands (make -n).
 Output: out/winecfg-hw/winecfg.exe and manifest.json.
 """
@@ -78,7 +79,8 @@ revise('''                    update_mime_types(hDlg);
                     RegFlushKey(HKEY_CURRENT_USER);  /* W190 */''','Apply: HKCU written to disk at the end.')
 
 # Execution modes use their own path-specific namespace; Wine's other options keep AppDefaults.
-(overlay/'pw_execution_mode.h').write_bytes((ROOT/'platform/ps4/pw_execution_mode.h').read_bytes())
+for header in ('pw_execution_mode.h','pw_dll_presets.h','pw_dll_preset_table.h'):
+    (overlay/header).write_bytes((ROOT/'platform/ps4'/header).read_bytes())
 revise('WINE_DEFAULT_DEBUG_CHANNEL(winecfg);','WINE_DEFAULT_DEBUG_CHANNEL(winecfg);\nstatic void orbis_load_profiles(HWND listview);','Execution profile enumeration declaration.','appdefaults.c')
 marker='/* called when the user selects a different application */'
 revise(marker,(ROOT/'native/winecfg_execution.h').read_text()+'\n'+marker,'Execution-mode selector, explanations and legacy compatibility.','appdefaults.c')
@@ -115,7 +117,44 @@ revise('''            case IDC_APP_REMOVEAPP:
               if (HIWORD(wParam) == CBN_SELCHANGE) orbis_on_execution_change(hDlg);
               break;''','Handle execution-mode selection.','appdefaults.c')
 
-UNITS=('theme.c','appdefaults.c')
+# Libraries in two halves (native/winecfg_libraries.h): the program at the left (Applications' list, selected
+# through it), its DLL overrides and import-matched preset at the right, in the page's own 260x220 units.
+# A list edit also reaches the registry at once (orbis_lib_changed): a separate process or the overlay reads it.
+revise('WINE_DEFAULT_DEBUG_CHANNEL(winecfg);','WINE_DEFAULT_DEBUG_CHANNEL(winecfg);\n#include <string.h>\n'+
+       (ROOT/'native/winecfg_libraries.h').read_text(),'Libraries: program list, preset and layout helpers.','libraries.c')
+revise('    load_library_settings(dialog);  /* ... and refresh  */\n}',
+       '    load_library_settings(dialog);  /* ... and refresh  */\n    orbis_lib_changed(dialog);\n}','Edited load order saved for the program.','libraries.c')
+revise('    set_reg_key(config_key, keypath(L"DllOverrides"), buffer, L"native,builtin");',
+       '    set_reg_key(config_key, keypath(L"DllOverrides"), buffer, L"native,builtin");\n    orbis_lib_changed(dialog);','Added override saved for the program.','libraries.c')
+revise('    set_reg_key(config_key, keypath(L"DllOverrides"), dll->name, NULL);',
+       '    set_reg_key(config_key, keypath(L"DllOverrides"), dll->name, NULL);\n    orbis_lib_changed(dialog);','Removed override saved for the program.','libraries.c')
+revise('\t\tinit_libsheet(hDlg);','\t\torbis_lib_layout(hDlg);\n\t\tinit_libsheet(hDlg);','Libraries laid out in two halves.','libraries.c')
+revise('                    load_library_settings(hDlg);\n                    break;',
+       '                    orbis_lib_fill(hDlg);\n                    break;','Libraries shows the program list and its selection.','libraries.c')
+revise('''\t\t\tcase IDC_DLLS_REMOVEDLL:
+                            on_remove_click(hDlg);
+                            break;''','''\t\t\tcase IDC_DLLS_REMOVEDLL:
+                            on_remove_click(hDlg);
+                            break;
+\t\t\tcase IDC_ORBIS_LIB_ADD:
+\t\t\tcase IDC_ORBIS_LIB_REMOVE:
+                            orbis_lib_forward(hDlg, LOWORD(wParam) == IDC_ORBIS_LIB_ADD ? IDC_APP_ADDAPP : IDC_APP_REMOVEAPP);
+                            break;''','Add and Remove application from Libraries.','libraries.c')
+revise('''                case LBN_SELCHANGE:
+                        if(LOWORD(wParam) == IDC_DLLCOMBO)''','''                case LBN_SELCHANGE:  /* CBN_SELCHANGE too */
+                        if(LOWORD(wParam) == IDC_ORBIS_LIB_APPS)
+                        {
+                            orbis_lib_pick(hDlg);
+                            break;
+                        }
+                        if(LOWORD(wParam) == IDC_ORBIS_DLL_PRESET)
+                        {
+                            if (orbis_lib_preset(hDlg)) orbis_lib_show(hDlg);
+                            break;
+                        }
+                        if(LOWORD(wParam) == IDC_DLLCOMBO)''','Program and preset choices.','libraries.c')
+
+UNITS=('theme.c','appdefaults.c','libraries.c')
 dry=subprocess.run(['make','-n']+[arg for unit in UNITS for arg in ('-W','../../source/programs/winecfg/'+unit)]+
                    ['programs/winecfg/x86_64-windows/winecfg.exe'],
                    cwd=BUILD,capture_output=True,text=True,check=True).stdout.replace('\\\n',' ')
@@ -127,8 +166,8 @@ for line in dry.splitlines():
     for name in [unit[:-2]+'.o' for unit in UNITS]+['winecfg.exe']:
         line=line.replace('programs/winecfg/x86_64-windows/'+name,str(work/name))
     commands.append(line)
-if len(commands)!=3 or not all(any(str(overlay/unit) in c for c in commands[:2]) for unit in UNITS) or \
-   str(work/'winecfg.exe') not in commands[2]:
+if len(commands)!=len(UNITS)+1 or not all(any(str(overlay/unit) in c for c in commands[:-1]) for unit in UNITS) or \
+   str(work/'winecfg.exe') not in commands[-1]:
     raise SystemExit('make -n did not give the winecfg commands:\n'+dry[-2000:])
 work.mkdir(parents=True,exist_ok=True)
 warnings=[]
@@ -140,6 +179,9 @@ out.mkdir(parents=True);shutil.copyfile(work/'winecfg.exe',out/'winecfg.exe')
 manifest={'schema_version':1,'wine_commit':commit,'builder_sha256':sha(__file__),
           'winecfg':{'path':'winecfg.exe','sha256':sha(out/'winecfg.exe')},'revisions':revisions,
           'compile_warnings':warnings,'commands':commands,
-          'input_sha256':{str(p.relative_to(ROOT)):sha(p) for p in (ROOT/'native/winecfg_execution.h',ROOT/'platform/ps4/pw_execution_mode.h')}}
+          'input_sha256':{str(p.relative_to(ROOT)):sha(p) for p in (ROOT/'native/winecfg_execution.h',ROOT/'native/winecfg_libraries.h',
+                                                                ROOT/'platform/ps4/pw_execution_mode.h',
+                                                                ROOT/'platform/ps4/pw_dll_presets.h',
+                                                                ROOT/'platform/ps4/pw_dll_preset_table.h')}}
 (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
 print(json.dumps({'winecfg':manifest['winecfg']['sha256'][:16],'revisions':len(revisions),'warnings':len(warnings)}))

@@ -13,7 +13,7 @@ header = (r / 'platform/ps4/pw_overlay_registry_guest.inc.c').read_text()
 a = header.index('/* SHARE SETTINGS (native/hw_overlay.c): the execution mode')
 b = header.index('static void orbis_overlay_registry_poll(void)', a)
 share = header[a:b]
-assert 'orbis_overlay_registry_poll();orbis_overlay_share_poll();Sleep(150);' in header
+assert 'orbis_overlay_registry_poll();orbis_overlay_share_poll();orbis_overlay_wine_poll();Sleep(150);' in header
 
 code = r'''
 #include <assert.h>
@@ -47,7 +47,7 @@ struct key {wchar_t path[300];};typedef struct key *HKEY;
 static struct key hkcu={L""};
 #define HKEY_CURRENT_USER (&hkcu)
 struct value {const wchar_t *path,*name,*data;int type;};
-static struct value values[32];static int nvalues;
+static struct value values[64];static int nvalues;
 static void put(const wchar_t *path,const wchar_t *name,const wchar_t *data,int type){values[nvalues++]=(struct value){path,name,data,type};}
 static void join(wchar_t *out,const wchar_t *base,const wchar_t *sub){if(!sub||!*sub){wcscpy(out,base);return;}if(*base)swprintf(out,300,L"%ls\\%ls",base,sub);else wcscpy(out,sub);}
 static int below(const wchar_t *path,const wchar_t *key){size_t n=wcslen(key);return !wcsncasecmp(path,key,n)&&(path[n]=='\\'||!path[n]);}
@@ -82,10 +82,10 @@ static int WideCharToMultiByte(unsigned cp,DWORD f,const wchar_t *in,int n,char 
  size_t l=wcslen(in);if((int)l>=size)return 0;for(size_t i=0;i<=l;i++){if(in[i]>127)return 0;out[i]=(char)in[i];}return (int)l+1;}
 static int MultiByteToWideChar(unsigned cp,DWORD f,const char *in,int n,wchar_t *out,int size){
  size_t l=strlen(in);if((int)l>=size)return 0;for(size_t i=0;i<=l;i++){if((unsigned char)in[i]>127)return 0;out[i]=(unsigned char)in[i];}return (int)l+1;}
-static char request[160],result[300];static int render_choice=1;static LSTATUS render_status;
+static char request[160],result[1024];static int render_choice=1;static LSTATUS render_status;
 static int orbis_native_call(const char *req,char *reply,size_t size){
  if(!strcmp(req,"<overlay-share-poll>")){snprintf(reply,size,"%s",request);return 1;}
- assert(!strncmp(req,"<overlay-share-result>",22));assert(strlen(req)<260);snprintf(result,sizeof(result),"%s",req+22);snprintf(reply,size,"-");return 1;}
+ assert(!strncmp(req,"<overlay-share-result>",22));assert(strlen(req)<1024);snprintf(result,sizeof(result),"%s",req+22);snprintf(reply,size,"-");return 1;}
 static int orbis_overlay_render_read(const WCHAR *exe,LSTATUS *status){*status=render_status;return render_status?-1:render_choice;}
 static int orbis_registry_traced(void){return 0;}
 ''' + share + r'''
@@ -98,7 +98,7 @@ int main(void){
  put(L"Software\\Wine\\AppDefaults\\mdk.exe\\DllOverrides",L"d3d9",L"builtin",REG_SZ);
  put(L"Software\\Wine\\AppDefaults\\mdk.exe\\DllOverrides",L"ddraw",L"",REG_SZ);
  put(L"Software\\Wine\\AppDefaults\\mdk.exe\\DllOverrides",L"number",L"1",REG_DWORD);
- ask("mdk.exe");assert(!strcmp(result,"0 translator 1 mdk.exe\tdxgi:native,builtin|ddraw:"));
+ ask("mdk.exe");assert(!strcmp(result,"0 translator 1 mdk.exe\tdxgi:native,builtin|d3d9:builtin|ddraw:"));
  /* an AppDefaults mode without a per-path profile; OrbisRunsAlone; nothing set; an unknown word is auto */
  put(L"Software\\Wine\\AppDefaults\\hl.exe",L"OrbisExecutionMode",L"Separate",REG_SZ);
  ask("hl.exe");assert(!strcmp(result,"0 separate 1 hl.exe\t"));
@@ -119,12 +119,12 @@ int main(void){
  render_status=5;ask("hl.exe");assert(!strcmp(result,"0 separate - hl.exe\t"));render_status=0;
  ask("x\\hl.exe");assert(!strcmp(result,"123 - - x\\hl.exe\t"));
  snprintf(request,sizeof(request),"-");result[0]=0;orbis_overlay_share_poll();assert(!result[0]);
- /* a long list stops at a whole entry, inside the native call's 260 bytes */
- static wchar_t names[20][16];
- for(int i=0;i<12;i++){swprintf(names[i],16,L"longname%02d",i);put(L"Software\\Wine\\AppDefaults\\many.exe\\DllOverrides",names[i],L"native,builtin",REG_SZ);}
- ask("many.exe");char *tab=strchr(result,'\t');assert(tab && strlen(tab+1)<150 && tab[strlen(tab)-1]=='n');
+ /* a long list stops at a whole entry, inside the worker's 800 bytes (the native call's buffer is 1024) */
+ static wchar_t names[24][40];
+ for(int i=0;i<24;i++){swprintf(names[i],40,L"averyveryverylongdllname%02d",i);put(L"Software\\Wine\\AppDefaults\\many.exe\\DllOverrides",names[i],L"native,builtin",REG_SZ);}
+ ask("many.exe");char *tab=strchr(result,'\t');assert(tab && strlen(tab+1)<800 && strlen(tab+1)>700 && tab[strlen(tab)-1]=='n');
  (void)ex;
- puts("PASS: share registry reads: per-path mode, AppDefaults mode, OrbisRunsAlone, retired seeds, conflicting paths, DLL list without d3d8/d3d9, unread renderer, invalid name, idle, length bound");
+ puts("PASS: share registry reads: per-path mode, AppDefaults mode, OrbisRunsAlone, retired seeds, conflicting paths, DLL list with d3d8/d3d9, unread renderer, invalid name, idle, length bound");
  return 0;
 }
 '''

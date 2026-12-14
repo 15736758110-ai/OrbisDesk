@@ -53,8 +53,11 @@ def build_wine_prx(command=None, request_writer=None, eboot_sha256=None, perform
     flags = json.loads((ROOT / 'build/wine-boot/link-report.json').read_text())['helper_compile_flags']
     drop = {HW + 'wine_hardware.o', HW + 'hw_pad.o', HW + 'hw_overlay.o', 'build/steam-hosted/steam_client_hosted.o',
             HW + 'wine_boot_entry.o', 'build/wine-boot/wine_boot_services.o', '.deps/sdk/OpenOrbis/PS4Toolchain/lib/crt1.o',
-            HW + 'hw_sink_gpu.o'}   # D.4: RADV, its probe and runtime and libc++ stay; the VideoOut sink does not
-    title_wraps = {'--wrap=' + n for n in ('exit', '_exit', 'sceKernelDebugOutText', 'write', 'vfprintf', 'fprintf', 'fputs', 'fwrite')}
+            HW + 'hw_sink_gpu.o',
+            HW + 'pw_map_hint.o'}   # D.4: RADV, its probe and runtime and libc++ stay; the VideoOut sink does not
+    # 05.51: the title's map-hint wrap (platform/ps4/pw_map_hint.c) gives way to this child's own (pop_wine_child.c)
+    title_wraps = {'--wrap=' + n for n in ('exit', '_exit', 'sceKernelDebugOutText', 'write', 'vfprintf', 'fprintf', 'fputs', 'fwrite',
+                                          'sceKernelMapDirectMemory')}
     # Use exactly the same bounded request writer and redirected Wine object as the title.
     for key in ('client_object', 'writer_object'):
         path = ROOT / request_writer[key]

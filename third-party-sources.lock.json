@@ -21,6 +21,11 @@
       "url": "https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/archive/refs/tags/v0.5.4.tar.gz",
       "sha256": "f68bd347463f4a152933f972cf2a2830855a90fdc6d07b477367eb5070970e4a",
       "bytes": 80316849
+    },
+    "ffmpeg-source": {
+      "url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+      "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433",
+      "bytes": 12557532
     }
   },
   "product_assets": [

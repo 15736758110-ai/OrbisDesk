@@ -78,6 +78,8 @@ if [ "${VARIANT:-}" = wine ]; then
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-aco-remove-succ.py "$MESA"
   # alpha-4 (05.08): ACO removes exactly one copy of an edge, never pops an unrelated one (GTA IV, 05.07 run-0086)
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-aco-remove-one-edge.py "$MESA"
+  # 06.01: the GS rings at least 8 MiB, the VGT wraps them at the system's size (Crysis Warhead DX10 smoke, Crema)
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-gs-ring-min.py "$MESA"
   shader_cache="-Dshader-cache=enabled -Dshader-cache-max-size=256M"
 fi
 # alpha-4 (VF3 GFX7 textures): libc++ must not reach the SDK libc's 16-bit wmemchr/wmemcmp/wcslen behind std::find,

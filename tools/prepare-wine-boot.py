@@ -216,6 +216,31 @@ def revise(path,old,new):
     if text.count(old)!=1:raise SystemExit('Unexpected server adaptation context: '+path)
     target.write_text(text.replace(old,new));extra[path][1]=target.read_text()
 revise('dlls/ntdll/unix/file.c','#define stat(path,buffer) pw_wine_stat(path,buffer)\n#define fstat(fd,buffer) pw_wine_fstat(fd,buffer)\n#define lstat(path,buffer) pw_wine_lstat(path,buffer)', '#ifndef PW_WINE_POSIX_H\n#define stat(path,buffer) pw_wine_stat(path,buffer)\n#define fstat(fd,buffer) pw_wine_fstat(fd,buffer)\n#define lstat(path,buffer) pw_wine_lstat(path,buffer)\n#endif')
+# 2026-12-06: files written while the console's clock was unset carry dates near 1970-01-01 UTC, which the
+# console's local time (UTC-8) makes 1969. MSVC's C runtime refuses a year before 1970 when _stat or _findfirst
+# converts a file time and raises the invalid parameter exception (c000000d): Oblivion ended half a second after
+# it started. Programs see such a date (before 1980) moved to 1980-01-02 plus its own seconds, so the order of
+# the dates is kept (Oblivion orders its plugins by date). docs/FILE_DATES.md
+revise('dlls/ntdll/unix/file.c','''static inline void get_file_times( const struct stat *st, LARGE_INTEGER *mtime, LARGE_INTEGER *ctime,
+                                   LARGE_INTEGER *atime, LARGE_INTEGER *creation )
+{
+    mtime->QuadPart = ticks_from_time_t( st->st_mtime );
+    ctime->QuadPart = ticks_from_time_t( st->st_ctime );
+    atime->QuadPart = ticks_from_time_t( st->st_atime );''','''static inline time_t pw_file_date( time_t when )
+{
+    /* before 1980-01-01 UTC: 1980-01-02 UTC plus its own seconds since 1970 */
+    if (when < (time_t)315532800) return (time_t)315619200 + (when > 0 ? when : 0);
+    return when;
+}
+
+static inline void get_file_times( const struct stat *st, LARGE_INTEGER *mtime, LARGE_INTEGER *ctime,
+                                   LARGE_INTEGER *atime, LARGE_INTEGER *creation )
+{
+    mtime->QuadPart = ticks_from_time_t( pw_file_date( st->st_mtime ) );
+    ctime->QuadPart = ticks_from_time_t( pw_file_date( st->st_ctime ) );
+    atime->QuadPart = ticks_from_time_t( pw_file_date( st->st_atime ) );''')
+revise('dlls/ntdll/unix/file.c','''    creation->QuadPart = ticks_from_time_t( st->st_birthtime );''','''    creation->QuadPart = ticks_from_time_t( pw_file_date( st->st_birthtime ) );''')
+revise('dlls/ntdll/unix/file.c','''    creation->QuadPart = ticks_from_time_t( st->__st_birthtime );''','''    creation->QuadPart = ticks_from_time_t( pw_file_date( st->__st_birthtime ) );''')
 revise('server/unicode.c','#elif defined (__FreeBSD__) || defined(__DragonFly__)', '#elif defined(__ORBIS__)\n    dir = NULL; /* In-process callers must provide the actual NLS directory. */\n#elif defined (__FreeBSD__) || defined(__DragonFly__)')
 revise('server/sock.c','#include "request.h"', '#include "request.h"\n#ifdef __ORBIS__\n#undef SO_ATTACH_FILTER /* No Linux BPF on the PS4 socket API. */\n#endif')
 revise('server/mapping.c','    host_page_mask = sysconf( _SC_PAGESIZE ) - 1;', '#ifdef __ORBIS__\n    host_page_mask = 0x3fff;\n#else\n    host_page_mask = sysconf( _SC_PAGESIZE ) - 1;\n#endif')
@@ -732,6 +757,96 @@ revise('dlls/ntdll/unix/process.c','''            fprintf( stderr, "PWBOOT sessi
         }
         fprintf( stderr, "PWBOOT create_process image=%s helper=%d\\n", image, helper );
         /* returns only when the switch did not happen; creation then fails as before */
+        /* 06.35: a program set to run in a separate process (AppDefaults OrbisExecutionMode "separate", as GTA IV's
+         * gta4Browser.exe) started by a title that runs alone (a 32-bit one has the stock kernelbase, which has no
+         * separate route) goes to the title's spawn watcher (native/wine_hardware.c pw_hw_separate_child) instead
+         * of replacing the title. Explorer's guests never get here with that mode: their kernelbase takes it first. */
+        if (!helper)
+        {
+            extern int pw_hw_separate_child( const char *image, const char *command, const char *dir,
+                                             unsigned int *pid, unsigned int *tid );
+            static const char key_prefix[] = "\\\\Registry\\\\User\\\\S-1-5-21-0-0-0-1000\\\\Software\\\\Wine\\\\AppDefaults\\\\";
+            static const char mode_word[] = "separate";
+            WCHAR key_name[MAX_PATH + 96];
+            WCHAR value_name[] = {'O','r','b','i','s','E','x','e','c','u','t','i','o','n','M','o','d','e',0};
+            char dir[MAX_PATH];
+            UNICODE_STRING key_us, value_us;
+            OBJECT_ATTRIBUTES key_attr;
+            HANDLE key;
+            ULONG value_buffer[64], got = 0;
+            KEY_VALUE_PARTIAL_INFORMATION *value = (KEY_VALUE_PARTIAL_INFORMATION *)value_buffer;
+            BOOL separate = FALSE;
+            unsigned int child_pid = 0, child_tid = 0;
+
+            for (n = 0; key_prefix[n]; n++) key_name[n] = key_prefix[n];
+            for (k = 0; base[k] && n < ARRAY_SIZE(key_name) - 1; k++) key_name[n++] = (unsigned char)base[k];
+            key_name[n] = 0;
+            init_unicode_string( &key_us, key_name );
+            InitializeObjectAttributes( &key_attr, &key_us, OBJ_CASE_INSENSITIVE, 0, NULL );
+            if (!NtOpenKey( &key, KEY_READ, &key_attr ))
+            {
+                init_unicode_string( &value_us, value_name );
+                if (!NtQueryValueKey( key, &value_us, KeyValuePartialInformation, value, sizeof(value_buffer), &got ) &&
+                    value->Type == REG_SZ)
+                {
+                    const WCHAR *data = (const WCHAR *)value->Data;
+                    size_t chars = value->DataLength / sizeof(WCHAR);
+                    for (k = 0; mode_word[k] && k < chars && (data[k] | 0x20) == mode_word[k]; k++);
+                    separate = !mode_word[k] && (k == chars || !data[k]);
+                }
+                NtClose( key );
+            }
+            if (separate)
+            {
+                length = params->CurrentDirectory.DosPath.Buffer ? params->CurrentDirectory.DosPath.Length / sizeof(WCHAR) : 0;
+                for (n = 0; n < length && n < sizeof(dir) - 1; n++)
+                    dir[n] = params->CurrentDirectory.DosPath.Buffer[n] < 128 ? params->CurrentDirectory.DosPath.Buffer[n] : '?';
+                dir[n] = 0;
+                if (n > 3 && dir[n - 1] == '\\\\') dir[n - 1] = 0;
+                fprintf( stderr, "PWSEP alone_separate image=%s dir=%s\\n", image, dir );
+                if (!pw_hw_separate_child( image, command, dir, &child_pid, &child_tid ))
+                {
+                    CLIENT_ID id;
+                    OBJECT_ATTRIBUTES open_attr;
+                    NTSTATUS opened;
+
+                    InitializeObjectAttributes( &open_attr, NULL, 0, 0, NULL );
+                    id.UniqueProcess = ULongToHandle( child_pid );
+                    id.UniqueThread = 0;
+                    opened = NtOpenProcess( process_handle_ptr, process_access, &open_attr, &id );
+                    *thread_handle_ptr = 0;
+                    if (!opened && child_tid)
+                    {
+                        id.UniqueThread = ULongToHandle( child_tid );
+                        if (NtOpenThread( thread_handle_ptr, thread_access, &open_attr, &id )) *thread_handle_ptr = 0;
+                    }
+                    fprintf( stderr, "PWSEP alone_separate_started pid=%04x tid=%04x open=%x\\n", child_pid, child_tid, opened );
+                    if (!opened)
+                    {
+                        for (i = 0; i < attr_count; i++)
+                        {
+                            if (ps_attr->Attributes[i].Attribute == PS_ATTRIBUTE_CLIENT_ID)
+                            {
+                                CLIENT_ID client;
+                                SIZE_T size = min( ps_attr->Attributes[i].Size, sizeof(client) );
+                                client.UniqueProcess = ULongToHandle( child_pid );
+                                client.UniqueThread = ULongToHandle( child_tid );
+                                memcpy( ps_attr->Attributes[i].ValuePtr, &client, size );
+                                if (ps_attr->Attributes[i].ReturnLength) *ps_attr->Attributes[i].ReturnLength = size;
+                            }
+                            else if (ps_attr->Attributes[i].Attribute == PS_ATTRIBUTE_IMAGE_INFO)
+                            {
+                                memset( ps_attr->Attributes[i].ValuePtr, 0, ps_attr->Attributes[i].Size );
+                                if (ps_attr->Attributes[i].ReturnLength)
+                                    *ps_attr->Attributes[i].ReturnLength = ps_attr->Attributes[i].Size;
+                            }
+                        }
+                        return STATUS_SUCCESS;
+                    }
+                }
+                fprintf( stderr, "PWSEP alone_separate_failed image=%s: the title is replaced, as before\\n", image );
+            }
+        }
         if (!helper) pw_hw_switch_program( image, command );
     }
 #endif''')

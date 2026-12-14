@@ -61,6 +61,7 @@ In addition:
   - `platform/ps4/pw_wine_unixlibs.c` (input `winebus.so`)
   - `tools/link-wine-boot.py` (link `winebus-unix.o` with sha256 verification)
   - `tools/build-explorer-hw.py` (revision in `desktop.c`: `LoadLibraryW(L"pwhidhost.dll")`; if it fails, `PWHID pwhidhost.dll not loaded`)
+  - `tools/build-guest-hw.py` (05.82, kernelbase `ps4_overlay_closer_start`): a program the launcher runs alone, without the explorer desktop (a PS4 Home tile, `launch.txt`), loads `pwhidhost.dll` itself before its first guest, and logs `PWHID alone <image>: pwhidhost.dll loaded`. Before 05.82 such a program had no HID stack: Assassin's Creed II from its tile saw no Xbox pad, and from Big Picture it did.
   - `tools/build-dinput-hw.py` (revision in `joystick_hid.c`)
   - `tools/build-wine-hardware.py`: a block after dinput. Check the builder and the sources, and copy the modules to the builtin folder and to the prefix (drivers in `system32\drivers`, `ntoskrnl.exe` in `system32`) and `pwhidhost.dll` a `system32`.
 - Already regenerated: `out/explorer-hw` (49 reviews) and `out/dinput-hw` (4 reviews).

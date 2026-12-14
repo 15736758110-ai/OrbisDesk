@@ -81,8 +81,14 @@ void steam_ui_end(const char *summary)
   frame_published(summary);
 }
 
+volatile int steam_ui_quiet;
+
 int steam_ui_show(const char *text, const char *qr)
 {
+  if (steam_ui_quiet) {
+    if (note) note("PWSTEAM quiet page %.80s", text ? text : "");
+    return 0;
+  }
   uint8_t temp[qrcodegen_BUFFER_LEN_MAX], code[qrcodegen_BUFFER_LEN_MAX];
   int size = 0;
   if (qr) {
@@ -138,6 +144,7 @@ unsigned steam_ui_take(void)
 
 unsigned steam_ui_wait(unsigned mask)
 {
+  if (steam_ui_quiet) return mask & -mask;
   pthread_mutex_lock(&lock);
   while (!(pressed & mask)) pthread_cond_wait(&pressed_cond, &lock);
   unsigned buttons = pressed & mask;
