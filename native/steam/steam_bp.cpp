@@ -632,16 +632,38 @@ void DrawStorage(Painter& p, const StorageView& view) {
     if (!view.chip.empty()) p.Chip(590 + w + 12, 232, view.chip);
     p.TextFit(592, 272, 17, kDim, view.paths, 1144);
     sd_round(p.canvas(), 590, 322, 1144, 26, 8, kBg);
-    const float other = 1144 * std::clamp(view.steam_permille + view.other_permille, 0, 1000) / 1000.0f;
-    const float steam = 1144 * std::clamp(view.steam_permille, 0, 1000) / 1000.0f;
-    if (other > 0) sd_round(p.canvas(), 590, 322, std::max(16.0f, other), 26, 8, kMuted);
-    if (steam > 0) sd_round(p.canvas(), 590, 322, std::max(16.0f, steam), 26, 8, kAccent);
-    float x = 590;
-    sd_round(p.canvas(), x, 365, 14, 14, 4, kAccent);
-    x += 24 + p.Text(x + 24, 362, 17, kDim, view.steam_label) + 36;
-    sd_round(p.canvas(), x, 365, 14, 14, 4, kMuted);
-    x += 24 + p.Text(x + 24, 362, 17, kDim, view.other_label) + 36;
-    p.Text(x, 362, 17, kInk, view.free_label);
+    const float bar_width = 1144;
+    float remaining = bar_width;
+    auto segment_width = [&](int permille) {
+      const float width = std::min(remaining, bar_width * std::clamp(permille, 0, 1000) / 1000.0f);
+      remaining -= width;
+      return width;
+    };
+    const float steam = segment_width(view.steam_permille);
+    const float epic = segment_width(view.epic_permille);
+    const float gog = segment_width(view.gog_permille);
+    const float other = segment_width(view.other_permille);
+    sd_round(p.canvas(), 590, 322, bar_width, 26, 8, kBg);
+    float used_x = 590;
+    auto draw_segment = [&](float width, std::uint32_t color) {
+      if (width <= 0) return;
+      sd_rect(p.canvas(), used_x, 324, width, 22, color);
+      used_x += width;
+    };
+    draw_segment(steam, kAccent);
+    draw_segment(epic, kWarn);
+    constexpr std::uint32_t kGogColor = 0xffe886b5;
+    draw_segment(gog, kGogColor);
+    draw_segment(other, kMuted);
+    auto legend = [&](float x, float y, std::uint32_t color, const std::string& label) {
+      sd_round(p.canvas(), x, y + 3, 14, 14, 4, color);
+      return x + 24 + p.Text(x + 24, y, 17, kDim, label) + 34;
+    };
+    float x = legend(590, 362, kAccent, view.steam_label);
+    x = legend(x, 362, kWarn, view.epic_label);
+    legend(x, 362, kGogColor, view.gog_label);
+    x = legend(590, 392, kMuted, view.other_label);
+    p.Text(x, 392, 17, kInk, view.free_label);
     p.Text(590, 430, 20, kDim, "GAMES ON THIS DRIVE");
     float gy = 466;
     const int shown = 3;

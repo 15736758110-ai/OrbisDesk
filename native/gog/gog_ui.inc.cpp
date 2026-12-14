@@ -348,6 +348,7 @@ void GogGameInfo(Shell& shell, const Game& game, GameInfo* info) {
   }
   info->installed = true;
   info->external = storage.external;
+  info->library = storage.library;
   info->drive_short = DriveShort(storage);
   info->drive_name = DriveName(storage);
   const std::string windows = orbisdesk::StorageWindowsPath(root, "");
