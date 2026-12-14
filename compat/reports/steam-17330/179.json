@@ -5,10 +5,10 @@
   "steam_app_id": 17330,
   "source": "steam",
   "bits": "32",
-  "status": "does-not-start",
+  "status": "works",
   "orbisdesk": {
-    "version": "04.53",
-    "release": "BETA-1"
+    "version": "04.68",
+    "release": "BETA-2"
   },
   "console": {
     "model": "ps4-pro",
@@ -31,6 +31,7 @@
     "right_stick_mouse": false
   },
   "comment": "Does not load and crashes.",
+  "video": "https://www.youtube.com/watch?v=7hBurHH57XM",
   "date": "2026-12-06",
   "source_issue": 179,
   "exported": false
