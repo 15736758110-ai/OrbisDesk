@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "game": "Skyrim Special Edition",
+  "exe": "skyrimse.exe",
+  "steam_app_id": 489830,
+  "source": "steam",
+  "bits": "64",
+  "status": "works",
+  "orbisdesk": {
+    "version": "04.68"
+  },
+  "console": {
+    "model": "ps4",
+    "firmware": "12.50"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": true,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "",
+  "video": "https://www.youtube.com/watch?v=VXRN_JDoK8Q",
+  "date": "2026-12-14",
+  "source_issue": 343,
+  "exported": false
+}
