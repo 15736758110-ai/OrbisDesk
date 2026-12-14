@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "game": "Cyberpunk 2077",
+  "exe": "cyberpunk2077.exe",
+  "steam_app_id": 1091500,
+  "source": "steam",
+  "bits": "64",
+  "status": "menus-only",
+  "orbisdesk": {
+    "version": "04.68",
+    "release": "BETA-2"
+  },
+  "console": {
+    "model": "ps4-pro",
+    "firmware": "9.00"
+  },
+  "execution_mode": "auto",
+  "steam": {
+    "launch_mode": "online",
+    "launch_exe": "bin\\x64\\Cyberpunk2077.exe"
+  },
+  "overlay": {
+    "fps_limit": "30",
+    "renderer": "default",
+    "controller": "generic",
+    "cursor": "game",
+    "key_mapping": "none",
+    "frame_gen": false,
+    "stretch": false,
+    "swap_sticks": false,
+    "swap_buttons": false,
+    "right_stick_mouse": false
+  },
+  "comment": "Reaches the main menu (DX12 through vkd3d-proton) on a dev build with unreleased memory fixes, then crashes about 76 s later: the console's ~5 GB of direct memory runs out (\"vkd3d-proton: Failed to allocate device memory\") and the game stops on its breakpoint. Launch override needed: bin\\x64\\Cyberpunk2077.exe --launcher-skip (REDprelauncher crashes). Not expected to become playable: the game needs more RAM and VRAM than the PS4 has.",
+  "date": "2026-12-09",
+  "source_issue": 246,
+  "exported": false
+}
