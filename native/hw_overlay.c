@@ -98,11 +98,11 @@ extern void pw_hw_pad_profile_reload(const char *exe);  /* 04.36: native/hw_pad.
 #endif
 /* 04.31: the items, grouped in sections (section_items below); EXIT is the rail's last section, drawn at its foot */
 enum {IT_FPS,IT_FRAMEGEN,IT_STATS,IT_RENDER,IT_STRETCH,IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD,IT_LANG,IT_EXIT,
-      IT_STEAM,IT_SHARE,IT_EXECMODE,IT_DLLPRESET,IT_STEAMMODE,IT_SNAP,ITEMS};
+      IT_STEAM,IT_SHARE,IT_EXECMODE,IT_DLLPRESET,IT_STEAMMODE,IT_SNAP,IT_DXVK,ITEMS};
 enum {SEC_PERF,SEC_GRAPHICS,SEC_CONTROLS,SEC_SYSTEM,SEC_STEAM,SEC_EXIT,SECTIONS};
 enum {FOCUS_RAIL,FOCUS_ITEMS,FOCUS_PROFILE};
 enum {NAV_UP=1,NAV_DOWN=2,NAV_LEFT=4,NAV_RIGHT=8};
-enum {VIEW_CLOSED,VIEW_PANEL,VIEW_KEYBOARD,VIEW_MAPPER,VIEW_PROFILES,VIEW_PROFILE_NAME,VIEW_SHARE,VIEW_DLLS,VIEW_DLL_ADD,VIEW_DLL_NAME,VIEW_DLL_PRESET};  /* 04.36: VIEW_MAPPER, KEY MAPPING's screen */
+enum {VIEW_CLOSED,VIEW_PANEL,VIEW_KEYBOARD,VIEW_MAPPER,VIEW_PROFILES,VIEW_PROFILE_NAME,VIEW_SHARE,VIEW_DLLS,VIEW_DLL_ADD,VIEW_DLL_NAME,VIEW_DLL_PRESET,VIEW_DXVK};  /* 04.36: VIEW_MAPPER, KEY MAPPING's screen */
 enum {TYPE_GENERIC,TYPE_X360,TYPE_XONE,TYPE_DUALSENSE,TYPES};  /* 04.26: generic first */
 enum {VK_BACK=0x08,VK_TAB=0x09,VK_RETURN=0x0d,VK_SHIFT=0x10,VK_ESCAPE=0x1b,VK_SPACE=0x20,VK_END=0x23,VK_HOME=0x24,
       VK_LEFT=0x25,VK_RIGHT=0x27,VK_DELETE=0x2e,VK_F12=0x7b,VK_F24=0x87};
@@ -127,6 +127,7 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_ENTRY_CURSOR,S_CURSOR_GAME,S_CURSOR_ALWAYS,S_CURSOR_HIDDEN,S_CURSOR_PROGRAM,S_HELP_CURSOR,S_T_CURSOR_NO_PROGRAM,
       S_ENTRY_STRETCH,S_HELP_STRETCH,
       S_ENTRY_RENDER,S_HELP_RENDER,S_RENDER_DXVK_VK,S_RENDER_DXVK_GL,S_RENDER_WINED3D_VK,S_RENDER_WINED3D_GL,
+      S_ENTRY_DXVK,S_HELP_DXVK,S_DXVK_DEFAULT,S_DXVK_SAVED,
       S_T_RENDER_SAVED,S_T_RENDER_FAILED,S_T_RENDER_NO_ANSWER,S_T_RENDER_NO_PROGRAM,
       S_ENTRY_FPS,S_FPS_AUTO,S_HELP_FPS,S_T_FPS_NO_PROGRAM,S_ENTRY_FRAMEGEN,S_HELP_FRAMEGEN,S_T_FRAMEGEN_NO_PROGRAM,
       S_PAD_GENERIC,S_T_PAD_NO_PROGRAM,
@@ -288,6 +289,9 @@ static const char *const strings[LANGS][STRINGS]={
         [S_CURSOR_PROGRAM]="PROGRAMA:",[S_T_CURSOR_NO_PROGRAM]="CURSOR: NINGÚN PROGRAMA ABIERTO",
         [S_ENTRY_STRETCH]="ESTIRAR",
         [S_ENTRY_RENDER]="RENDERIZADO",
+        [S_ENTRY_DXVK]="VERSION DE DXVK",
+        [S_HELP_DXVK]="3.1.1 EXPERIMENTAL. SE APLICA AL ARRANCAR EL JUEGO EN MODO EXCLUSIVO.",
+        [S_DXVK_DEFAULT]="2.7.1 (PREDETERMINADA)",[S_DXVK_SAVED]="DXVK: GUARDADO PARA EL PROXIMO ARRANQUE",
         [S_HELP_RENDER]="D3D8/9 CON DXVK O CON EL WINED3D DE WINE, SOBRE VULKAN U OPENGL; DESPUÉS DIRECTDRAW Y D3D7. "
                         "SE GUARDA EN EL REGISTRO DE WINE Y VALE DESDE EL PRÓXIMO ARRANQUE. SOLO PROGRAMAS DE 32 BITS.",
         [S_RENDER_DXVK_VK]="DXVK + VULKAN",[S_RENDER_DXVK_GL]="DXVK + OPENGL",[S_RENDER_WINED3D_VK]="WINED3D + VULKAN",
@@ -481,6 +485,9 @@ static const char *const strings[LANGS][STRINGS]={
         [S_CURSOR_PROGRAM]="PROGRAM:",[S_T_CURSOR_NO_PROGRAM]="CURSOR: NO PROGRAM OPEN",
         [S_ENTRY_STRETCH]="STRETCH",
         [S_ENTRY_RENDER]="RENDERER",
+        [S_ENTRY_DXVK]="DXVK VERSION",
+        [S_HELP_DXVK]="EXPERIMENTAL 3.1.1 APPLIES WHEN THE GAME STARTS IN EXCLUSIVE MODE.",
+        [S_DXVK_DEFAULT]="2.7.1 (DEFAULT)",[S_DXVK_SAVED]="DXVK: SAVED FOR NEXT START",
         [S_HELP_RENDER]="D3D8/9 THROUGH DXVK OR WINE'S WINED3D, ON VULKAN OR OPENGL; THEN DIRECTDRAW AND D3D7. SAVED IN "
                         "WINE'S REGISTRY, IT APPLIES FROM THE PROGRAM'S NEXT START. 32-BIT PROGRAMS ONLY.",
         [S_RENDER_DXVK_VK]="DXVK + VULKAN",[S_RENDER_DXVK_GL]="DXVK + OPENGL",[S_RENDER_WINED3D_VK]="WINED3D + VULKAN",
@@ -565,6 +572,7 @@ enum {KIND_CHOICE,KIND_TOGGLE,KIND_ACTION};
 static const struct {int name,help,kind;} item_info[ITEMS]={
     [IT_FPS]={S_ENTRY_FPS,S_HELP_FPS,KIND_CHOICE},[IT_FRAMEGEN]={S_ENTRY_FRAMEGEN,S_HELP_FRAMEGEN,KIND_TOGGLE},
     [IT_STATS]={S_ENTRY_STATS,S_HELP_STATS,KIND_TOGGLE},[IT_RENDER]={S_ENTRY_RENDER,S_HELP_RENDER,KIND_CHOICE},
+    [IT_DXVK]={S_ENTRY_DXVK,S_HELP_DXVK,KIND_ACTION},
     [IT_SWAPSTICKS]={S_SWAPSTICKS,S_HELP_SWAPSTICKS,KIND_TOGGLE},
     [IT_SWAPBUTTONS]={S_SWAPBUTTONS,S_HELP_SWAPBUTTONS,KIND_TOGGLE},
     [IT_STRETCH]={S_ENTRY_STRETCH,S_HELP_STRETCH,KIND_TOGGLE},[IT_CONTROL]={S_ENTRY_CONTROL,S_HELP_CONTROL,KIND_CHOICE},
@@ -580,7 +588,7 @@ static const struct {int name,help,kind;} item_info[ITEMS]={
  * the program they are saved for at their top */
 enum {SECTION_ITEMS=7};
 static const int section_items[SECTIONS][SECTION_ITEMS]={
-    [SEC_PERF]={IT_FPS,IT_FRAMEGEN,IT_STATS,-1,-1,-1,-1},[SEC_GRAPHICS]={IT_RENDER,IT_STRETCH,-1,-1,-1,-1,-1},
+    [SEC_PERF]={IT_FPS,IT_FRAMEGEN,IT_STATS,-1,-1,-1,-1},[SEC_GRAPHICS]={IT_RENDER,IT_DXVK,IT_STRETCH,-1,-1,-1,-1},
     [SEC_CONTROLS]={IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD},
     [SEC_SYSTEM]={IT_EXECMODE,IT_DLLPRESET,IT_SNAP,IT_SHARE,IT_LANG,-1,-1},
     [SEC_STEAM]={IT_STEAMMODE,IT_STEAM,-1,-1,-1,-1,-1},  /* 05.86: STEAM BIG PICTURE only here, not in EXIT */
@@ -671,12 +679,13 @@ static int profile_caret;
 static void reset_choices(void);
 
 /* overlay.ini: cursor, stretch, fpslimit, framegen; 04.26: pad (a TYPE_, -1 without a line) */
-static struct {char name[64];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse;} cursor_saved[CURSOR_SAVED];
+static struct {char name[64];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse,dxvk;} cursor_saved[CURSOR_SAVED];
 static unsigned input_options; /* atomically published; no file reads in pad polling */
 static volatile int stretch_on;      /* W266: read by the sink without the lock */
 static int cursor_saved_count;
 static volatile int cursor_mode;     /* read by the sink without the lock */
 static int cursor_choice;
+static int dxvk_choice;
 static char cursor_program[64];      /* the program cursor_mode is for, "" for none */
 /* LIMITE FPS for the last program opened: 0 off, 30, 60, -1 auto (pw_fps_limit.h's values). 04.18: 30 for a program
  * with no choice saved; with no program open (the desktop), off */
@@ -749,6 +758,7 @@ static int cursor_slot(const char *name,int add)
     cursor_saved[cursor_saved_count].pad=-1;
     cursor_saved[cursor_saved_count].swapsticks=cursor_saved[cursor_saved_count].swapbuttons=0;
     cursor_saved[cursor_saved_count].rsmouse=0;
+    cursor_saved[cursor_saved_count].dxvk=0;
     return cursor_saved_count++;
 }
 
@@ -776,6 +786,11 @@ static void read_config(void)
         for(int i=0;i<LANGS;i++)
             if(!strncmp(line,"lang=",5) && !strncmp(line+5,lang_words[i],strlen(lang_words[i]))) lang=i;
         if(!strcmp(line,"snaptobutton=off")) {snap_off=1;continue;}  /* #215 */
+        if(!strncmp(line,"dxvk.",5) && (eq=strrchr(line,'='))) {
+            *eq=0;
+            if(!strcmp(eq+1,"3.1.1") && (slot=cursor_slot(line+5,1))>=0) cursor_saved[slot].dxvk=1;
+            continue;
+        }
         if(!strncmp(line,"profile.",8) && (eq=strrchr(line,'='))) {
             *eq=0;int bits=!strcmp(eq+1,"64")?64:!strcmp(eq+1,"32")?32:0;
             pw_profiles_note(&profile_history,line+8,bits,1);continue;
@@ -850,6 +865,7 @@ static int write_config(int new_lang)
         ok=fprintf(file,"profile.%s=%d\n",profile_history.rows[i].name,profile_history.rows[i].bits)>0;
     for(int i=0;ok && i<cursor_saved_count;i++) {
         ok=fprintf(file,"cursor.%s=%s\n",cursor_saved[i].name,cursor_words[cursor_saved[i].mode])>0;
+        if(ok && cursor_saved[i].dxvk) ok=fprintf(file,"dxvk.%s=3.1.1\n",cursor_saved[i].name)>0;
         if(ok && cursor_saved[i].stretch) ok=fprintf(file,"stretch.%s=on\n",cursor_saved[i].name)>0;  /* W266 */
         if(ok && cursor_saved[i].swapsticks) ok=fprintf(file,"swapsticks.%s=on\n",cursor_saved[i].name)>0;
         if(ok && cursor_saved[i].swapbuttons) ok=fprintf(file,"swapbuttons.%s=on\n",cursor_saved[i].name)>0;
@@ -1029,6 +1045,7 @@ static int profile_value_of(const char *exe,int field)
     case IT_FRAMEGEN:return cursor_saved[slot].fg;
     case IT_CURSOR:return cursor_saved[slot].mode;
     case IT_STRETCH:return cursor_saved[slot].stretch;
+    case IT_DXVK:return cursor_saved[slot].dxvk;
     case IT_SWAPSTICKS:return cursor_saved[slot].swapsticks;
     case IT_SWAPBUTTONS:return cursor_saved[slot].swapbuttons;
     case IT_MOUSE:return cursor_saved[slot].rsmouse;
@@ -1050,6 +1067,7 @@ static int profile_store(int field,int value)
     case IT_FRAMEGEN:cursor_saved[slot].fg=value;break;
     case IT_CURSOR:cursor_saved[slot].mode=value;break;
     case IT_STRETCH:cursor_saved[slot].stretch=value;break;
+    case IT_DXVK:cursor_saved[slot].dxvk=value;break;
     case IT_SWAPSTICKS:cursor_saved[slot].swapsticks=value;break;
     case IT_SWAPBUTTONS:cursor_saved[slot].swapbuttons=value;break;
     case IT_MOUSE:cursor_saved[slot].rsmouse=value;break;
@@ -1062,7 +1080,7 @@ static int profile_store(int field,int value)
         set_toast(str(S_T_CONFIG_NOT_SAVED));return 0;
     }
     int live=profile_live();
-    if(live) {
+    if(live && field!=IT_DXVK) {
         cursor_apply("profile-menu");
         if(field==IT_CONTROL && pad_type!=value) set_toast(str(S_T_TYPE_NOT_SAVED));
         if(field==IT_FRAMEGEN && value) hud_conf_next_us=0;
@@ -3026,6 +3044,10 @@ static int panel_input(uint32_t pressed,uint32_t nav)
     case IT_EXECMODE: wine_choose(it);break;
     case IT_DLLPRESET: dlls_open();break;
     case IT_STEAMMODE: steam_choose();break;  /* 05.84 */
+    case IT_DXVK:
+        if(!pw_profile_allowed(edit_program)) set_toast(str(S_PROFILE_EMPTY));
+        else {dxvk_choice=profile_value(IT_DXVK);view=VIEW_DXVK;}
+        break;
     case IT_FPS: fps_choose();break;
     case IT_FRAMEGEN: framegen_toggle();break;
     case IT_CONTROL: pad_choose();break;
@@ -3183,6 +3205,15 @@ int pw_hw_overlay_pad(const OrbisPadData *data)
     else if(view==VIEW_DLLS && (pressed || nav)) {dlls_input(pressed,nav);changed=1;}
     else if(view==VIEW_DLL_ADD && (pressed || nav)) {dll_add_input(pressed,nav);changed=1;}
     else if(view==VIEW_DLL_PRESET && (pressed || nav)) {dll_pick_input(pressed,nav);changed=1;}
+    else if(view==VIEW_DXVK && (pressed || nav)) {
+        if(nav&(NAV_UP|NAV_LEFT)) dxvk_choice=0;
+        if(nav&(NAV_DOWN|NAV_RIGHT)) dxvk_choice=1;
+        if(pressed&ORBIS_PAD_BUTTON_CIRCLE) view=VIEW_PANEL;
+        else if((pressed&ORBIS_PAD_BUTTON_CROSS) && profile_store(IT_DXVK,dxvk_choice)) {
+            view=VIEW_PANEL;set_toast(str(S_DXVK_SAVED));
+        }
+        changed=1;
+    }
     mine=view!=VIEW_CLOSED || swallow;
     if(swallow && view==VIEW_CLOSED && !buttons) swallow=0;
     if(toast_until_us && now>=toast_until_us) {toast_until_us=0;changed=1;}
@@ -3581,6 +3612,10 @@ static void draw_panel(const struct surface *s,int alone,int hud)
                 char value[96];
                 dll_summary(value,sizeof(value),cw-48-text_width(name,2));
                 text(s,right-24-text_width(value,2),y+15,value,C_TEXT,2);
+            }
+            if(it==IT_DXVK) {
+                const char *version=profile_value(IT_DXVK)?"3.1.1":str(S_DXVK_DEFAULT);
+                text(s,right-24-text_width(version,2),y+15,version,C_TEXT,2);
             }
         }
         y+=rh;
@@ -4207,6 +4242,20 @@ static void draw_dll_pick(const struct surface *s)
     text(s,x+20,y+H-52,str(S_DLLS_PICK_FOOT),C_TEXT,1);
     text(s,x+20,y+H-30,str(S_DLLS_PICK_HELP),C_DIM,1);
 }
+static void draw_dxvk_choices(const struct surface *s)
+{
+    const int w=544,h=154,x=(s->width-w)/2,y=(s->height-h)/2;
+    const char *choices[]={str(S_DXVK_DEFAULT),"3.1.1 (EXPERIMENTAL)"};
+    box(s,x,y,w,h,C_PANEL,C_EDGE);
+    text(s,x+20,y+16,str(S_ENTRY_DXVK),C_TEXT,2);
+    for(int i=0;i<2;i++) {
+        int row=y+46+i*34;
+        if(i==dxvk_choice) fill(s,x+12,row,w-24,32,C_SELECTED);
+        text(s,x+20,row+9,choices[i],i==dxvk_choice?C_TEXT:C_DIM,2);
+    }
+    text(s,x+20,y+h-22,str(S_HELP_DXVK),C_DIM,1);
+}
+
 /* the sink, on each output frame before the flip (its lock held) */
 void pw_hw_overlay_draw(uint32_t *pixels,unsigned pitch,unsigned width,unsigned height);
 void pw_hw_overlay_draw(uint32_t *pixels,unsigned pitch,unsigned width,unsigned height)
@@ -4225,7 +4274,9 @@ void pw_hw_overlay_draw(uint32_t *pixels,unsigned pitch,unsigned width,unsigned 
         ft_last_us=now;
     }
     if(stats && hud_now.sampled && hud_conf.loaded) draw_stats(&s);
-    if(shown_view==VIEW_PANEL || shown_view==VIEW_PROFILES || shown_view==VIEW_PROFILE_NAME) draw_panel(&s,title_alone,hud_mode());
+    if(shown_view==VIEW_PANEL || shown_view==VIEW_PROFILES || shown_view==VIEW_PROFILE_NAME || shown_view==VIEW_DXVK)
+        draw_panel(&s,title_alone,hud_mode());
+    if(shown_view==VIEW_DXVK) draw_dxvk_choices(&s);
     if(shown_view==VIEW_PROFILES) draw_profiles(&s);
     if(shown_view==VIEW_KEYBOARD || shown_view==VIEW_PROFILE_NAME) draw_keyboard(&s);
     if(shown_view==VIEW_MAPPER) draw_mapper(&s);  /* 04.36 */

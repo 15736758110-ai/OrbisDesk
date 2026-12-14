@@ -11,7 +11,7 @@ from product_blocks import (build_graphics, build_wine, graphics_environment, ll
                             prepare_sources, python, require_clean_workspace, step, wine_prerequisites)
 
 
-def build(version, cache_mode='reuse'):
+def build(version, cache_mode='reuse', runtime_outside_package=False):
     require_clean_workspace()
     cache = ProductCache(cache_mode)
     prepare_sources()
@@ -39,7 +39,7 @@ def build(version, cache_mode='reuse'):
     for name in ('stage-wine-pe64', 'stage-wine-gui', 'stage-wine-programs', 'stage-wine-i386',
                  'stage-wine-extras', 'build-bcrypt-x64', 'build-dmsynth-i386', 'stage-mshtml-hw',
                  'stage-dshow-i386', 'stage-wine-gecko', 'stage-wine-mono', 'stage-vlc',
-                 'stage-dxvk', 'stage-vkd3d-proton', 'build-wowprospero-ps4', 'build-wow64native-ps4', 'build-freetype-ps4',
+                 'stage-dxvk', 'stage-dxvk-alternate', 'stage-vkd3d-proton', 'build-wowprospero-ps4', 'build-wow64native-ps4', 'build-freetype-ps4',
                  'build-win32u-ps4', 'build-winevulkan-batch', 'build-winevulkan-ps4',
                  'build-winedmo-ps4', 'build-unixlibs-ps4', 'build-audio-ps4', 'build-xinput-hw', 'build-hidstack-hw',
                  'build-dinput-hw', 'build-joycpl-hw', 'build-env-ps4', 'build-signal-ps4',
@@ -72,7 +72,10 @@ def build(version, cache_mode='reuse'):
     python('build-pwregworker')
     # --home-forwarder build: the PS4 Home tile forwarder, checked against this build's wine.elf; without it the
     # package carries no tile files and Big Picture offers no ADD TO PS4 HOME (dev 04.51, run 47556799810)
-    python('build-wine-hardware', '--app-version', version, '--home-forwarder', 'build')
+    package_args = ['--app-version', version, '--home-forwarder', 'build']
+    if runtime_outside_package:
+        package_args.append('--runtime-outside-package')
+    python('build-wine-hardware', *package_args)
     # the builder's build ID (W288, W302, ...) names its output folder; exactly one in a clean workspace
     manifests = list((ROOT / 'out').glob('wine-hardware-w*/manifest.json'))
     if len(manifests) != 1:
@@ -96,12 +99,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--version', required=True)
     parser.add_argument('--cache-mode', choices=('cold', 'reuse'), default='reuse')
+    parser.add_argument('--runtime-outside-package', action='store_true')
     args = parser.parse_args()
     import re
     if not re.fullmatch(r'[0-9]{2}\.[0-9]{2}', args.version):
         parser.error('Version must be NN.NN')
     try:
-        build(args.version, args.cache_mode)
+        build(args.version, args.cache_mode, args.runtime_outside_package)
     except Exception as exc:
         write_json(RESULTS / 'product-failure.json', {'source_sha': revision(), 'error': str(exc), 'status': 'failed'})
         raise

@@ -40,6 +40,14 @@ Wine 11 already has client-side synchronization: inproc syncs. When a Linux `nts
   - the device exists unless `/data/orbisdesk/inproc-sync.txt` contains `0`;
   - it is handed only to clients in the server's own process, matched by Unix pid at `init_first_thread`.
 
+## Experimental WoW64 timer and yield paths
+
+An independent WoW64 experiment uses the native CPU clock for performance-counter reads after calibration and calls
+the PS4 scheduler directly for yields and zero-duration non-alertable sleeps. For a controlled console comparison,
+`/data/orbisdesk/wow64-fast-crossings.txt` containing `1` followed by a newline enables it on the next title start.
+Use the launcher and WoW64 DLL from the same build. Object waits and releases still use the synchronization paths
+described here. The experiment has no PS4 acceptance or measured frame rate result.
+
 ## Separate processes and mixed waits
 
 Upstream assumes that every client of a server uses the device. The server's event, mutex and semaphore requests assert that they never see an inproc sync, and the server cannot wait on one. On the console, a separate process ([pop_wine_child.c](../native/pop_wine_child.c)) is a client of the same server. Its memory is not shared, so it never gets the device. For it, and for any wait that mixes in an object without an inproc sync:

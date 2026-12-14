@@ -59,6 +59,7 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | | FRAME GEN | toggle | per program, `framegen.<exe>=on` |
 | | STATISTICS: the own readout, or MangoHud's key | toggle, or `MANGOHUD` | not saved |
 | GRAPHICS | RENDERER: DXVK or wined3d, Vulkan or OpenGL | slider | per 32-bit program, Wine's registry (from its next start) |
+| | DXVK VERSION: 2.7.1 (default) or 3.1.1 (experimental) | dropdown | per program, next Exclusive launch |
 | | STRETCH | toggle | per program, `stretch.<exe>=on` |
 | CONTROLS | CONTROLLER: generic, Xbox 360, Xbox One, DualSense | slider | per program, `pad.<exe>=` |
 | | SWAP STICKS | toggle | per program, `swapsticks.<exe>=on` |
@@ -75,6 +76,11 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | STEAM (05.83) | LAUNCH MODE: direct, Steam API emulator, full emulation, ColdClient + SteamStub, Valve Steam (Online) | slider | per Steam game, its folder's `.orbisdesk-launch-mode.txt`, written by the Steam client when the game closes |
 | | STEAM BIG PICTURE (05.86: only here) | action | no |
 | EXIT | CLOSE THE PROGRAM (BACK TO THE DESKTOP for a program that runs alone) | action | no |
+
+The alternate DXVK build is selected before the root Wine process loads its graphics DLLs. Choose **Exclusive** in
+**System → Execution Mode**, save the DXVK choice, and start the game again. The shared desktop keeps its existing
+graphics DLLs. The loader records `PWDXVK selected=3.1.1` when it selects the alternate DLL set.
+Hardware validation of the alternate build is pending.
 
 `overlay.ini`, `padtype.txt` and the registry values are written exactly as before. Existing files need no change.
 

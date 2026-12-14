@@ -6,8 +6,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/mman.h>
@@ -53,6 +56,11 @@ const char *pw_hw_app_release(void) {return HW_RELEASE;}
 #define HW_DIR "/data/orbisdesk/w303"
 #define HW_EXE "C:\\windows\\explorer.exe"
 #define HW_RESULT "text-result.txt"
+/* The optional WoW64 yield path reads these native fields in win64 PE code. */
+_Static_assert(SYS_getrusage==117 && SYS_sched_yield==331 && RUSAGE_THREAD==1,
+               "The fast WoW64 scheduler syscall ABI changed");
+_Static_assert(offsetof(struct rusage,ru_nvcsw)==128 && offsetof(struct rusage,ru_nivcsw)==136 &&
+               sizeof(struct rusage)<=272,"The fast WoW64 rusage ABI changed");
 #ifndef PW_MANGOHUD_LAYER_ENABLED
 #define PW_MANGOHUD_LAYER_ENABLED 1
 #endif
@@ -1527,7 +1535,7 @@ int main(void)
      * with controller input (native/hw_pad.c); explorer runs until the app closes. */
     enum {MAX_LAUNCH_ARGS=16};  /* W265 (W263: PoP, Worms 3D): was 6, as the switch's */
     static char exe_arg[300],wine_args[MAX_LAUNCH_ARGS][300];
-    char *args[29+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
+    char *args[30+MAX_LAUNCH_ARGS+MAX_SWITCH_ENV+HW_GPU_ENV_MAX]={"wine-" HW_BUILD,"--prepared-prefix",exe_arg,"--env=WINE_PS5_DESKTOP=1280x720"};
     int argc=4;
     snprintf(exe_arg,sizeof(exe_arg),"--wine-exe=" HW_EXE);
     /* W043: a program started from the desktop (HW_NEXT) comes first, once */
@@ -1620,6 +1628,20 @@ int main(void)
      * (kernelbase/ntdll of tools/build-guest-hw.py) instead of relaunching the title */
     static char guests[]="--env=WINE_PS4_GUESTS=1";
     args[argc++]=guests;
+    static char fast_qpc[64]="--env=PW_WOW64_FAST_QPC_HZ=0";
+    int qpc_fd=sceKernelOpen("/data/orbisdesk/wow64-fast-crossings.txt",O_RDONLY,0);
+    if(qpc_fd>=0) {
+        char value[3];
+        ssize_t n=sceKernelRead(qpc_fd,value,sizeof(value));
+        sceKernelClose(qpc_fd);
+        if(n==2 && value[0]=='1' && value[1]=='\n') {
+            extern uint64_t sceKernelGetTscFrequency(void);
+            snprintf(fast_qpc,sizeof(fast_qpc),"--env=PW_WOW64_FAST_QPC_HZ=%llu",
+                     (unsigned long long)sceKernelGetTscFrequency());
+            note(HW_BUILD " PWWOW %s\n",fast_qpc+6);
+        }
+    }
+    args[argc++]=fast_qpc;
     /* W078: Mesa's WGL/Zink (opengl32.dll) reports on Windows through stderr and
      * OutputDebugString (util/log ignores MESA_LOG_FILE there, W077); Wine logs the latter
      * as a warning of its seh channel, which goes to the run log. */

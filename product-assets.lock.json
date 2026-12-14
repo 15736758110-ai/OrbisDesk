@@ -16,6 +16,11 @@
       "url": "https://github.com/doitsujin/dxvk/releases/download/v2.7.1/dxvk-2.7.1.tar.gz",
       "sha256": "d85ce7c79f57ecd765aaa1b9e7007cb875e6fde9f6d331df799bce73d513ce87"
     },
+    "dxvk-alternate": {
+      "path": ".deps/downloads/dxvk-3.1.1/dxvk-3.1.1.tar.gz",
+      "url": "https://github.com/doitsujin/dxvk/releases/download/v3.1.1/dxvk-3.1.1.tar.gz",
+      "sha256": "40565b4a724aadc4433fa4e010b4b23916d9b1f1baeee64e17186db94f54e608"
+    },
     "vkd3d-proton": {
       "path": ".deps/downloads/vkd3d-proton-3.1/vkd3d-proton-3.1.tar.zst",
       "url": "https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.1/vkd3d-proton-3.1.tar.zst",

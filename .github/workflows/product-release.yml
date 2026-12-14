@@ -12,6 +12,10 @@ on:
         type: choice
         options: [reuse, cold]
         default: reuse
+      runtime_outside_package:
+        description: 'Build a development PKG with a separate runtime archive'
+        type: boolean
+        default: false
   push:
     branches: [main]
 permissions:
@@ -39,7 +43,13 @@ jobs:
           EVENT: ${{ github.event_name }}
           AUTO_ENABLED: ${{ vars.ORBISDESK_AUTO_RELEASE }}
           PUBLISH_REQUESTED: ${{ inputs.publish }}
-        run: bash tools/ci/authorize-product.sh
+          EXTERNAL_RUNTIME: ${{ inputs.runtime_outside_package }}
+        run: |
+          bash tools/ci/authorize-product.sh
+          if [[ "$EXTERNAL_RUNTIME" == true && "$PUBLISH_REQUESTED" == true ]]; then
+            echo 'A separate-runtime candidate is intended for local development.'
+            exit 1
+          fi
       - name: Allocate package version
         id: version
         env:
@@ -103,9 +113,15 @@ jobs:
       - name: Build product from pinned sources
         env:
           PRODUCT_VERSION: ${{ needs.authorize.outputs.version }}
+          EXTERNAL_RUNTIME: ${{ inputs.runtime_outside_package }}
           # read-only: downloads the prebuilt blocks pinned in prebuilt-blocks.lock.json on a cache miss
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/ci/build-product.py --version "$PRODUCT_VERSION" --cache-mode "$PRODUCT_CACHE_MODE"
+        run: |
+          args=(--version "$PRODUCT_VERSION" --cache-mode "$PRODUCT_CACHE_MODE")
+          if [[ "$EXTERNAL_RUNTIME" == true ]]; then
+            args+=(--runtime-outside-package)
+          fi
+          python3 tools/ci/build-product.py "${args[@]}"
       - name: Verify reusable blocks even if a later product phase failed
         id: product-ready
         if: always() && !cancelled()

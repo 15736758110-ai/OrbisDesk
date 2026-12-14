@@ -59,6 +59,7 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | | GENERAR CUADROS | interruptor | por programa, `framegen.<exe>=on` |
 | | ESTADÍSTICAS: la lectura propia, o la tecla de MangoHud | interruptor, o `MANGOHUD` | no se guarda |
 | GRÁFICOS | RENDERIZADO: DXVK o wined3d, Vulkan u OpenGL | deslizador | por programa de 32 bits, registro de Wine (desde el próximo arranque) |
+| | VERSIÓN DE DXVK: 2.7.1 (predeterminada) o 3.1.1 (experimental) | desplegable | por programa, en el próximo inicio exclusivo |
 | | ESTIRAR | interruptor | por programa, `stretch.<exe>=on` |
 | CONTROLES | CONTROL: genérico, Xbox 360, Xbox One, DualSense | deslizador | por programa, `pad.<exe>=` |
 | | INTERCAMBIAR STICKS | interruptor | por programa, `swapsticks.<exe>=on` |
@@ -75,6 +76,11 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | STEAM (05.83) | MODO DE INICIO: directo, emulador de Steam API, emulación completa, ColdClient + SteamStub, Steam de Valve (Online) | deslizador | por juego de Steam, `.orbisdesk-launch-mode.txt` en su carpeta, que escribe el cliente de Steam al cerrar el juego |
 | | STEAM BIG PICTURE (05.86: solo acá) | acción | no |
 | SALIR | CERRAR EL PROGRAMA (VOLVER AL ESCRITORIO para un programa que corre solo) | acción | no |
+
+El loader elige la versión alternativa antes de que el proceso principal de Wine cargue sus DLL gráficas. Elegí
+**Exclusivo** en **Sistema → Modo de ejecución**, guardá la versión de DXVK y volvé a abrir el juego. El escritorio
+compartido conserva sus DLL gráficas. El loader registra `PWDXVK selected=3.1.1` al elegir el conjunto alternativo.
+Falta validar la versión alternativa en consola.
 
 `overlay.ini`, `padtype.txt` y los valores del registro se escriben igual que antes. Los archivos existentes no necesitan cambios.
 
