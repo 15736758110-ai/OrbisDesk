@@ -1669,21 +1669,18 @@ int main(void)
      * (kernelbase/ntdll of tools/build-guest-hw.py) instead of relaunching the title */
     static char guests[]="--env=WINE_PS4_GUESTS=1";
     args[argc++]=guests;
-    /* off unless /data/orbisdesk/wow64-fast-crossings.txt holds "1
-" (docs/INPROC_SYNC.md) */
+    /* off unless /data/orbisdesk/wow64-fast-crossings.txt holds "1\n" (docs/INPROC_SYNC.md) */
     static char fast_qpc[64]="--env=PW_WOW64_FAST_QPC_HZ=0";
     int qpc_fd=sceKernelOpen("/data/orbisdesk/wow64-fast-crossings.txt",O_RDONLY,0);
     if(qpc_fd>=0) {
         char value[3];
         ssize_t n=sceKernelRead(qpc_fd,value,sizeof(value));
         sceKernelClose(qpc_fd);
-        if(n==2 && value[0]=='1' && value[1]=='
-') {
+        if(n==2 && value[0]=='1' && value[1]=='\n') {
             extern uint64_t sceKernelGetTscFrequency(void);
             snprintf(fast_qpc,sizeof(fast_qpc),"--env=PW_WOW64_FAST_QPC_HZ=%llu",
                      (unsigned long long)sceKernelGetTscFrequency());
-            note(HW_BUILD " PWWOW %s
-",fast_qpc+6);
+            note(HW_BUILD " PWWOW %s\n",fast_qpc+6);
         }
     }
     args[argc++]=fast_qpc;
