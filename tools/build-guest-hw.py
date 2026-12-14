@@ -9106,6 +9106,90 @@ revise('ntdll','loader','''    if (guest && guest[0]) ((void (WINAPI *)(void *, 
 #endif
     RtlEnterCriticalSection( &loader_section );''','W303 run-0237: the main program of a title that runs alone exits after its guests.')
 
+# W303 06.61 (DMC HD Collection, run-0388/0389 and run-0179 on 05.55): as a guest ended, free_modref met a modref
+# whose InLoadOrderLinks.Blink was NULL (unlinked once already; RemoveEntryList clears both links) and wrote through
+# it. The fault came while the exiting thread held the loader lock; the debugger was started and the lock never
+# released, so the overlay's closer and every later launch from the desktop waited for it ("The desktop did not
+# answer the start request"). A modref whose links are broken is left mapped and pinned instead, with its name
+# logged; any other fault during an unload ends that unload and still releases the lock.
+revise('ntdll','loader','''static void free_modref( WINE_MODREF *wm )
+{
+    SINGLE_LIST_ENTRY *entry;
+    LDR_DEPENDENCY *dep;
+
+    /* PS4 hardware build (W197): a guest EXE leaves no FLS callback behind (tools/build-guest-hw.py) */''','''/* PS4 hardware build (W303 06.61): whether a list entry is linked both ways */
+static BOOL ps4_link_ok( const LIST_ENTRY *entry )
+{
+    return entry->Flink && entry->Blink && entry->Flink->Blink == entry && entry->Blink->Flink == entry;
+}
+
+/* PS4 hardware build (W303 06.61, DMC run-0388): whether free_modref may unlink a modref. One whose links
+ * are broken is logged; reading a broken link that points nowhere counts as broken too. */
+static BOOL ps4_modref_links_ok( WINE_MODREF *wm )
+{
+    volatile BOOL ok = FALSE;
+
+    __TRY
+    {
+        const char *bad = NULL;
+
+        if (!ps4_link_ok( &wm->ldr.InLoadOrderLinks )) bad = "load_order";
+        else if (!ps4_link_ok( &wm->ldr.InMemoryOrderLinks )) bad = "memory_order";
+        else if (!ps4_link_ok( &wm->ldr.HashLinks )) bad = "hash";
+        else if (wm->ldr.InInitializationOrderLinks.Flink && !ps4_link_ok( &wm->ldr.InInitializationOrderLinks ))
+            bad = "init_order";
+        else if (!ps4_link_ok( &wm->ldr.NodeModuleLink )) bad = "node";
+        if (bad)
+            ERR( "PWGUEST free_modref corrupt module=%p %s flags=%#lx load=%d bad=%s load_links=%p/%p: left mapped\\n",
+                 wm->ldr.DllBase, debugstr_w( wm->ldr.FullDllName.Buffer ), (unsigned long)wm->ldr.Flags,
+                 (int)wm->ldr.LoadCount, bad, wm->ldr.InLoadOrderLinks.Flink, wm->ldr.InLoadOrderLinks.Blink );
+        else ok = TRUE;
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        ERR( "PWGUEST free_modref corrupt module=%p: its links point nowhere, left mapped\\n", wm->ldr.DllBase );
+        ok = FALSE;
+    }
+    __ENDTRY
+    return ok;
+}
+
+static void free_modref( WINE_MODREF *wm )
+{
+    SINGLE_LIST_ENTRY *entry;
+    LDR_DEPENDENCY *dep;
+
+    /* PS4 hardware build (W303 06.61): a modref whose links are broken is left mapped and pinned (never
+     * freed again) rather than unlinked through a NULL link with the loader lock held */
+    if (!ps4_modref_links_ok( wm ))
+    {
+        wm->ldr.LoadCount = -1;
+        return;
+    }
+
+    /* PS4 hardware build (W197): a guest EXE leaves no FLS callback behind (tools/build-guest-hw.py) */''',
+       'A modref with broken list links is left mapped, not unlinked through NULL (W303 06.61, DMC run-0388).')
+revise('ntdll','loader','''        if ( free_lib_count <= 1 )
+        {
+            process_detach();
+            MODULE_FlushModrefs();
+        }''','''        if ( free_lib_count <= 1 )
+        {
+            /* PS4 hardware build (W303 06.61, DMC run-0388): a fault while detaching or freeing modules
+             * ends this unload, and the loader lock below is still released. Unhandled, it started the
+             * debugger with the lock held, and the desktop could start nothing more. */
+            __TRY
+            {
+                process_detach();
+                MODULE_FlushModrefs();
+            }
+            __EXCEPT_PAGE_FAULT
+            {
+                ERR( "PWGUEST unload_fault module=%p: the unload stopped; the loader lock is released\\n", hModule );
+            }
+            __ENDTRY
+        }''','A fault during an unload still releases the loader lock (W303 06.61, DMC run-0388).')
+
 def build(arch,work,out):
     for folder in (work,out):folder.mkdir(parents=True,exist_ok=True)
     modules={}
