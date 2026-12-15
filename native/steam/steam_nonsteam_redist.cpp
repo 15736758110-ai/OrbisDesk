@@ -2,6 +2,7 @@
 // An imported game's redistributables on its first Play (steam_nonsteam_redist.h).
 #include "steam_nonsteam_redist.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -135,6 +136,7 @@ std::optional<RedistGuess> ClassifyRedist(const std::string& relative, const Exe
     if (!year) year = YearIn(product);
     if (!year) year = YearOfVersion(info.version);
     if (!year) year = YearIn(folders);
+    if (!year && StartsWith(base, "vc_redist.")) year = 2015;  // Microsoft's name from 2015 on (before: vcredist_x86)
     if (!year) return std::nullopt;
     if (year > 2015) year = 2015;  // 2015, 2017, 2019 and 2022 are one runtime: the newest replaces the others
     guess.msvc_year = year;
@@ -228,6 +230,43 @@ bool HasModernMsvc(const std::vector<gog::RedistStep>& steps) {
     if (StartsWith(lower, "msvc") && lower.size() >= 8 && std::atoi(lower.c_str() + 4) >= 2010) return true;
   }
   return false;
+}
+
+std::vector<gog::RedistStep> SharedMsvcRedists(const std::string& shared_dir, const std::vector<gog::RedistStep>& game_steps) {
+  std::set<std::string> have;
+  for (const auto& step : game_steps) have.insert(step.id);
+  std::vector<std::string> names;
+  if (DIR* dir = opendir(shared_dir.c_str())) {
+    while (const dirent* entry = readdir(dir)) {
+      const std::string name = entry->d_name;
+      const std::string lower = Lower(name);
+      if ((StartsWith(lower, "vcredist") || StartsWith(lower, "vc_redist")) && EndsWith(lower, ".exe")) names.push_back(name);
+    }
+    closedir(dir);
+  }
+  std::sort(names.begin(), names.end());
+  std::vector<std::string> order;
+  std::map<std::string, std::pair<gog::RedistStep, std::string>> picks;  // by ID: the step and its version
+  for (const auto& name : names) {
+    const auto info = ReadExeInfo(shared_dir + "/" + name);
+    const auto guess = ClassifyRedist(name, info);
+    if (!guess || guess->msvc_year < 2010 || have.count(guess->id)) continue;
+    gog::RedistStep step;
+    step.id = guess->id;
+    step.program = name;
+    step.arguments = guess->arguments;
+    step.run = true;
+    const auto at = picks.find(guess->id);
+    if (at == picks.end()) {
+      order.push_back(guess->id);
+      picks[guess->id] = {step, info.version};
+    } else if (CompareVersions(info.version, at->second.second) > 0) {
+      at->second = {step, info.version};
+    }
+  }
+  std::vector<gog::RedistStep> steps;
+  for (const auto& id : order) steps.push_back(picks[id].first);
+  return steps;
 }
 
 bool MicrosoftVcChosen(const std::string& path, std::uint32_t id) { return ReadIds(path).count(id) != 0; }

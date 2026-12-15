@@ -862,6 +862,22 @@ void NonSteamRedists() {
   CHECK(text.find("run\tMSVC2008\tD:\\Games\\Demo\\_CommonRedist\\vcredist\\2008\\vcredist_x86.exe\t") != std::string::npos);
   CHECK(text.find("msiexec.exe /i \"D:\\Games\\Demo\\_CommonRedist\\PhysX\\PhysX_SystemSoftware.msi\" /qn") != std::string::npos);
 
+  // the shared folder: what the game lacks, for a game that chose Microsoft's Visual C++
+  const std::string shared = base + "/redist";
+  fs::create_directories(shared);
+  for (const char* file : {"/VC_redist.x64.exe", "/vc_redist.x86.exe", "/vcredist_2008_x86.exe", "/notes.txt"}) {
+    FILE* f = std::fopen((shared + file).c_str(), "wb");
+    CHECK(f);
+    std::fputs("not a pe", f);
+    std::fclose(f);
+  }
+  auto extra = orbisdesk::SharedMsvcRedists(shared, {});
+  CHECK(extra.size() == 2 && extra[0].id == "MSVC2015_x64" && extra[0].program == "VC_redist.x64.exe" && extra[0].run &&
+        extra[1].id == "MSVC2015" && extra[1].arguments == "/install /quiet /norestart");
+  extra = orbisdesk::SharedMsvcRedists(shared, steps);  // the game has its own 2015 x64
+  CHECK(extra.size() == 1 && extra[0].id == "MSVC2015");
+  CHECK(orbisdesk::SharedMsvcRedists(base + "/missing", {}).empty());
+
   // the page's choice, per game
   const std::string choices = base + "/microsoft-vc.txt";
   CHECK(!orbisdesk::MicrosoftVcChosen(choices, 0x80000001u));

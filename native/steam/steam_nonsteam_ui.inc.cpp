@@ -745,7 +745,8 @@ bool ChooseMicrosoftVc(Shell& shell, const Game& game) {
   (void)shell;
   const bool on = orbisdesk::MicrosoftVcChosen(NONSTEAM_MICROSOFT_VC, game.ns.id);
   if (!on && !Confirm("MICROSOFT'S VISUAL C++", game.name,
-                      "The game's Visual C++ 2010-2022 installers run at its next start, and Microsoft's DLLs replace "
+                      "The game's Visual C++ 2010-2022 installers (else those in /data/orbisdesk/redist) run at its next "
+                      "start, and Microsoft's DLLs replace "
                       "Wine's in C:\\windows\\system32 for every game. Choose it only for a game that fails with Wine's. "
                       "Uninstalling the redistributable from Add or Remove Programs puts Wine's back.",
                       "USE MICROSOFT'S", "CANCEL", true, 1))
@@ -819,7 +820,7 @@ bp::GameView NonSteamView(Shell& shell, const Game& game, std::vector<NonSteamAc
     add("EDIT", kNsEdit);
     if (InOrbisDesk() && HomeTilesAvailable()) add(HomeTileMade(game.app) ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", kNsHomeTile);
 #ifdef GOG_STORE
-    if (InOrbisDesk() && orbisdesk::HasModernMsvc(NonSteamRedistSteps(game)))
+    if (InOrbisDesk() && OffersMicrosoftVc(NonSteamRedistSteps(game)))
       add(orbisdesk::MicrosoftVcChosen(NONSTEAM_MICROSOFT_VC, game.ns.id) ? "VISUAL C++: MICROSOFT'S" : "VISUAL C++: WINE'S",
           kNsMicrosoftVc);
 #endif

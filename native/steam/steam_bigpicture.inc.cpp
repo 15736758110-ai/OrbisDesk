@@ -1860,10 +1860,20 @@ enum class NonSteamSeedRoute { kNone, kReady, kError };
 // where the game's plan and results are kept (never in the game's folder).
 #define NONSTEAM_MICROSOFT_VC DATA_DIR "/nonsteam-microsoft-vc.txt"
 constexpr char kNonSteamRedistDir[] = DATA_DIR "/nonsteam-redist";
+// the player's own Visual C++ installers (vc_redist.x64.exe...), for a game that chose Microsoft's and ships none
+constexpr char kSharedRedistDir[] = "/data/orbisdesk/redist";
 std::string NonSteamRedistDir(const Game& game) { return std::string(kNonSteamRedistDir) + "/" + std::to_string(game.ns.id); }
+// The game's own installers, then (when it chose Microsoft's Visual C++) the shared folder's it lacks.
 std::vector<orbisdesk::gog::RedistStep> NonSteamRedists(const Game& game) {
-  return orbisdesk::PlanNonSteamRedists(game.ns.program, orbisdesk::MicrosoftVcChosen(NONSTEAM_MICROSOFT_VC, game.ns.id),
-                                        nullptr);
+  const bool microsoft_vc = orbisdesk::MicrosoftVcChosen(NONSTEAM_MICROSOFT_VC, game.ns.id);
+  auto steps = orbisdesk::PlanNonSteamRedists(game.ns.program, microsoft_vc, nullptr);
+  if (microsoft_vc)
+    for (auto& step : orbisdesk::SharedMsvcRedists(kSharedRedistDir, steps)) steps.push_back(std::move(step));
+  return steps;
+}
+// Whether the page offers the Visual C++ choice: the game or the shared folder has a 2010-2022 installer.
+bool OffersMicrosoftVc(const std::vector<orbisdesk::gog::RedistStep>& steps) {
+  return orbisdesk::HasModernMsvc(steps) || !orbisdesk::SharedMsvcRedists(kSharedRedistDir, {}).empty();
 }
 #endif
 
@@ -1896,13 +1906,25 @@ NonSteamSeedRoute PrepareNonSteamRegistrySeed(const Game& game, orbisdesk::Launc
   const auto steps = orbisdesk::PlanNonSteamRedists(game.ns.program, microsoft_vc, &game_root);
   const std::string redist_dir = NonSteamRedistDir(game);
   auto pending = og::PendingRedists(steps, og::ReadRedistDone(redist_dir), orbisdesk::RegistrySeedPrefixId());
+  // `pending` gets the shared folder's below
   for (const auto& step : steps)
     note("PWSTEAM nonsteam redist id=%s action=%s", step.id.c_str(), step.run ? "run" : ("skip reason=" + step.reason).c_str());
+  const auto done = og::ReadRedistDone(redist_dir);
+  // a game that chose Microsoft's Visual C++ and ships none of its own: the shared folder's
+  const auto shared = microsoft_vc ? orbisdesk::SharedMsvcRedists(kSharedRedistDir, steps) : std::vector<og::RedistStep>{};
+  for (const auto& step : shared) note("PWSTEAM nonsteam redist id=%s action=run shared=1", step.id.c_str());
+  const auto pending_shared = og::PendingRedists(shared, done, orbisdesk::RegistrySeedPrefixId());
   const std::string windows_root = game_root.empty() ? std::string() : orbisdesk::UnixToWindows(game_root);
+  const std::string shared_windows = orbisdesk::UnixToWindows(kSharedRedistDir);
+  std::string plan_text = og::RedistPlanText(pending, windows_root);
+  if (!pending_shared.empty() && !shared_windows.empty()) {
+    const std::string more = og::RedistPlanText(pending_shared, shared_windows);
+    plan_text += more.substr(more.find('\n') + 1);  // its lines, without the header
+  }
+  for (const auto& step : pending_shared) pending.push_back(step);
   if (!pending.empty() &&
-      (windows_root.empty() || (mkdir(kNonSteamRedistDir, 0777) && errno != EEXIST) ||
-       (mkdir(redist_dir.c_str(), 0777) && errno != EEXIST) ||
-       !og::WriteRedistPlan(redist_dir, og::RedistPlanText(pending, windows_root)))) {
+      ((windows_root.empty() && pending.size() > pending_shared.size()) || (mkdir(kNonSteamRedistDir, 0777) && errno != EEXIST) ||
+       (mkdir(redist_dir.c_str(), 0777) && errno != EEXIST) || !og::WriteRedistPlan(redist_dir, plan_text))) {
     note("PWSTEAM nonsteam redist plan=failed errno=%d", errno);
     pending.clear();
   }

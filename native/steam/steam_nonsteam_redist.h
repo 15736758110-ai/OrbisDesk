@@ -39,8 +39,13 @@ std::optional<RedistGuess> ClassifyRedist(const std::string& relative, const Exe
 // what Play does with it. `microsoft_vc`: the page's choice to run Visual C++ 2010-2022 too. `root` gets the game's
 // folder (a console path).
 std::vector<gog::RedistStep> PlanNonSteamRedists(const std::string& program, bool microsoft_vc, std::string* root);
-// Whether `steps` hold a Visual C++ 2010-2022 package (the page offers the choice only then).
+// Whether `steps` hold a Visual C++ 2010-2022 package.
 bool HasModernMsvc(const std::vector<gog::RedistStep>& steps);
+
+// The shared folder's Visual C++ 2010-2022 installers (`shared_dir`, a console path, its files only: the player puts
+// Microsoft's vc_redist.x64.exe there for games that ship none), for a game that chose Microsoft's Visual C++: the
+// IDs `game_steps` don't have, newest per ID, programs relative to `shared_dir`, all to run.
+std::vector<gog::RedistStep> SharedMsvcRedists(const std::string& shared_dir, const std::vector<gog::RedistStep>& game_steps);
 
 // The page's per-game choice, kept in `path` as one id per line (0600).
 bool MicrosoftVcChosen(const std::string& path, std::uint32_t id);
