@@ -287,7 +287,10 @@ CONTROLS → KEY MAPPING gives each button and stick direction a keyboard key or
 
 **The key picker.** X on a row opens it over the list.
 
-- It is a keyboard of 13 columns: ESC and F1–F12; the digits and BACKSPACE; the letters; TAB, DEL, CTRL, ENTER, SHIFT, INS, HOME, ALT, SPACE, PGUP, PGDN, END; and the four arrows.
+- It is a keyboard of 13 columns: ESC and F1–F12; the digits and BACKSPACE; TAB, the letters and DEL; L CTRL and ENTER; L SHIFT and R SHIFT; L ALT, SPACE, R ALT and R CTRL; the punctuation keys `` ` - = [ ]  ; ' , . / `` (US layout) and CAPS; INS, HOME, END, PGUP and PGDN; and the four arrows.
+  - Each modifier is on its side of the keyboard. A map's plain `ctrl`, `shift` or `alt` works with either side and is sent as the left key, so it shows as L CTRL, L SHIFT or L ALT.
+  - A punctuation key can be written in the map by name (`grave`, `minus`, `equals`, `bracket_left`, `bracket_right`, `backslash`, `semicolon`, `quote`, `comma`, `period`, `slash`) or as the character itself (`r1 = ]`); both show as the same key. Caps Lock is `capslock`, and the sided modifiers are `lctrl`, `rctrl`, `lshift`, `rshift`, `lalt` and `ralt`.
+  - CAPS toggles Caps Lock, as the keyboard key does. If a game's map left it on (an odd number of presses), it is turned back off when the game's profile goes, so the desktop does not type in capitals (`PWPAD profile caps lock restored`).
 - Its last two rows are the mouse: MOUSE LEFT, MOUSE RIGHT, MOUSE MIDDLE, WHEEL UP and WHEEL DOWN.
   - A mouse button is held down while the pad button is held, and clicks where the pointer is. For example, TOUCHPAD CLICK = MOUSE LEFT.
   - A wheel target turns the wheel one notch per press.

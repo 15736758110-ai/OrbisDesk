@@ -295,7 +295,10 @@ CONTROLES → MAPEO DE TECLAS le da a cada botón y dirección de stick una tecl
 
 **El selector de teclas.** X sobre una fila lo abre sobre la lista.
 
-- Es un teclado de 13 columnas: ESC y F1–F12; los dígitos y BORRAR; las letras; TAB, SUPR, CTRL, ENTER, MAYÚS, INS, INICIO, ALT, ESPACIO, REPÁG, AVPÁG, FIN; y las cuatro flechas.
+- Es un teclado de 13 columnas: ESC y F1–F12; los dígitos y BORRAR; TAB, las letras y SUPR; L CTRL y ENTER; L SHIFT y R SHIFT; L ALT, ESPACIO, R ALT y R CTRL; las teclas de puntuación `` ` - = [ ]  ; ' , . / `` (distribución de EE. UU.) y CAPS; INS, INICIO, FIN, REPÁG y AVPÁG; y las cuatro flechas.
+  - Cada modificador está de su lado del teclado. Un `ctrl`, `shift` o `alt` sin lado en el mapa sirve para cualquiera de los dos y se envía como la tecla izquierda, así que se ve como L CTRL, L SHIFT o L ALT.
+  - Una tecla de puntuación se puede escribir en el mapa por su nombre (`grave`, `minus`, `equals`, `bracket_left`, `bracket_right`, `backslash`, `semicolon`, `quote`, `comma`, `period`, `slash`) o con el carácter mismo (`r1 = ]`); las dos formas se ven como la misma tecla. Bloq Mayús es `capslock`, y los modificadores con lado son `lctrl`, `rctrl`, `lshift`, `rshift`, `lalt` y `ralt`.
+  - CAPS activa y desactiva Bloq Mayús, igual que la tecla del teclado. Si el mapa de un juego lo dejó activado (un número impar de pulsaciones), se desactiva cuando se va el perfil del juego, para que el escritorio no escriba en mayúsculas (`PWPAD profile caps lock restored`).
 - Sus dos últimas filas son el mouse: CLIC IZQUIERDO, CLIC DERECHO, CLIC CENTRAL, RUEDA ARRIBA y RUEDA ABAJO.
   - Un botón del mouse queda apretado mientras se mantiene el botón del mando, y hace clic donde está la flecha. Por ejemplo, CLIC DEL TOUCHPAD = CLIC IZQUIERDO.
   - Un destino de rueda la gira un paso por pulsación.

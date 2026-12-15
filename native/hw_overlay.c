@@ -2222,7 +2222,7 @@ static const char *const map_labels[LANGS][MAPS]={
                "TOUCHPAD CLICK","SHARE"}};
 /* the key picker, a keyboard of 13 columns: each key's profile name, its label (a string id, or text when -1) and
  * its width in columns; every row fills the 13. The last two rows are the mouse's buttons and wheel */
-enum {PICK_COLS=13,PICK_ROWS=9,PICK_ROW_KEYS=14};
+enum {PICK_COLS=13,PICK_ROWS=11,PICK_ROW_KEYS=14};
 struct pick_key {const char *name,*text;int label,cols;};
 static const struct pick_key pick_rows[PICK_ROWS][PICK_ROW_KEYS]={
     {{"escape","ESC",-1,1},{"f1","F1",-1,1},{"f2","F2",-1,1},{"f3","F3",-1,1},{"f4","F4",-1,1},{"f5","F5",-1,1},
@@ -2232,12 +2232,18 @@ static const struct pick_key pick_rows[PICK_ROWS][PICK_ROW_KEYS]={
      {"8","8",-1,1},{"9","9",-1,1},{"0","0",-1,1},{"backspace",NULL,S_KEY_BACK,3}},
     {{"tab","TAB",-1,1},{"q","Q",-1,1},{"w","W",-1,1},{"e","E",-1,1},{"r","R",-1,1},{"t","T",-1,1},{"y","Y",-1,1},
      {"u","U",-1,1},{"i","I",-1,1},{"o","O",-1,1},{"p","P",-1,1},{"delete",NULL,S_KEY_DELETE,2}},
-    {{"ctrl","CTRL",-1,2},{"a","A",-1,1},{"s","S",-1,1},{"d","D",-1,1},{"f","F",-1,1},{"g","G",-1,1},{"h","H",-1,1},
-     {"j","J",-1,1},{"k","K",-1,1},{"l","L",-1,1},{"enter",NULL,S_KEY_ENTER,2}},
-    {{"shift",NULL,S_KEY_SHIFT,3},{"z","Z",-1,1},{"x","X",-1,1},{"c","C",-1,1},{"v","V",-1,1},{"b","B",-1,1},
-     {"n","N",-1,1},{"m","M",-1,1},{"insert","INS",-1,1},{"home",NULL,S_KEY_HOME,2}},
-    {{"alt","ALT",-1,2},{"space",NULL,S_KEY_SPACE,5},{"pageup",NULL,S_KEY_PGUP,2},{"pagedown",NULL,S_KEY_PGDN,2},
-     {"end",NULL,S_KEY_END,2}},
+    {{"lctrl","L CTRL",-1,2},{"a","A",-1,1},{"s","S",-1,1},{"d","D",-1,1},{"f","F",-1,1},{"g","G",-1,1},
+     {"h","H",-1,1},{"j","J",-1,1},{"k","K",-1,1},{"l","L",-1,1},{"enter",NULL,S_KEY_ENTER,2}},
+    /* each modifier on its side of the keyboard (hw_pad.c profile_vk lshift..rctrl) */
+    {{"lshift","L SHIFT",-1,3},{"z","Z",-1,1},{"x","X",-1,1},{"c","C",-1,1},{"v","V",-1,1},{"b","B",-1,1},
+     {"n","N",-1,1},{"m","M",-1,1},{"rshift","R SHIFT",-1,3}},
+    {{"lalt","L ALT",-1,2},{"space",NULL,S_KEY_SPACE,7},{"ralt","R ALT",-1,2},{"rctrl","R CTRL",-1,2}},
+    /* punctuation (hw_pad.c profile_vk), US layout */
+    {{"grave","`",-1,1},{"minus","-",-1,1},{"equals","=",-1,1},{"bracket_left","[",-1,1},{"bracket_right","]",-1,1},
+     {"backslash","\\",-1,1},{"semicolon",";",-1,1},{"quote","'",-1,1},{"comma",",",-1,1},{"period",".",-1,1},
+     {"slash","/",-1,1},{"capslock","CAPS",-1,2}},
+    {{"insert","INS",-1,2},{"home",NULL,S_KEY_HOME,3},{"end",NULL,S_KEY_END,2},{"pageup",NULL,S_KEY_PGUP,3},
+     {"pagedown",NULL,S_KEY_PGDN,3}},
     {{"up",NULL,S_KEY_UP,3},{"down",NULL,S_KEY_DOWN,3},{"left",NULL,S_KEY_LEFT,3},{"right",NULL,S_KEY_RIGHT,4}},
     /* the mouse: its buttons where the pointer is, and wheel notches (hw_pad.c profile_send) */
     {{"mouse_left",NULL,S_KEY_MOUSE_LEFT,5},{"mouse_right",NULL,S_KEY_MOUSE_RIGHT,4},{"mouse_middle",NULL,S_KEY_MOUSE_MIDDLE,4}},
@@ -2250,6 +2256,15 @@ static int pick_count(int row)
 }
 static const struct pick_key *pick_find(const char *name,int *row,int *index)
 {
+    /* a map's ctrl, shift or alt (either side) is sent as the left one: shown as it */
+    if(!strcasecmp(name,"ctrl")) name="lctrl";
+    else if(!strcasecmp(name,"shift")) name="lshift";
+    else if(!strcasecmp(name,"alt")) name="lalt";
+    /* a punctuation key written as its character (hw_pad.c profile_vk takes both): shown as its picker key */
+    static const char punctuation[]="`-=[]\\;',./";
+    static const char *const punctuation_names[]={"grave","minus","equals","bracket_left","bracket_right","backslash",
+                                                  "semicolon","quote","comma","period","slash"};
+    if(name[0] && !name[1] && strchr(punctuation,name[0])) name=punctuation_names[strchr(punctuation,name[0])-punctuation];
     for(int r=0;r<PICK_ROWS;r++)
         for(int k=0;k<pick_count(r);k++)
             if(!strcasecmp(pick_rows[r][k].name,name)) {if(row) *row=r;if(index) *index=k;return &pick_rows[r][k];}
@@ -4130,7 +4145,7 @@ static void draw_mapper(const struct surface *s)
                 const struct pick_key *key=&pick_rows[r][k];
                 const char *label=key->label>=0?str(key->label):key->text;
                 int kx=left+col*PICK_COL,ky=top+r*PICK_ROW_H,kw=key->cols*PICK_COL-4;
-                int chosen=r==pick_row && k==pick_index,current=!strcasecmp(key->name,map_key[map_row]);
+                int chosen=r==pick_row && k==pick_index,current=pick_find(map_key[map_row],NULL,NULL)==key;  /* ctrl: L CTRL */
                 if(current) fill(s,kx-2,ky-2,kw+4,PICK_KEY_H+4,C_EDGE);
                 fill(s,kx,ky,kw,PICK_KEY_H,chosen?C_KEYSEL:C_KEY);
                 text(s,kx+(kw-text_width(label,2))/2,ky+(PICK_KEY_H-14)/2,label,C_TEXT,2);
