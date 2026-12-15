@@ -58,9 +58,11 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | RENDIMIENTO | LÍMITE FPS: no, 30, 60, auto | deslizador | por programa, `fpslimit.<exe>=` |
 | | GENERAR CUADROS | interruptor | por programa, `framegen.<exe>=on` |
 | | ESTADÍSTICAS: la lectura propia, o la tecla de MangoHud | interruptor, o `MANGOHUD` | no se guarda |
-| GRÁFICOS | RENDERIZADO: DXVK o wined3d, Vulkan u OpenGL | deslizador | por programa de 32 bits, registro de Wine (desde el próximo arranque) |
+| GRÁFICOS | ESTIRAR | interruptor | por programa, `stretch.<exe>=on` |
+| | RENDERIZADO: DXVK o wined3d, Vulkan u OpenGL | deslizador | por programa de 32 bits, registro de Wine (desde el próximo arranque) |
+| | RESOLUCION: 960x540, la del escritorio (predeterminada), 1920x1080, el modo de pantalla con el que arranca el juego ([escalado](SCALING-es.md#resolución)) | deslizador | por programa, `resolution.<exe>=`, próximo arranque |
+| | ESCALADO: nítido (vecino más cercano, como antes), suave (bilineal), FSR, FSR+ ([escalado](SCALING-es.md)) | deslizador | por programa, `scaler.<exe>=` |
 | | VERSIÓN DE DXVK: 2.7.1 (predeterminada), 3.1.1 (experimental), 2.7.1 ASYNC o 3.1.1 ASYNC | desplegable | por programa, `dxvk.<exe>=`, desde el próximo arranque |
-| | ESTIRAR | interruptor | por programa, `stretch.<exe>=on` |
 | CONTROLES | CONTROL: genérico, Xbox 360, Xbox One, DualSense | deslizador | por programa, `pad.<exe>=` |
 | | INTERCAMBIAR STICKS | interruptor | por programa, `swapsticks.<exe>=on` |
 | | INVERTIR A/B Y X/Y | interruptor | por programa, `swapbuttons.<exe>=on` |

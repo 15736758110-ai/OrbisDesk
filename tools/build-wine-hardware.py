@@ -136,6 +136,10 @@ for stage in ('vert','frag'):
 # with FLAT instructions (hw_sink_gpu.c pipeline_init)
 run([vk/'host-tools/bin/glslang','-V','--target-env','vulkan1.1','-DPOOL_ONLY','--vn','screen_frag_pool',
      '-o',shader_dir/'screen_frag_pool.h',sink_gpu_dir/'screen.frag'])
+# ESCALADO: and with the overlay's filters for image layers (bilinear, FSR1 EASU, EASU with RCAS), a pipeline of its own
+# that hw_sink_gpu.c checks for FLAT apart, so nearest keeps the shader above
+run([vk/'host-tools/bin/glslang','-V','--target-env','vulkan1.1','-DFILTERS','--vn','screen_frag_filter',
+     '-o',shader_dir/'screen_frag_filter.h',sink_gpu_dir/'screen.frag'])
 # Frame generation (docs/FRAME_GENERATION.md): its compute passes, precompiled like the sink's shaders (no GLSL
 # compiler at run time); hw_sink_gpu.c includes framegen.inc.c, which includes these headers
 for fg_pass in ('capture','coarse','fine','blend'):

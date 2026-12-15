@@ -98,7 +98,7 @@ extern void pw_hw_pad_profile_reload(const char *exe);  /* 04.36: native/hw_pad.
 #endif
 /* 04.31: the items, grouped in sections (section_items below); EXIT is the rail's last section, drawn at its foot */
 enum {IT_FPS,IT_FRAMEGEN,IT_STATS,IT_RENDER,IT_STRETCH,IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD,IT_LANG,IT_EXIT,
-      IT_STEAM,IT_SHARE,IT_EXECMODE,IT_DLLPRESET,IT_STEAMMODE,IT_SNAP,IT_DXVK,ITEMS};
+      IT_STEAM,IT_SHARE,IT_EXECMODE,IT_DLLPRESET,IT_STEAMMODE,IT_SNAP,IT_DXVK,IT_SCALER,IT_RESOLUTION,ITEMS};
 enum {SEC_PERF,SEC_GRAPHICS,SEC_CONTROLS,SEC_SYSTEM,SEC_STEAM,SEC_EXIT,SECTIONS};
 enum {FOCUS_RAIL,FOCUS_ITEMS,FOCUS_PROFILE};
 enum {NAV_UP=1,NAV_DOWN=2,NAV_LEFT=4,NAV_RIGHT=8};
@@ -126,6 +126,8 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_RENDER_32_ONLY,S_T_RENDER_64,
       S_ENTRY_CURSOR,S_CURSOR_GAME,S_CURSOR_ALWAYS,S_CURSOR_HIDDEN,S_CURSOR_PROGRAM,S_HELP_CURSOR,S_T_CURSOR_NO_PROGRAM,
       S_ENTRY_STRETCH,S_HELP_STRETCH,
+      S_ENTRY_SCALER,S_HELP_SCALER,S_SCALER_NEAREST,S_SCALER_BILINEAR,S_SCALER_FSR,S_SCALER_FSR_SHARP,
+      S_ENTRY_RESOLUTION,S_HELP_RESOLUTION,
       S_ENTRY_RENDER,S_HELP_RENDER,S_RENDER_DXVK_VK,S_RENDER_DXVK_GL,S_RENDER_WINED3D_VK,S_RENDER_WINED3D_GL,
       S_ENTRY_DXVK,S_HELP_DXVK,S_DXVK_DEFAULT,S_DXVK_SAVED,
       S_T_RENDER_SAVED,S_T_RENDER_FAILED,S_T_RENDER_NO_ANSWER,S_T_RENDER_NO_PROGRAM,
@@ -289,6 +291,14 @@ static const char *const strings[LANGS][STRINGS]={
         [S_CURSOR_PROGRAM]="PROGRAMA:",[S_T_CURSOR_NO_PROGRAM]="CURSOR: NINGÚN PROGRAMA ABIERTO",
         [S_ENTRY_STRETCH]="ESTIRAR",
         [S_ENTRY_RENDER]="RENDERIZADO",
+        [S_ENTRY_SCALER]="ESCALADO",
+        [S_HELP_SCALER]="COMO SE ESCALA LA IMAGEN DEL JUEGO A LA PANTALLA. NITIDO: COMO SIEMPRE. SUAVE: BILINEAL. "
+                        "FSR: FSR 1 DE AMD, BORDES LIMPIOS. FSR+: Y MAS NITIDEZ. CONVIENE CON EL JUEGO EN 1280X720 O MENOS.",
+        [S_SCALER_NEAREST]="NITIDO",[S_SCALER_BILINEAR]="SUAVE",[S_SCALER_FSR]="FSR",[S_SCALER_FSR_SHARP]="FSR+",
+        [S_ENTRY_RESOLUTION]="RESOLUCION",
+        [S_HELP_RESOLUTION]="EL MODO DE PANTALLA CON EL QUE ARRANCA EL JUEGO. EL DEL MEDIO ES EL DEL ESCRITORIO, EL DE SIEMPRE. 960X540: MAS FPS, "
+                            "AGRANDADO CON ESCALADO (FSR). 1920X1080: MAS DETALLE, ACHICADO A LA PANTALLA. "
+                            "AL PROXIMO INICIO; SI EL JUEGO ELIGE OTRA EN SUS OPCIONES, MANDA LA DEL JUEGO.",
         [S_ENTRY_DXVK]="VERSION DE DXVK",
         [S_HELP_DXVK]="LAS ALTERNATIVAS PASAN EL JUEGO A MODO EXCLUSIVO; 2.7.1 VUELVE AL MODO QUE TENÍA.",
         [S_DXVK_DEFAULT]="2.7.1 (PREDETERMINADA)",[S_DXVK_SAVED]="DXVK: GUARDADO PARA EL PROXIMO ARRANQUE",
@@ -485,6 +495,14 @@ static const char *const strings[LANGS][STRINGS]={
         [S_CURSOR_PROGRAM]="PROGRAM:",[S_T_CURSOR_NO_PROGRAM]="CURSOR: NO PROGRAM OPEN",
         [S_ENTRY_STRETCH]="STRETCH",
         [S_ENTRY_RENDER]="RENDERER",
+        [S_ENTRY_SCALER]="SCALING",
+        [S_HELP_SCALER]="HOW THE GAME'S PICTURE IS SCALED TO THE SCREEN. SHARP: AS ALWAYS. SMOOTH: BILINEAR. "
+                        "FSR: AMD FSR 1, CLEAN EDGES. FSR+: PLUS SHARPENING. BEST WITH THE GAME AT 1280X720 OR LESS.",
+        [S_SCALER_NEAREST]="SHARP",[S_SCALER_BILINEAR]="SMOOTH",[S_SCALER_FSR]="FSR",[S_SCALER_FSR_SHARP]="FSR+",
+        [S_ENTRY_RESOLUTION]="RESOLUTION",
+        [S_HELP_RESOLUTION]="THE DISPLAY MODE THE GAME STARTS AT. THE MIDDLE ONE IS THE DESKTOP'S, AS ALWAYS. 960X540: MORE FPS, "
+                            "ENLARGED WITH SCALING (FSR). 1920X1080: MORE DETAIL, SHRUNK TO THE SCREEN. "
+                            "AT NEXT START; IF THE GAME PICKS ANOTHER IN ITS OPTIONS, THE GAME'S WINS.",
         [S_ENTRY_DXVK]="DXVK VERSION",
         [S_HELP_DXVK]="THE ALTERNATES SWITCH THE GAME TO EXCLUSIVE MODE; 2.7.1 RESTORES ITS MODE.",
         [S_DXVK_DEFAULT]="2.7.1 (DEFAULT)",[S_DXVK_SAVED]="DXVK: SAVED FOR NEXT START",
@@ -575,7 +593,7 @@ static const struct {int name,help,kind;} item_info[ITEMS]={
     [IT_DXVK]={S_ENTRY_DXVK,S_HELP_DXVK,KIND_ACTION},
     [IT_SWAPSTICKS]={S_SWAPSTICKS,S_HELP_SWAPSTICKS,KIND_TOGGLE},
     [IT_SWAPBUTTONS]={S_SWAPBUTTONS,S_HELP_SWAPBUTTONS,KIND_TOGGLE},
-    [IT_STRETCH]={S_ENTRY_STRETCH,S_HELP_STRETCH,KIND_TOGGLE},[IT_CONTROL]={S_ENTRY_CONTROL,S_HELP_CONTROL,KIND_CHOICE},
+    [IT_STRETCH]={S_ENTRY_STRETCH,S_HELP_STRETCH,KIND_TOGGLE},[IT_SCALER]={S_ENTRY_SCALER,S_HELP_SCALER,KIND_CHOICE},[IT_RESOLUTION]={S_ENTRY_RESOLUTION,S_HELP_RESOLUTION,KIND_CHOICE},[IT_CONTROL]={S_ENTRY_CONTROL,S_HELP_CONTROL,KIND_CHOICE},
     [IT_KEYMAP]={S_ITEM_KEYMAP,S_HELP_KEYMAP,KIND_ACTION},  /* 04.36 */
     [IT_MOUSE]={S_ENTRY_MOUSE,S_HELP_MOUSE,KIND_TOGGLE},[IT_CURSOR]={S_ENTRY_CURSOR,S_HELP_CURSOR,KIND_CHOICE},
     [IT_KEYBOARD]={S_ENTRY_KEYBOARD,S_HELP_KEYBOARD,KIND_ACTION},[IT_LANG]={S_ITEM_LANG,S_HELP_CONFIG,KIND_CHOICE},
@@ -588,7 +606,7 @@ static const struct {int name,help,kind;} item_info[ITEMS]={
  * the program they are saved for at their top */
 enum {SECTION_ITEMS=7};
 static const int section_items[SECTIONS][SECTION_ITEMS]={
-    [SEC_PERF]={IT_FPS,IT_FRAMEGEN,IT_STATS,-1,-1,-1,-1},[SEC_GRAPHICS]={IT_RENDER,IT_DXVK,IT_STRETCH,-1,-1,-1,-1},
+    [SEC_PERF]={IT_FPS,IT_FRAMEGEN,IT_STATS,-1,-1,-1,-1},[SEC_GRAPHICS]={IT_STRETCH,IT_RENDER,IT_RESOLUTION,IT_SCALER,IT_DXVK,-1,-1},
     [SEC_CONTROLS]={IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD},
     [SEC_SYSTEM]={IT_EXECMODE,IT_DLLPRESET,IT_SNAP,IT_SHARE,IT_LANG,-1,-1},
     [SEC_STEAM]={IT_STEAMMODE,IT_STEAM,-1,-1,-1,-1,-1},  /* 05.86: STEAM BIG PICTURE only here, not in EXIT */
@@ -647,6 +665,18 @@ enum {CURSOR_GAME,CURSOR_ALWAYS,CURSOR_HIDDEN,CURSOR_MODES};
 enum {PROGRAMS=8,CURSOR_SAVED=64};
 static const char *const cursor_words[CURSOR_MODES]={"game","always","hidden"};
 static const int cursor_names[CURSOR_MODES]={S_CURSOR_GAME,S_CURSOR_ALWAYS,S_CURSOR_HIDDEN};
+/* ESCALADO: how the sink's GPU path scales a program's Vulkan picture (native/hw_sink_gpu/screen.frag FILTERS);
+ * "scaler.<exe>=bilinear|fsr|fsrsharp" in overlay.ini, nearest writes no line */
+enum {SCALER_NEAREST,SCALER_BILINEAR,SCALER_FSR,SCALER_FSR_SHARP,SCALERS};
+static const char *const scaler_words[SCALERS]={"nearest","bilinear","fsr","fsrsharp"};
+static const int scaler_names[SCALERS]={S_SCALER_NEAREST,S_SCALER_BILINEAR,S_SCALER_FSR,S_SCALER_FSR_SHARP};
+/* RESOLUCION: the display mode the program's guest starts at (tools/build-guest-hw.py, ps4_guest_set_resolution);
+ * "resolution.<exe>=960x540|1920x1080" in overlay.ini, current (the mode left as it is) writes no line */
+/* 06.42: shown in size order, the desktop's (CURRENT, the default) in the middle; saved by word, so the order is free */
+enum {RESOLUTION_LOWER,RESOLUTION_CURRENT,RESOLUTION_1080,RESOLUTIONS};
+static const char *const resolution_words[RESOLUTIONS]={"960x540","current","1920x1080"};
+/* the desktop's size, shown on CURRENT: the output pw_hw_overlay_draw is given (the sink's, which the desktop fills) */
+static unsigned desktop_w=1280,desktop_h=720;
 static char programs[PROGRAMS][64];  /* the most recent last */
 static int program_count;
 /* Steam refuses to move an installed game while one of its launch entries is live. */
@@ -680,12 +710,15 @@ static void reset_choices(void);
 
 /* overlay.ini: cursor, stretch, fpslimit, framegen; 04.26: pad (a TYPE_, -1 without a line) */
 /* dxvkmode: the execution mode the game had before DXVK 3.1.1 switched it to exclusive, -1 none */
-static struct {char name[64];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse,dxvk,dxvkmode;} cursor_saved[CURSOR_SAVED];
+static struct {char name[64];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse,dxvk,dxvkmode,scaler,resolution;} cursor_saved[CURSOR_SAVED];
 static unsigned input_options; /* atomically published; no file reads in pad polling */
 static volatile int stretch_on;      /* W266: read by the sink without the lock */
+static volatile int scaler_on;       /* ESCALADO: SCALER_* for the program in front, read by the sink without the lock */
 static int cursor_saved_count;
 static volatile int cursor_mode;     /* read by the sink without the lock */
 static int cursor_choice;
+static int scaler_choice;  /* ESCALADO: the pending choice */
+static int resolution_choice;  /* RESOLUCION: the pending choice */
 static int dxvk_choice;
 /* W303 06.36: 0 is the default runtime; the others run in exclusive mode (platform/ps4/pw_dxvk_root.inc.c) */
 enum {DXVK_VERSIONS=4};
@@ -757,7 +790,7 @@ static int cursor_slot(const char *name,int add)
     if(!add || cursor_saved_count==CURSOR_SAVED) return -1;
     snprintf(cursor_saved[cursor_saved_count].name,sizeof(cursor_saved[0].name),"%s",name);
     cursor_saved[cursor_saved_count].mode=CURSOR_GAME;
-    cursor_saved[cursor_saved_count].stretch=0;
+    cursor_saved[cursor_saved_count].stretch=0;cursor_saved[cursor_saved_count].scaler=SCALER_NEAREST;cursor_saved[cursor_saved_count].resolution=RESOLUTION_CURRENT;
     cursor_saved[cursor_saved_count].fps=FPS_DEFAULT;cursor_saved[cursor_saved_count].fg=0;
     cursor_saved[cursor_saved_count].pad=-1;
     cursor_saved[cursor_saved_count].swapsticks=cursor_saved[cursor_saved_count].swapbuttons=0;
@@ -816,6 +849,22 @@ static void read_config(void)
             *eq=0;
             if((strcmp(eq+1,"on") && strcmp(eq+1,"off")) || (slot=cursor_slot(line+12,1))<0) continue;
             cursor_saved[slot].rsmouse=!strcmp(eq+1,"on");
+            continue;
+        }
+        if(!strncmp(line,"scaler.",7) && (eq=strrchr(line,'=')) && eq>line+7) {  /* ESCALADO */
+            int value=-1;
+            *eq=0;
+            for(int m=0;m<SCALERS;m++) if(!strcmp(eq+1,scaler_words[m])) value=m;
+            if(value<0 || (slot=cursor_slot(line+7,1))<0) {fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);continue;}
+            cursor_saved[slot].scaler=value;
+            continue;
+        }
+        if(!strncmp(line,"resolution.",11) && (eq=strrchr(line,'=')) && eq>line+11) {  /* RESOLUCION */
+            int value=-1;
+            *eq=0;
+            for(int m=0;m<RESOLUTIONS;m++) if(!strcmp(eq+1,resolution_words[m])) value=m;
+            if(value<0 || (slot=cursor_slot(line+11,1))<0) {fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);continue;}
+            cursor_saved[slot].resolution=value;
             continue;
         }
         if(!strncmp(line,"stretch.",8) && (eq=strrchr(line,'=')) && eq>line+8) {  /* W266 */
@@ -880,6 +929,10 @@ static int write_config(int new_lang)
         if(ok && cursor_saved[i].dxvk && cursor_saved[i].dxvkmode>=0)
             ok=fprintf(file,"dxvkmode.%s=%d\n",cursor_saved[i].name,cursor_saved[i].dxvkmode)>0;
         if(ok && cursor_saved[i].stretch) ok=fprintf(file,"stretch.%s=on\n",cursor_saved[i].name)>0;  /* W266 */
+        if(ok && cursor_saved[i].scaler>SCALER_NEAREST && cursor_saved[i].scaler<SCALERS)  /* ESCALADO */
+            ok=fprintf(file,"scaler.%s=%s\n",cursor_saved[i].name,scaler_words[cursor_saved[i].scaler])>0;
+        if(ok && cursor_saved[i].resolution!=RESOLUTION_CURRENT && cursor_saved[i].resolution>=0 && cursor_saved[i].resolution<RESOLUTIONS)  /* RESOLUCION */
+            ok=fprintf(file,"resolution.%s=%s\n",cursor_saved[i].name,resolution_words[cursor_saved[i].resolution])>0;
         if(ok && cursor_saved[i].swapsticks) ok=fprintf(file,"swapsticks.%s=on\n",cursor_saved[i].name)>0;
         if(ok && cursor_saved[i].swapbuttons) ok=fprintf(file,"swapbuttons.%s=on\n",cursor_saved[i].name)>0;
         if(ok && cursor_saved[i].rsmouse) ok=fprintf(file,"rstickmouse.%s=on\n",cursor_saved[i].name)>0;
@@ -1010,6 +1063,7 @@ static int cursor_apply(const char *why)
     const char *name=program_count?programs[program_count-1]:"";
     int slot=name[0]?cursor_slot(name,0):-1,mode=slot>=0?cursor_saved[slot].mode:CURSOR_GAME;
     int stretch=slot>=0 && cursor_saved[slot].stretch;  /* W266 */
+    int scaler=slot>=0?cursor_saved[slot].scaler:SCALER_NEAREST;  /* ESCALADO */
     /* 04.18: a program with no choice saved runs at 30; the desktop (no program) is not limited */
     int fps=slot>=0?cursor_saved[slot].fps:name[0]?FPS_DEFAULT:0;
     int fg=slot>=0 && cursor_saved[slot].fg;  /* stage 5 */
@@ -1034,6 +1088,10 @@ static int cursor_apply(const char *why)
         fprintf(stderr,"PWOVERLAY fpslimit=%s program=%s why=%s\n",fps_words[fps_index(fps)],name[0]?name:"-",why);
         fps_limit=fps;if(view==VIEW_CLOSED) fps_choice=fps_index(fps);
     }
+    if(scaler!=scaler_on) {
+        fprintf(stderr,"PWOVERLAY scaler=%s program=%s why=%s\n",scaler_words[scaler],name[0]?name:"-",why);
+        scaler_on=scaler;
+    }
     if(mode==cursor_mode && stretch==stretch_on && !strcmp(name,cursor_program)) return 0;
     snprintf(cursor_program,sizeof(cursor_program),"%s",name);
     cursor_mode=mode;if(view==VIEW_CLOSED) cursor_choice=mode;stretch_on=stretch;
@@ -1052,12 +1110,14 @@ static int profile_live(void)
 static int profile_value_of(const char *exe,int field)
 {
     int slot=cursor_slot(exe,0);
-    if(slot<0) return field==IT_FPS?FPS_DEFAULT:field==IT_CONTROL?profile_default_pad:0;
+    if(slot<0) return field==IT_FPS?FPS_DEFAULT:field==IT_CONTROL?profile_default_pad:field==IT_RESOLUTION?RESOLUTION_CURRENT:0;
     switch(field) {
     case IT_FPS:return cursor_saved[slot].fps;
     case IT_FRAMEGEN:return cursor_saved[slot].fg;
     case IT_CURSOR:return cursor_saved[slot].mode;
     case IT_STRETCH:return cursor_saved[slot].stretch;
+    case IT_SCALER:return cursor_saved[slot].scaler;
+    case IT_RESOLUTION:return cursor_saved[slot].resolution;
     case IT_DXVK:return cursor_saved[slot].dxvk;
     case IT_SWAPSTICKS:return cursor_saved[slot].swapsticks;
     case IT_SWAPBUTTONS:return cursor_saved[slot].swapbuttons;
@@ -1080,6 +1140,8 @@ static int profile_store(int field,int value)
     case IT_FRAMEGEN:cursor_saved[slot].fg=value;break;
     case IT_CURSOR:cursor_saved[slot].mode=value;break;
     case IT_STRETCH:cursor_saved[slot].stretch=value;break;
+    case IT_SCALER:cursor_saved[slot].scaler=value;break;
+    case IT_RESOLUTION:cursor_saved[slot].resolution=value;break;
     case IT_DXVK:cursor_saved[slot].dxvk=value;break;
     case IT_SWAPSTICKS:cursor_saved[slot].swapsticks=value;break;
     case IT_SWAPBUTTONS:cursor_saved[slot].swapbuttons=value;break;
@@ -1245,6 +1307,9 @@ static void cursor_choose(void)
 /* W266: the sink, on each frame: 1 when the picture fills the whole output */
 int pw_hw_overlay_stretch(void);
 int pw_hw_overlay_stretch(void) {return stretch_on;}
+/* ESCALADO: the sink, on each GPU frame: SCALER_* for the program in front */
+int pw_hw_overlay_scaler(void);
+int pw_hw_overlay_scaler(void) {return scaler_on;}
 /* lock held: X on ESTIRAR turns it on or off for the last program opened and saves it; with the desktop in front
  * (desktop_front, as Estadisticas) or no program it does nothing, only logged */
 static void stretch_toggle(void)
@@ -2972,7 +3037,7 @@ static void close_overlay(void)
 /* 04.31, lock held: every choice back to the value in effect (a choice is only saved with X) */
 static void reset_choices(void)
 {
-    type_choice=profile_value(IT_CONTROL);lang_choice=lang;cursor_choice=profile_value(IT_CURSOR);
+    type_choice=profile_value(IT_CONTROL);lang_choice=lang;cursor_choice=profile_value(IT_CURSOR);scaler_choice=profile_value(IT_SCALER);resolution_choice=profile_value(IT_RESOLUTION);
     render_choice=render_saved>=0?render_saved:0;fps_choice=fps_index(profile_value(IT_FPS));
     wine_mode_choice=wine_mode>=0?wine_mode:0;
     steam_tab_refresh();
@@ -2987,6 +3052,8 @@ static int *choice_of(int it,int *count,int *current)
     case IT_RENDER: *count=RENDERS;*current=render_saved;return &render_choice;
     case IT_CONTROL: *count=TYPES;*current=profile_value(IT_CONTROL);return &type_choice;
     case IT_CURSOR: *count=CURSOR_MODES;*current=profile_value(IT_CURSOR);return &cursor_choice;
+    case IT_SCALER: *count=SCALERS;*current=profile_value(IT_SCALER);return &scaler_choice;
+    case IT_RESOLUTION: *count=RESOLUTIONS;*current=profile_value(IT_RESOLUTION);return &resolution_choice;
     case IT_LANG: *count=LANGS;*current=lang;return &lang_choice;
     case IT_EXECMODE: *count=EXEC_MODES;*current=wine_mode;return &wine_mode_choice;
     case IT_STEAMMODE: *count=STEAM_MODES;*current=steam_tab.app?steam_mode_shown():-1;return &steam_mode_choice;
@@ -3064,6 +3131,11 @@ static int panel_input(uint32_t pressed,uint32_t nav)
     case IT_KEYMAP: map_open();break;  /* 04.36 */
     case IT_SHARE: share_open();break;
     case IT_CURSOR: cursor_choose();break;
+    case IT_SCALER: profile_store(IT_SCALER,scaler_choice);break;
+    case IT_RESOLUTION:  /* RESOLUCION: the guest reads it when the program next starts */
+        if(profile_store(IT_RESOLUTION,resolution_choice))
+            fprintf(stderr,"PWOVERLAY resolution=%s saved for next start\n",resolution_words[resolution_choice]);
+        break;
     case IT_STRETCH: stretch_toggle();break;
     case IT_SWAPSTICKS: case IT_SWAPBUTTONS: case IT_MOUSE: profile_store(it,!profile_value(it));break;
     case IT_SNAP:  /* #215: the next dialog that opens reads it */
@@ -3505,9 +3577,9 @@ static void slider(const struct surface *s,int x,int w,int y,const char *const *
     fill(s,x,y-1,w,3,C_TRACK);
     if(knob_x>=0) fill(s,x,y-1,knob_x-x,3,C_EDGE);
     for(int i=0;i<count;i++) {
-        int tx=x+cell*i+cell/2,tw=text_width(names[i],2);
+        int tx=x+cell*i+cell/2,size=text_width(names[i],2)>cell-6?1:2,tw=text_width(names[i],size);  /* a long name, smaller */
         fill(s,tx-1,y-6,3,13,i<=pending?C_EDGE:C_TRACK);
-        text(s,tx-tw/2,y+14,names[i],i==current?C_EDGE:i==pending?C_TEXT:C_DIM,2);
+        text(s,tx-tw/2,y+14,names[i],i==current?C_EDGE:i==pending?C_TEXT:C_DIM,size);
     }
     if(knob_x>=0) {pill(s,knob_x-8,y-8,16,16,C_TEXT);}
 }
@@ -3519,6 +3591,12 @@ static void choice_names(int it,const char **names)
     case IT_RENDER: for(int r=0;r<RENDERS;r++) names[r]=render_short[r];break;
     case IT_CONTROL: names[0]=type_name(TYPE_GENERIC);names[1]="360";names[2]="ONE";names[3]=type_name(TYPE_DUALSENSE);break;
     case IT_CURSOR: for(int m=0;m<CURSOR_MODES;m++) names[m]=str(cursor_names[m]);break;
+    case IT_SCALER: for(int m=0;m<SCALERS;m++) names[m]=str(scaler_names[m]);break;
+    case IT_RESOLUTION: {  /* 06.42: 960X540, the desktop's size (CURRENT) in the middle, 1920X1080 */
+        static char current[48];
+        snprintf(current,sizeof(current),"%uX%u",desktop_w,desktop_h);
+        names[RESOLUTION_LOWER]="960X540";names[RESOLUTION_CURRENT]=current;names[RESOLUTION_1080]="1920X1080";break;
+    }
     case IT_LANG: for(int l=0;l<LANGS;l++) names[l]=lang_names[l];break;
     case IT_EXECMODE: for(int m=0;m<EXEC_MODES;m++) names[m]=str(exec_short[m]);break;
     case IT_STEAMMODE: for(int m=0;m<STEAM_MODES;m++) names[m]=steam_mode_short[m];break;
@@ -3664,8 +3742,8 @@ static void draw_panel(const struct surface *s,int alone,int hud)
     {
         int it=section_items[section][in_items && item<count?item:0];
         int wine=it==IT_EXECMODE || it==IT_DLLPRESET;
-        int scoped=wine || it==IT_FPS || it==IT_FRAMEGEN || it==IT_RENDER || it==IT_STRETCH || it==IT_CONTROL || it==IT_KEYMAP || it==IT_CURSOR || it==IT_SWAPSTICKS || it==IT_SWAPBUTTONS || it==IT_MOUSE;
-        const char *scope=it==IT_STEAMMODE?str(S_STEAM_SCOPE):it==IT_SNAP?str(S_SCOPE_ALL):scoped?str(wine || it==IT_RENDER || !profile_live()?S_PROFILE_NEXT:S_PROFILE_NOW):
+        int scoped=wine || it==IT_FPS || it==IT_FRAMEGEN || it==IT_RENDER || it==IT_STRETCH || it==IT_SCALER || it==IT_RESOLUTION || it==IT_CONTROL || it==IT_KEYMAP || it==IT_CURSOR || it==IT_SWAPSTICKS || it==IT_SWAPBUTTONS || it==IT_MOUSE;
+        const char *scope=it==IT_STEAMMODE?str(S_STEAM_SCOPE):it==IT_SNAP?str(S_SCOPE_ALL):scoped?str(wine || it==IT_RENDER || it==IT_RESOLUTION || !profile_live()?S_PROFILE_NEXT:S_PROFILE_NOW):
             str(it==IT_SHARE?S_SHARE_SCOPE:S_PROFILE_SESSION);  /* SHARE SETTINGS reads the selected profile */
         text(s,x0+16,foot+10,scope,C_EDGE,1);
         if(!scoped && it!=IT_SHARE && it!=IT_STEAMMODE && it!=IT_SNAP && cursor_program[0]) text(s,x0+16,foot+23,cursor_program,C_DIM,1);
@@ -4299,6 +4377,7 @@ void pw_hw_overlay_draw(uint32_t *pixels,unsigned pitch,unsigned width,unsigned 
     struct surface s={pixels,pitch,(int)width,(int)height};
     char message[48];
     pthread_mutex_lock(&lock);
+    desktop_w=width;desktop_h=height;  /* RESOLUCION's CURRENT label */
     int shown_view=view,stats=stats_on,toast_on=toast_until_us!=0;
     if(toast_on) snprintf(message,sizeof(message),"%s",toast);
     if(stats) {  /* the frametime graph's sample: this output frame's interval, under a second */

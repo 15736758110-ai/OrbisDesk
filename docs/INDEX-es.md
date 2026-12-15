@@ -244,6 +244,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [RELEASE_TRACES-es.md](RELEASE_TRACES-es.md) — Trazas en release: un solo interruptor para el alpha-1
 - [RELEASE_UPDATES-es.md](RELEASE_UPDATES-es.md) — Actualizaciones de OrbisDesk
 - [RUNTIME_SIZE-es.md](RUNTIME_SIZE-es.md) — Tamaño del runtime
+- [SCALING-es.md](SCALING-es.md) — Escalado (experimental)
 - [SEAMONKEY_DESCRIPTORS-es.md](SEAMONKEY_DESCRIPTORS-es.md) — SeaMonkey y los descriptores de archivo del título
 - [SEAMONKEY_FILE_LOCKS-es.md](SEAMONKEY_FILE_LOCKS-es.md) — SeaMonkey, SQLite y los bloqueos de rangos de bytes
 - [SEAMONKEY_FLEXIBLE_MEMORY-es.md](SEAMONKEY_FLEXIBLE_MEMORY-es.md) — SeaMonkey y la memoria flexible

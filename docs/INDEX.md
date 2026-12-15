@@ -244,6 +244,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [RELEASE_TRACES.md](RELEASE_TRACES.md) — Release traces: one switch for alpha-1
 - [RELEASE_UPDATES.md](RELEASE_UPDATES.md) — OrbisDesk release updates
 - [RUNTIME_SIZE.md](RUNTIME_SIZE.md) — Runtime size
+- [SCALING.md](SCALING.md) — Scaling (experimental)
 - [SEAMONKEY_DESCRIPTORS.md](SEAMONKEY_DESCRIPTORS.md) — SeaMonkey and the title's file descriptors
 - [SEAMONKEY_FILE_LOCKS.md](SEAMONKEY_FILE_LOCKS.md) — SeaMonkey, SQLite and byte-range file locks
 - [SEAMONKEY_FLEXIBLE_MEMORY.md](SEAMONKEY_FLEXIBLE_MEMORY.md) — SeaMonkey and the flexible memory pool

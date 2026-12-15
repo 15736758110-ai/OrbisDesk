@@ -5012,7 +5012,9 @@ static void ps4_guest_note_mode( struct ps4_guest *guest )
     DEVMODEW mode = {.dmSize = sizeof(mode)};
 
     guest->serial = InterlockedIncrement( &ps4_guest_serial );
-    if (!settings || !settings( NULL, PS4_ENUM_CURRENT_SETTINGS, &mode )) return;
+    /* 06.49: the mode last set first, as ps4_guest_restore_mode reads it */
+    if (settings && settings( NULL, 0x504d5354, &mode ) && mode.dmPelsWidth && mode.dmPelsHeight) {}
+    else if (!settings || !settings( NULL, PS4_ENUM_CURRENT_SETTINGS, &mode )) return;
     guest->mode_width = mode.dmPelsWidth;
     guest->mode_height = mode.dmPelsHeight;
 }
@@ -5030,7 +5032,11 @@ static void ps4_guest_restore_mode( struct ps4_guest *guest )
     LONG ret;
     UINT i;
 
-    if (!guest->mode_width || !settings || !change || !settings( NULL, PS4_ENUM_CURRENT_SETTINGS, &now )) return;
+    if (!guest->mode_width) return;
+    /* 06.49: the mode last set (win32u's private index, tools/build-win32u-ps4.py); ENUM_CURRENT_SETTINGS becomes the
+     * screen's 1280x720 again after a display cache refresh while a game's mode holds (06.48 run-0090/0091) */
+    if (settings && change && settings( NULL, 0x504d5354, &now ) && now.dmPelsWidth && now.dmPelsHeight) {}
+    else if (!settings || !change || !settings( NULL, PS4_ENUM_CURRENT_SETTINGS, &now )) return;
     if (now.dmPelsWidth == guest->mode_width && now.dmPelsHeight == guest->mode_height) return;
     if (!GetModuleFileNameW( guest->module, path, ARRAY_SIZE(path) )) path[0] = 0;
     /* W303 run-0206: WFM started while Prince of Persia had 800x600 set and, ending after it, set 800x600 back on
@@ -5044,10 +5050,23 @@ static void ps4_guest_restore_mode( struct ps4_guest *guest )
              desktop.dmPelsHeight );
         return;
     }
-    RtlAcquireSRWLockShared( &ps4_live_lock );
+    /* 06.48 (06.47 run-0085: Skyrim at 1920x1080 ended with status 53 and started steam-open.exe, which ran when Skyrim
+     * ended, kept the mode, then ended noting 1920x1080 as its own: the desktop stayed at 1080). The newer guest that
+     * keeps the mode takes over setting the desktop's back when it ends, if it started at the mode now set (after
+     * the change); its own end, or a newer one's, then restores it. */
+    RtlAcquireSRWLockExclusive( &ps4_live_lock );
     for (i = 0; i < ps4_live_count && !newer; i++)
         if (ps4_live_guests[i] != guest && ps4_live_guests[i]->serial > guest->serial) newer = ps4_live_guests[i];
-    RtlReleaseSRWLockShared( &ps4_live_lock );
+    if (newer && newer->mode_width == now.dmPelsWidth && newer->mode_height == now.dmPelsHeight)
+    {
+        newer->mode_width = guest->mode_width;
+        newer->mode_height = guest->mode_height;
+        ERR( "PWSINK mode kept guest=%s %lux%lu: a newer guest (module %p) runs, it sets %lux%lu back when it ends\\n",
+             debugstr_w(path), now.dmPelsWidth, now.dmPelsHeight, newer->module, guest->mode_width, guest->mode_height );
+        newer = (struct ps4_guest *)1;
+    }
+    RtlReleaseSRWLockExclusive( &ps4_live_lock );
+    if (newer == (struct ps4_guest *)1) return;
     if (newer)
     {
         ERR( "PWSINK mode kept guest=%s %lux%lu: a newer guest (module %p) runs\\n", debugstr_w(path), now.dmPelsWidth,
@@ -5070,6 +5089,70 @@ revise('kernelbase','process','''    ps4_guest_close_files( guest );  /* W206 */
     ps4_guest_restore_mode( guest ); /* W248 */''','Restore the mode when a guest ends (W248).')
 revise('kernelbase','process','''    guest->exit_process = ps4_guest_exit_process;''','''    guest->exit_process = ps4_guest_exit_process;
     ps4_guest_note_mode( guest );  /* W248 */''','Note the mode when a guest starts (W248).')
+
+# RESOLUCION (overlay, native/hw_overlay.c): "resolution.<exe>=<w>x<h>" in C:\orbis\overlay.ini sets that display mode
+# when the guest starts, after W248 noted the desktop's; ps4_guest_restore_mode sets the desktop's back when it ends.
+# A game that sets a mode of its own later still does (its own setting wins). Both worlds (same kernelbase overlay).
+revise('kernelbase','process','''static void ps4_guest_unload( struct ps4_guest *guest )
+{''','''/* RESOLUCION: the overlay's display mode for this program, 0 without a line (the mode is left as it is) */
+static void ps4_guest_set_resolution( struct ps4_guest *guest, const WCHAR *app_name )
+{
+    HMODULE user32 = GetModuleHandleW( L"user32.dll" );
+    LONG (WINAPI *change)( const WCHAR *, DEVMODEW *, HWND, DWORD, void * ) =
+        user32 ? (void *)GetProcAddress( user32, "ChangeDisplaySettingsExW" ) : NULL;
+    const WCHAR *base = wcsrchr( app_name, '\\\\' );
+    static char data[65537];  /* guests start one at a time (ps4_guest_loading) */
+    char key[96];
+    DWORD got = 0, width = 0, height = 0;
+    DEVMODEW mode = {.dmSize = sizeof(mode)};
+    HANDLE file;
+    char *line, *next;
+    int key_len, i;
+    LONG ret;
+
+    if (!change || !guest->mode_width) return;
+    base = base ? base + 1 : app_name;
+    memcpy( key, "resolution.", 11 );
+    key_len = WideCharToMultiByte( CP_UTF8, 0, base, -1, key + 11, sizeof(key) - 13, NULL, NULL );
+    if (key_len <= 1) return;
+    key_len += 10;  /* "resolution." plus the name, without its terminator */
+    key[key_len++] = '=';
+    file = CreateFileW( L"C:\\\\orbis\\\\overlay.ini", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        NULL, OPEN_EXISTING, 0, NULL );
+    if (file == INVALID_HANDLE_VALUE) return;
+    if (!ReadFile( file, data, sizeof(data) - 1, &got, NULL )) got = 0;
+    CloseHandle( file );
+    data[got] = 0;
+    for (line = data; line && *line && !width; line = next)
+    {
+        if ((next = strchr( line, '\\n' ))) *next++ = 0;
+        for (i = 0; i < key_len && line[i]; i++)
+        {
+            char a = line[i], b = key[i];
+            if (a >= 'A' && a <= 'Z') a += 32;
+            if (b >= 'A' && b <= 'Z') b += 32;
+            if (a != b) break;
+        }
+        if (i != key_len) continue;
+        for (line += key_len; *line >= '0' && *line <= '9' && width < 100000; line++) width = width * 10 + (*line - '0');
+        if (*line++ != 'x') { width = 0; continue; }
+        for (; *line >= '0' && *line <= '9' && height < 100000; line++) height = height * 10 + (*line - '0');
+        if (width < 320 || width > 1920 || height < 240 || height > 1080) width = height = 0;
+    }
+    if (!width) return;
+    if (width == guest->mode_width && height == guest->mode_height) return;
+    mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+    mode.dmPelsWidth = width;
+    mode.dmPelsHeight = height;
+    ret = change( NULL, &mode, NULL, 0, NULL );
+    ERR( "PWSINK mode resolution guest=%s %lux%lu -> %lux%lu result=%ld\\n", debugstr_w(app_name), guest->mode_width,
+         guest->mode_height, width, height, ret );
+}
+
+static void ps4_guest_unload( struct ps4_guest *guest )
+{''','The overlay RESOLUCION sets the display mode a guest starts at.')
+revise('kernelbase','process','''    ps4_guest_note_mode( guest );  /* W248 */''','''    ps4_guest_note_mode( guest );  /* W248 */
+    ps4_guest_set_resolution( guest, app_name );  /* RESOLUCION */''','The overlay RESOLUCION sets the display mode a guest starts at.')
 
 # W252 (W251: Vice City died silently after its first movie): each 32-bit thread of explorer's world logs its end
 # (this i386 ntdll loads only there).

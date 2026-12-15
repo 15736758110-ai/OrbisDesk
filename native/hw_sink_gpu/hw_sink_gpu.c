@@ -33,6 +33,7 @@
 
 #include "screen_frag.h"
 #include "screen_frag_pool.h"
+#include "screen_frag_filter.h"
 #include "screen_vert.h"
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance instance, const char *name);
@@ -69,6 +70,11 @@ static VkFramebuffer framebuffers[BUFFERS];
 static VkRenderPass pass;
 static VkPipelineLayout layout;
 static VkPipeline pipeline;
+/* ESCALADO: screen.frag built with FILTERS, made and checked for FLAT like the image pipeline; VK_NULL_HANDLE when
+ * it could not be, and then every filter draws as nearest. filter_mode is the sink's choice for the program in front
+ * (pw_sink_gpu_set_filter), read on each draw. */
+static VkPipeline filter_pipeline;
+static volatile int filter_mode;
 static VkDescriptorSet set;
 static VkCommandBuffer cmd;
 static VkFence fence;
@@ -387,13 +393,26 @@ static int pipeline_init(void)
          .descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,.pBufferInfo=&layer_info}};
     vkUpdateDescriptorSets(device,2,writes,0,NULL);
 
-    VkPushConstantRange range={VK_SHADER_STAGE_FRAGMENT_BIT,0,9*sizeof(int32_t)};
+    VkPushConstantRange range={VK_SHADER_STAGE_FRAGMENT_BIT,0,10*sizeof(int32_t)};  /* ESCALADO: the 10th is the filter */
     VkPipelineLayoutCreateInfo layout_info={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,
                                             .pSetLayouts=&set_layout,.pushConstantRangeCount=1,.pPushConstantRanges=&range};
     TRY(vkCreatePipelineLayout(device,&layout_info,NULL,&layout));
     if(images && !make_pipeline(screen_frag,sizeof(screen_frag),VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR)) {
         int flat=uses_flat(pipeline,VK_SHADER_STAGE_FRAGMENT_BIT);
-        if(!flat) {fprintf(stderr,"PWSINK gpu_images shader=address flat=0\n");goto commands;}
+        if(!flat) {
+            fprintf(stderr,"PWSINK gpu_images shader=address flat=0\n");
+            /* ESCALADO: the filtered build is a pipeline of its own, so a failure here leaves the image pipeline as
+             * it was and only turns the filters off */
+            VkPipeline images_pipeline=pipeline;
+            pipeline=VK_NULL_HANDLE;
+            if(!make_pipeline(screen_frag_filter,sizeof(screen_frag_filter),VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR)) {
+                int filter_flat=uses_flat(pipeline,VK_SHADER_STAGE_FRAGMENT_BIT);
+                if(!filter_flat) {filter_pipeline=pipeline;fprintf(stderr,"PWSINK gpu_filters on flat=0\n");}
+                else fprintf(stderr,"PWSINK gpu_filters off: the compiled shader %s\n",filter_flat>0?"uses FLAT":"could not be checked");
+            } else fprintf(stderr,"PWSINK gpu_filters off: no pipeline\n");
+            pipeline=images_pipeline;
+            goto commands;
+        }
         fprintf(stderr,"PWSINK gpu_images off: the compiled shader %s\n",flat>0?"uses FLAT":"could not be checked");
     } else if(images) fprintf(stderr,"PWSINK gpu_images off: no pipeline with image layers\n");
     images=0;
@@ -509,12 +528,14 @@ int pw_sink_gpu_draw_layers(unsigned buffer,const struct layer *layers,unsigned 
     VkRenderPassBeginInfo rp={.sType=VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,.renderPass=pass,
                               .framebuffer=framebuffers[buffer],.renderArea={{0,0},{out_width,out_height}}};
     vkCmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);
-    vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+    int filter=filter_mode;
+    if(!filter_pipeline || filter<0 || filter>3) filter=0;
+    vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,filter?filter_pipeline:pipeline);
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,NULL);
     VkViewport viewport={0,0,(float)out_width,(float)out_height,0,1};
     VkRect2D scissor={{0,0},{out_width,out_height}};
     vkCmdSetViewport(cmd,0,1,&viewport);vkCmdSetScissor(cmd,0,1,&scissor);
-    int32_t push[9]={(int32_t)width,(int32_t)height,(int32_t)count,left,top,scale_w,scale_h,cursor_x,cursor_y};
+    int32_t push[10]={(int32_t)width,(int32_t)height,(int32_t)count,left,top,scale_w,scale_h,cursor_x,cursor_y,filter};
     vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(push),push);
     vkCmdDraw(cmd,3,1,0,0);
     vkCmdEndRenderPass(cmd);
@@ -527,6 +548,16 @@ int pw_sink_gpu_draw_layers(unsigned buffer,const struct layer *layers,unsigned 
     TRY(vkWaitForFences(device,1,&fence,VK_TRUE,1000000000ull));
     TRY(vkResetFences(device,1,&fence));
     return 0;
+}
+
+/* ESCALADO: how the next draws scale image layers: 0 nearest (the pipeline as before), 1 bilinear, 2 FSR1's EASU,
+ * 3 EASU with RCAS sharpening (screen.frag FILTERS). Logged when it changes. */
+void pw_sink_gpu_set_filter(int mode);
+void pw_sink_gpu_set_filter(int mode)
+{
+    if(mode==filter_mode) return;
+    filter_mode=mode;
+    fprintf(stderr,"PWSINK filter=%d available=%d\n",mode,filter_pipeline!=VK_NULL_HANDLE);
 }
 
 /* The desktop of pw_sink_gpu_screen as one layer (W142). */
