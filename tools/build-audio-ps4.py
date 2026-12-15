@@ -960,6 +960,20 @@ replacement = '''        if ((ptr = map_reserved_area( start, end, host_size, to
 
         if (start > address_space_start || end < host_addr_space_limit || top_down)'''
 text = substitute(text, needle, replacement, 'virtual.c')
+# MEM_REPLACE_PLACEHOLDER may also include MEM_COMMIT. Wine updates its vprot table in
+# this branch without going through set_protection(); commit backing here before vprot
+# marks the pages committed, otherwise the later protect call skips the Orbis map.
+text=substitute(text,'''        view->protect = vprot | VPROT_PLACEHOLDER;
+        set_vprot( view, base, size, vprot );''','''#ifdef __ORBIS__
+        if (vprot & VPROT_COMMITTED)
+        {
+            int pw_prot = get_unix_prot( vprot );
+            ERR( "PWVM placeholder replacement commit base=%p size=%#zx prot=%#x\\n", base, size, pw_prot );
+            if (pw_prot) pw_commit_backing( base, size, pw_prot );
+        }
+#endif
+        view->protect = vprot | VPROT_PLACEHOLDER;
+        set_vprot( view, base, size, vprot );''','virtual.c')
 selected=work/'virtual.c';selected.write_text(text)
 obj=work/'virtual.o'
 command=[str(selected) if arg==str(original) else str(obj) if arg==str(ROOT/'build/wine-boot/virtual.o') else arg
