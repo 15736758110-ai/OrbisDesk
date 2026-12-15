@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Steam client title (ORBS00001) from S4 on (docs/STEAM_S4.md): S3's sign-in, then the user's
 // library as a list to install from. native/steam/steam_s3.cpp stays as S3 was accepted.
-// The user signs in on the console, scanning the code with the Steam app on their phone; this title
-// never sees a password. Steps, each logged as a PWSTEAM line:
+// The user signs in on the console, scanning the code with the Steam app on their phone, or (SQUARE on
+// the QR screen) with the account name and password typed on the on-screen keyboard: the password goes
+// to Steam encrypted with Steam's key and is wiped at once; it is never saved or logged. Steps, each
+// logged as a PWSTEAM line:
 //   1. clock, CA bundle and the network (as S2);
 //   2. the screen and the pad (native/steam/steam_ui.c);
 //   3. once per console, a notice that this is an unofficial client the user accepts with X;
 //   4. a saved session (native/steam/steam_session.cpp) is restored: kept as is while its access
 //      token lasts, renewed through the CM otherwise; a revoked one is deleted;
-//   5. without one, Playden's AuthClient signs in by QR code (IAuthenticationService); the session is
-//      saved sealed, by the user's choice ("stay signed in");
+//   5. without one, Playden's AuthClient signs in by QR code, or by account name and password with
+//      Steam Guard's approval or code (IAuthenticationService); the session is saved sealed, by the
+//      user's choice ("stay signed in");
 //   6. the owned games (GetOwnedGames), the account's licenses (CM) and the PICS app info of each game.
 //      The list goes to a file of its own, never to the log;
 //   7. the games with Windows content as a list (up and down, X installs, O exits, triangle signs out);
@@ -289,7 +292,8 @@ constexpr char kNoticePage[] =
     "THIS IS AN UNOFFICIAL CLIENT. IT IS NOT MADE OR APPROVED BY VALVE.\n"
     "USING IT WITH YOUR ACCOUNT MAY GO AGAINST THE STEAM SUBSCRIBER AGREEMENT. VALVE MAY LIMIT OR "
     "SUSPEND THE ACCOUNT. YOU USE IT AT YOUR OWN RISK.\n"
-    "YOU SIGN IN WITH A QR CODE AND THE STEAM APP ON YOUR PHONE. THIS CLIENT NEVER SEES YOUR PASSWORD.\n"
+    "YOU SIGN IN WITH A QR CODE AND THE STEAM APP ON YOUR PHONE. OR WITH YOUR ACCOUNT NAME AND PASSWORD: "
+    "THE PASSWORD GOES TO STEAM ENCRYPTED AND IS NEVER SAVED.\n"
     "THE SESSION IS KEPT ENCRYPTED ON THIS CONSOLE. ANYONE WHO COPIES THE FOLDER /DATA/ORBISDESK/STEAM "
     "CAN USE IT. TRIANGLE IN THE LIBRARY SIGNS OUT AND DELETES IT."
     PAGE_FOOTER "X: ACCEPT     O: EXIT";
@@ -297,8 +301,9 @@ constexpr char kQrPage[] =
     "SIGN IN TO STEAM\n"
     "ON YOUR PHONE OPEN THE STEAM APP: STEAM GUARD - SCAN A QR CODE.\n"
     "SCAN THIS CODE AND CONFIRM THE SIGN-IN ON THE PHONE.\n"
-    "THE CODE RENEWS ITSELF WHILE THIS SCREEN IS OPEN."
-    PAGE_FOOTER "O: CANCEL";
+    "THE CODE RENEWS ITSELF WHILE THIS SCREEN IS OPEN.\n"
+    "NO PHONE AT HAND: SQUARE SIGNS IN WITH THE ACCOUNT NAME AND PASSWORD."
+    PAGE_FOOTER "O: CANCEL     SQUARE: ACCOUNT NAME AND PASSWORD";
 
 enum Outcome { kPass = 0, kFail = 1, kDeclined = 3 };
 
@@ -391,19 +396,156 @@ std::optional<playden::StoredSession> Restore(Context& context, const orbisdesk:
   }
 }
 
-// A sign-in by QR code. None when the user cancels or gives up.
+// The on-screen keyboard of the non-Steam game screens (steam_nonsteam_ui.inc.cpp, included further down).
+bool Keyboard(const std::string& field, const bp::Cover& cover, std::string* text, std::size_t most,
+              bool secret = false, const char* label = nullptr);
+
+// The keyboard's cover beside the sign-in fields: Steam's placeholder.
+bp::Cover SignInCover() {
+  bp::Cover cover;
+  cover.name = "Steam";
+  return cover;
+}
+
+// Steam Guard's page for `prompt`, and whether X types a code on it.
+std::string GuardPage(const steam::GuardPrompt& prompt, bool* typed) {
+  using Kind = steam::GuardPromptKind;
+  std::string domain = prompt.email_domain;
+  for (auto& c : domain) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
+  const std::string at = domain.empty() ? "" : " AT " + domain;
+  const Kind code_kind = prompt.kind == Kind::kApproval ? prompt.code_kind : prompt.kind;
+  *typed = prompt.kind != Kind::kApproval || prompt.code_allowed;
+  std::string text = "STEAM GUARD\n";
+  if (prompt.code_rejected) text += WARN_LINE "STEAM DID NOT ACCEPT THAT CODE.\n";
+  if (prompt.kind == Kind::kApproval)
+    text += domain.empty() || (prompt.code_allowed && code_kind == Kind::kEmailCode)
+                ? "APPROVE THE SIGN-IN IN THE STEAM APP ON YOUR PHONE.\n"
+                : "APPROVE THE SIGN-IN FROM THE EMAIL STEAM SENT TO YOUR ADDRESS" + at + ".\n";
+  if (*typed)
+    text += code_kind == Kind::kEmailCode
+                ? std::string(prompt.kind == Kind::kApproval ? "OR " : "") + "TYPE THE CODE STEAM EMAILED TO YOUR ADDRESS" + at + "."
+                : std::string(prompt.kind == Kind::kApproval ? "OR " : "") + "TYPE THE CODE THE STEAM APP SHOWS UNDER STEAM GUARD.";
+  return text + PAGE_FOOTER + (*typed ? "X: TYPE THE CODE     O: CANCEL" : "O: CANCEL");
+}
+
+// A sign-in with the account name and password (Steam Guard's approval or code after them). `account`
+// keeps the name for another try. None when the user goes back to the QR code; `retry` when they chose
+// to try the password again.
+std::optional<playden::StoredSession> PasswordSignIn(Context& context, std::string* account, bool* retry) {
+  static const char kLabel[] = "SIGN IN TO STEAM";
+  *retry = false;
+  std::string password;
+  if (!Keyboard("ACCOUNT NAME", SignInCover(), account, 64, false, kLabel) || account->empty()) return std::nullopt;
+  Secret(*account);
+  if (!Keyboard("PASSWORD", SignInCover(), &password, 128, true, kLabel) || password.empty()) {
+    steam::ZeroizeSecret(password);
+    return std::nullopt;
+  }
+  steam_ui_show("SIGN IN TO STEAM\nSIGNING IN..." PAGE_FOOTER "O: CANCEL", nullptr);
+  steam::Credentials credentials{*account, std::move(password)};
+  steam::ZeroizeSecret(password);
+  // the sign-in runs on its own thread (it waits on Steam); this one draws Steam Guard's pages and
+  // takes the code from the keyboard
+  std::mutex mutex;
+  std::optional<steam::GuardPrompt> prompt;
+  std::optional<std::string> code;
+  int prompts = 0;
+  std::atomic<bool> cancel{false}, done{false};
+  steam::AuthResult result;
+  const auto started = NowMs();
+  std::thread worker([&] {
+    result = context.auth->AuthenticateCredentials(
+        credentials, cancel,
+        [&](const steam::GuardPrompt& shown) {
+          {
+            std::lock_guard<std::mutex> lock(mutex);
+            prompt = shown;
+            ++prompts;
+          }
+          note("PWSTEAM guard prompt kind=%d code=%d rejected=%d", static_cast<int>(shown.kind),
+               shown.kind != steam::GuardPromptKind::kApproval || shown.code_allowed, shown.code_rejected);
+          steam_ui_poke();
+        },
+        [&]() -> std::optional<std::string> {
+          std::lock_guard<std::mutex> lock(mutex);
+          auto typed = std::move(code);
+          code.reset();
+          return typed;
+        });
+    done.store(true);
+    steam_ui_poke();
+  });
+  int drawn = 0;
+  bool typed = false;
+  while (!done.load()) {
+    std::optional<steam::GuardPrompt> current;
+    int count;
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      current = prompt;
+      count = prompts;
+    }
+    if (count != drawn && current && !cancel.load()) {
+      steam_ui_show(GuardPage(*current, &typed).c_str(), nullptr);
+      drawn = count;
+    }
+    const unsigned button = steam_ui_wait_for(STEAM_UI_CIRCLE | STEAM_UI_CROSS, 250);
+    if (button == STEAM_UI_CIRCLE && !cancel.load()) {
+      cancel.store(true);
+      steam_ui_show("SIGN IN TO STEAM\nCANCELING...", nullptr);
+    } else if (button == STEAM_UI_CROSS && current && typed && !cancel.load()) {
+      std::string entered;
+      if (Keyboard("STEAM GUARD CODE", SignInCover(), &entered, 16, false, kLabel)) {
+        std::string clean;
+        for (const char c : entered)
+          if (!isspace(static_cast<unsigned char>(c))) clean += static_cast<char>(toupper(static_cast<unsigned char>(c)));
+        if (!clean.empty()) {
+          std::lock_guard<std::mutex> lock(mutex);
+          code = std::move(clean);
+        }
+        steam::ZeroizeSecret(clean);
+      }
+      steam::ZeroizeSecret(entered);
+      drawn = -1;  // the keyboard covered the page
+    }
+  }
+  worker.join();
+  if (code) steam::ZeroizeSecret(*code);
+  note("PWSTEAM password result=%s prompts=%d ms=%llu", AuthErrorName(result.error), prompts,
+       static_cast<unsigned long long>(NowMs() - started));
+  if (result.error == steam::AuthError::kNone && result.session) return std::move(result.session);
+  if (result.error == steam::AuthError::kCanceled) return std::nullopt;
+  std::string why;
+  switch (result.error) {
+    case steam::AuthError::kInvalidPassword: why = "STEAM DID NOT ACCEPT THAT ACCOUNT NAME AND PASSWORD."; break;
+    case steam::AuthError::kRateLimited: why = "TOO MANY SIGN-IN ATTEMPTS. WAIT A WHILE BEFORE THE NEXT ONE."; break;
+    case steam::AuthError::kSignInTimedOut: why = "THE SIGN-IN WAS NOT CONFIRMED IN TIME."; break;
+    case steam::AuthError::kSignInRefused: why = "STEAM REFUSED THIS SIGN-IN. THE QR CODE MAY STILL WORK."; break;
+    default: why = std::string("STEAM DID NOT COMPLETE THE SIGN-IN.\nERROR: ") + AuthErrorName(result.error);
+  }
+  steam_ui_show(("SIGN IN TO STEAM\n" + why + PAGE_FOOTER "X: TRY AGAIN     O: BACK TO THE QR CODE").c_str(), nullptr);
+  *retry = steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) == STEAM_UI_CROSS;
+  return std::nullopt;
+}
+
+// A sign-in by QR code, or (SQUARE) by account name and password. None when the user cancels or gives up.
 std::optional<playden::StoredSession> SignIn(Context& context) {
+  std::string account;  // the password sign-in's, kept for another try
   for (;;) {
-    std::atomic<bool> cancel{false}, done{false};
-    // O cancels: the UI thread latches the press, this one turns it into the sign-in's cancel flag
+    std::atomic<bool> cancel{false}, done{false}, password{false};
+    // O cancels, SQUARE leaves for the password sign-in: the UI thread latches the press, this one turns
+    // it into the sign-in's cancel flag
     std::thread watcher([&] {
       while (!done.load()) {
-        if (steam_ui_take() & STEAM_UI_CIRCLE) cancel.store(true);
+        const unsigned pressed = steam_ui_take();
+        if (pressed & STEAM_UI_SQUARE) password.store(true);
+        if (pressed & (STEAM_UI_CIRCLE | STEAM_UI_SQUARE)) cancel.store(true);
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
       }
     });
     steam_ui_started();  // network and session checked: the sign-in is the client's own screen
-    steam_ui_show("SIGN IN TO STEAM\nASKING STEAM FOR A CODE..." PAGE_FOOTER "O: CANCEL", nullptr);
+    steam_ui_show("SIGN IN TO STEAM\nASKING STEAM FOR A CODE..." PAGE_FOOTER "O: CANCEL     SQUARE: ACCOUNT NAME AND PASSWORD",
+                  nullptr);
     int codes = 0;
     const auto started = NowMs();
     auto result = context.auth->AuthenticateQr(cancel, [&codes](const std::string& challenge) {
@@ -413,9 +555,16 @@ std::optional<playden::StoredSession> SignIn(Context& context) {
     });
     done.store(true);
     watcher.join();
-    note("PWSTEAM qr result=%s codes=%d ms=%llu", AuthErrorName(result.error), codes,
-         static_cast<unsigned long long>(NowMs() - started));
+    note("PWSTEAM qr result=%s codes=%d ms=%llu password=%d", AuthErrorName(result.error), codes,
+         static_cast<unsigned long long>(NowMs() - started), password.load() ? 1 : 0);
     if (result.error == steam::AuthError::kNone && result.session) return std::move(result.session);
+    if (password.load()) {
+      bool retry = true;
+      while (retry) {
+        if (auto session = PasswordSignIn(context, &account, &retry)) return session;
+      }
+      continue;  // back to the QR code
+    }
     if (result.error == steam::AuthError::kCanceled) return std::nullopt;
     const std::string why = result.error == steam::AuthError::kExpired
                                 ? "THE CODE EXPIRED BEFORE THE SIGN-IN WAS CONFIRMED."
