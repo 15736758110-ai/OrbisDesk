@@ -3880,6 +3880,167 @@ revise('dlls/win32u/window.c','''    case NtUserCallHwndParam_GetWindowRect:
     }
 ''','Rectangle reads from other threads (04.32).')
 
+# 06.77: GetProp from a small cache. GOG's DirectDraw wrapper for Diablo (dx\ddraw.dll) calls GetPropA
+# 8,000-15,000 times a second from the game thread while the menus show (run-0483: up to 75,000
+# get_window_property requests in 5 s), and every call was a wine server round trip: Wine keeps window properties
+# only in the server. The process now keeps its last sixteen answers for windows of this process
+# (is_current_process_window reads the shared handle table, so a destroyed window is never answered). Any SetProp
+# or RemoveProp in the process empties the cache (a process-wide generation), and an answer is kept 30 ms at most:
+# a property another process sets on one of our windows is seen within that. 06.79 (run-0488): 70,000 requests in
+# 5 s became 500, and the game thread's requests fell from 75,000 to 5,000. Diablo's menus still present only on
+# input; that is a separate stall (the wrapper's present thread waits up to 30 s), not this. One cache for the
+# process behind a mutex, not thread-local: 768 more bytes of TLS in pop-wine-child.prx (the same win32u, loaded
+# with dlopen) stopped the separate-process child as its first thread started (06.78, run-0485/0486).
+revise('dlls/win32u/window.c','''/***********************************************************************
+ *           NtUserGetProp   (win32u.@)
+ *
+ * NOTE Native allows only ATOMs as the second argument. We allow strings
+ *      to save extra server call in GetPropW.
+ */
+HANDLE WINAPI NtUserGetProp( HWND hwnd, const WCHAR *str )
+{
+    ULONG_PTR ret = 0;
+
+    SERVER_START_REQ( get_window_property )
+    {
+        req->window = wine_server_user_handle( hwnd );
+        if (IS_INTRESOURCE(str)) req->atom = LOWORD(str);
+        else wine_server_add_data( req, str, lstrlenW(str) * sizeof(WCHAR) );
+        if (!wine_server_call_err( req )) ret = reply->data;
+    }
+    SERVER_END_REQ;
+    return (HANDLE)ret;
+}
+''','''/* OrbisDesk 06.77: GetProp answers kept for the process (tools/build-win32u-ps4.py) */
+#define PW_PROP_CACHE 16
+#define PW_PROP_NAME 32
+#define PW_PROP_KEEP_MS 30
+static LONG pw_prop_generation;
+struct pw_prop_entry
+{
+    HWND      hwnd;
+    WORD      atom;
+    WCHAR     name[PW_PROP_NAME];
+    ULONG_PTR data;
+    LONG      generation;
+    DWORD     time;
+};
+static struct pw_prop_entry pw_prop_cache[PW_PROP_CACHE];
+static unsigned int pw_prop_next;
+static pthread_mutex_t pw_prop_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void pw_prop_changed(void)
+{
+    InterlockedIncrement( &pw_prop_generation );
+}
+
+/* the kept answer for this window and property, under pw_prop_lock */
+static BOOL pw_prop_find( HWND full, const WCHAR *str, LONG generation, DWORD now, ULONG_PTR *data )
+{
+    unsigned int i;
+
+    for (i = 0; i < PW_PROP_CACHE; i++)
+    {
+        struct pw_prop_entry *entry = &pw_prop_cache[i];
+        if (entry->hwnd != full || entry->generation != generation || now - entry->time > PW_PROP_KEEP_MS) continue;
+        if (IS_INTRESOURCE(str) ? entry->atom == LOWORD(str) : !entry->atom && !wcsicmp( entry->name, str ))
+        {
+            *data = entry->data;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* under pw_prop_lock */
+static void pw_prop_keep( HWND full, const WCHAR *str, ULONG_PTR data, LONG generation, DWORD now )
+{
+    struct pw_prop_entry *entry = &pw_prop_cache[pw_prop_next++ % PW_PROP_CACHE];
+
+    entry->hwnd = full;
+    entry->atom = IS_INTRESOURCE(str) ? LOWORD(str) : 0;
+    if (!entry->atom) lstrcpynW( entry->name, str, PW_PROP_NAME );
+    entry->data = data;
+    entry->generation = generation;
+    entry->time = now;
+}
+
+/***********************************************************************
+ *           NtUserGetProp   (win32u.@)
+ *
+ * NOTE Native allows only ATOMs as the second argument. We allow strings
+ *      to save extra server call in GetPropW.
+ */
+HANDLE WINAPI NtUserGetProp( HWND hwnd, const WCHAR *str )
+{
+    ULONG_PTR ret = 0;
+    BOOL ok;
+    LONG generation = ReadNoFence( &pw_prop_generation );
+    HWND full = is_current_process_window( hwnd );
+    DWORD now = 0;
+    BOOL kept = FALSE;
+
+    if (full && !IS_INTRESOURCE(str) && lstrlenW( str ) >= PW_PROP_NAME) full = 0;
+    if (full)
+    {
+        now = NtGetTickCount();
+        pthread_mutex_lock( &pw_prop_lock );
+        kept = pw_prop_find( full, str, generation, now, &ret );
+        pthread_mutex_unlock( &pw_prop_lock );
+        if (kept) return (HANDLE)ret;
+    }
+
+    SERVER_START_REQ( get_window_property )
+    {
+        req->window = wine_server_user_handle( hwnd );
+        if (IS_INTRESOURCE(str)) req->atom = LOWORD(str);
+        else wine_server_add_data( req, str, lstrlenW(str) * sizeof(WCHAR) );
+        if ((ok = !wine_server_call_err( req ))) ret = reply->data;
+    }
+    SERVER_END_REQ;
+    if (ok && full)
+    {
+        pthread_mutex_lock( &pw_prop_lock );
+        pw_prop_keep( full, str, ret, generation, now );
+        pthread_mutex_unlock( &pw_prop_lock );
+    }
+    return (HANDLE)ret;
+}
+''','GetProp answers kept for the process for 30 ms, emptied by any SetProp or RemoveProp (06.77).')
+revise('dlls/win32u/window.c','''        req->data   = (ULONG_PTR)handle;
+        if (IS_INTRESOURCE(str)) req->atom = LOWORD(str);
+        else wine_server_add_data( req, str, lstrlenW(str) * sizeof(WCHAR) );
+        ret = !wine_server_call_err( req );
+    }
+    SERVER_END_REQ;
+    return ret;
+''','''        req->data   = (ULONG_PTR)handle;
+        if (IS_INTRESOURCE(str)) req->atom = LOWORD(str);
+        else wine_server_add_data( req, str, lstrlenW(str) * sizeof(WCHAR) );
+        ret = !wine_server_call_err( req );
+    }
+    SERVER_END_REQ;
+    pw_prop_changed();  /* OrbisDesk 06.77 */
+    return ret;
+''','SetProp empties the GetProp caches (06.77).')
+revise('dlls/win32u/window.c','''    SERVER_START_REQ( remove_window_property )
+    {
+        req->window = wine_server_user_handle( hwnd );
+        if (IS_INTRESOURCE(str)) req->atom = LOWORD(str);
+        else wine_server_add_data( req, str, lstrlenW(str) * sizeof(WCHAR) );
+        if (!wine_server_call_err( req )) ret = reply->data;
+    }
+    SERVER_END_REQ;
+''','''    SERVER_START_REQ( remove_window_property )
+    {
+        req->window = wine_server_user_handle( hwnd );
+        if (IS_INTRESOURCE(str)) req->atom = LOWORD(str);
+        else wine_server_add_data( req, str, lstrlenW(str) * sizeof(WCHAR) );
+        if (!wine_server_call_err( req )) ret = reply->data;
+    }
+    SERVER_END_REQ;
+    pw_prop_changed();  /* OrbisDesk 06.77 */
+''','RemoveProp empties the GetProp caches (06.77).')
 # 04.24, PES 2014 settings.exe (run-0224): WinForms draws the text of its own controls with a
 # LOGFONT that keeps the Font's GdiCharSet. A form designed on Japanese Windows asks for charset
 # 128 (Shift-JIS). No staged font covers it (Tahoma, Tahoma Bold, Marlett; no fontconfig), so
