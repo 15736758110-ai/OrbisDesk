@@ -783,25 +783,17 @@ void *anon_mmap_alloc( size_t size, int prot )
     if (prot == PROT_NONE)
     {
         extern int pw_ps4_kernel_reserve( void **address, size_t bytes, int flags, size_t alignment );
-        /* A PCSX2 05.77 run exposed a collision here: after a guest replaced part of a
-         * placeholder, sceKernelReserveVirtualRange(NULL, ...) returned the base of the
-         * still-live Wine file_view. map_view then tried to register a 4 GiB placeholder
-         * over that valloc view and asserted. Let mmap choose from the process's current
-         * address map first. PROT_NONE reserves address space only; commit_reserved() will
-         * map flexible memory when the guest later commits pages. */
-        void *ptr = mmap( NULL, size, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0 );
-        int mmap_errno = errno;
-        if (ptr != MAP_FAILED) return ptr;
-
-        ptr = NULL;
+        /* Placeholder placement is selected by map_view() through Wine's views_tree.
+         * Keep this low-level fallback kernel-first for callers outside that path. */
+        void *ptr = NULL;
         int rc = pw_ps4_kernel_reserve( &ptr, size, 0, host_page_size );
 
         if (!rc && ptr) return ptr;
-        PW_HIGH_LOG( "PWVM placeholder mmap of %#zx bytes failed errno=%d; reserve rc=%#x; trying high reservation\\n",
-                     size, mmap_errno, rc );
+        PW_HIGH_LOG( "PWVM placeholder kernel reserve of %#zx bytes failed rc=%#x; trying high reservation\\n",
+                     size, rc );
         if (!is_wow64() && (ptr = pw_anon_reserve_high( size )) != MAP_FAILED)
             return ptr;
-        errno = mmap_errno;
+        errno = ENOMEM;
         return MAP_FAILED;
     }
     else
@@ -940,6 +932,33 @@ text=substitute(text,'''    pages_vprot_size = ((size_t)host_addr_space_limit >>
 #endif
         pages_vprot_size = (pw_vprot_limit >> page_shift >> pages_vprot_shift) + 1;
     }''','virtual.c')
+needle = '''        if ((ptr = map_reserved_area( start, end, host_size, top_down, unix_prot, align_mask )))
+        {
+            TRACE( "got mem in reserved area %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+
+        if (start > address_space_start || end < host_addr_space_limit || top_down)'''
+replacement = '''        if ((ptr = map_reserved_area( start, end, host_size, top_down, unix_prot, align_mask )))
+        {
+            TRACE( "got mem in reserved area %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+
+#ifdef __ORBIS__
+        /* run-0493: mmap chose a range overlapping a live Wine placeholder. Choose new
+         * placeholders through views_tree so the full range is checked before registration. */
+        if (alloc_type & MEM_RESERVE_PLACEHOLDER)
+        {
+            if (!(ptr = map_free_area( start, end, host_size, top_down, unix_prot, align_mask )))
+                return STATUS_NO_MEMORY;
+            TRACE( "PWVM placeholder from free view range %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+#endif
+
+        if (start > address_space_start || end < host_addr_space_limit || top_down)'''
+text = substitute(text, needle, replacement, 'virtual.c')
 selected=work/'virtual.c';selected.write_text(text)
 obj=work/'virtual.o'
 command=[str(selected) if arg==str(original) else str(obj) if arg==str(ROOT/'build/wine-boot/virtual.o') else arg
