@@ -783,13 +783,26 @@ void *anon_mmap_alloc( size_t size, int prot )
     if (prot == PROT_NONE)
     {
         extern int pw_ps4_kernel_reserve( void **address, size_t bytes, int flags, size_t alignment );
-        void *ptr = NULL;
+        /* A PCSX2 05.77 run exposed a collision here: after a guest replaced part of a
+         * placeholder, sceKernelReserveVirtualRange(NULL, ...) returned the base of the
+         * still-live Wine file_view. map_view then tried to register a 4 GiB placeholder
+         * over that valloc view and asserted. Let mmap choose from the process's current
+         * address map first. PROT_NONE reserves address space only; commit_reserved() will
+         * map flexible memory when the guest later commits pages. */
+        void *ptr = mmap( NULL, size, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0 );
+        int mmap_errno = errno;
+        if (ptr != MAP_FAILED) return ptr;
+
+        ptr = NULL;
         int rc = pw_ps4_kernel_reserve( &ptr, size, 0, host_page_size );
 
         if (!rc && ptr) return ptr;
-        PW_HIGH_LOG( "PWVM reserve of %#zx bytes failed rc=%#x; trying high reservation/mmap\\n", size, rc );
+        PW_HIGH_LOG( "PWVM placeholder mmap of %#zx bytes failed errno=%d; reserve rc=%#x; trying high reservation\\n",
+                     size, mmap_errno, rc );
         if (!is_wow64() && (ptr = pw_anon_reserve_high( size )) != MAP_FAILED)
             return ptr;
+        errno = mmap_errno;
+        return MAP_FAILED;
     }
     else
     {
