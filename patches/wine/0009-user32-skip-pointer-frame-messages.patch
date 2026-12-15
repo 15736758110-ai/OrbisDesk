@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: user32: Stub SkipPointerFrameMessages for Qt pointer handling
+
+Wine MR: https://gitlab.winehq.org/wine/wine/-/merge_requests/9628
+
+Qt's Windows platform plugin imports SkipPointerFrameMessages and calls it
+after processing pointer/touch messages. Wine currently leaves the import
+unimplemented, which can terminate Qt applications when that path is used.
+Match the upstream Wine compatibility implementation: export a successful
+no-op until Wine implements pointer-frame filtering.
+
+diff --git a/dlls/user32/input.c b/dlls/user32/input.c
+index 6d26e4feb3b..8c31527c77a 100644
+--- a/dlls/user32/input.c
++++ b/dlls/user32/input.c
+@@ -670,6 +670,15 @@ BOOL WINAPI IsTouchWindow( HWND hwnd, ULONG *flags )
+     return FALSE;
+ }
+ 
++/*****************************************************************************
++ * SkipPointerFrameMessages (USER32.@)
++ */
++BOOL WINAPI SkipPointerFrameMessages( UINT32 id )
++{
++    FIXME( "id %u stub!\n", id );
++    return TRUE;
++}
++
+ /*****************************************************************************
+  * RegisterTouchWindow (USER32.@)
+  */
+ BOOL WINAPI RegisterTouchWindow( HWND hwnd, ULONG flags )
+diff --git a/dlls/user32/user32.spec b/dlls/user32/user32.spec
+index 0645792a312..3642c0a4b9e 100644
+--- a/dlls/user32/user32.spec
++++ b/dlls/user32/user32.spec
+@@ -1139,7 +1139,7 @@
+ @ stdcall ShutdownBlockReasonDestroy(long)
+ # @ stub ShutdownBlockReasonQuery
+ # @ stub SignalRedirectionStartComplete
+-# @ stub SkipPointerFrameMessages
++@ stdcall SkipPointerFrameMessages(long)
+ # @ stub SoftModalMessageBox
+ # @ stub SoundSentry
+ @ stdcall SubtractRect(ptr ptr ptr)
