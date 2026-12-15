@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// An imported game's redistributables on its first Play (steam_nonsteam_redist.h).
+#include "steam_nonsteam_redist.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <set>
+
+namespace orbisdesk {
+namespace {
+
+std::string Lower(std::string text) {
+  for (auto& c : text)
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  return text;
+}
+
+bool StartsWith(const std::string& text, const char* prefix) { return text.rfind(prefix, 0) == 0; }
+bool EndsWith(const std::string& text, const char* suffix) {
+  const std::string tail(suffix);
+  return text.size() >= tail.size() && text.compare(text.size() - tail.size(), tail.size(), tail) == 0;
+}
+bool Has(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
+
+// The first Visual C++ year in `text` (2005, 2008, 2010, 2012, 2013, 2015, 2017, 2019, 2022), not part of a longer number.
+int YearIn(const std::string& text) {
+  static const int kYears[] = {2005, 2008, 2010, 2012, 2013, 2015, 2017, 2019, 2022};
+  for (std::size_t at = 0; at + 4 <= text.size(); ++at) {
+    if (at && text[at - 1] >= '0' && text[at - 1] <= '9') continue;
+    if (at + 4 < text.size() && text[at + 4] >= '0' && text[at + 4] <= '9') continue;
+    for (const int year : kYears)
+      if (text.compare(at, 4, std::to_string(year)) == 0) return year;
+  }
+  return 0;
+}
+
+// The Visual C++ year of a runtime's version: 8 is 2005, 9 2008, 10 2010, 11 2012, 12 2013, 14 2015-2022.
+int YearOfVersion(const std::string& version) {
+  const int major = std::atoi(version.c_str());
+  switch (major) {
+    case 8: return 2005;
+    case 9: return 2008;
+    case 10: return 2010;
+    case 11: return 2012;
+    case 12: return 2013;
+    case 14: return 2015;
+    default: return 0;
+  }
+}
+
+// "14.44.35211.0" against "14.29.30133.0": <0, 0, >0
+int CompareVersions(const std::string& a, const std::string& b) {
+  std::size_t i = 0, j = 0;
+  while (i < a.size() || j < b.size()) {
+    unsigned long x = 0, y = 0;
+    while (i < a.size() && a[i] >= '0' && a[i] <= '9') x = x * 10 + static_cast<unsigned long>(a[i++] - '0');
+    while (j < b.size() && b[j] >= '0' && b[j] <= '9') y = y * 10 + static_cast<unsigned long>(b[j++] - '0');
+    if (x != y) return x < y ? -1 : 1;
+    while (i < a.size() && (a[i] < '0' || a[i] > '9')) ++i;
+    while (j < b.size() && (b[j] < '0' || b[j] > '9')) ++j;
+  }
+  return 0;
+}
+
+// The 64-bit package: "x64"/"amd64" in the file name, "(x64)" in its name, else an "x64" or "64" folder above it.
+bool X64(const std::string& base, const std::string& folders, const std::string& product) {
+  if (Has(base, "x64") || Has(base, "amd64")) return true;
+  if (Has(base, "x86") || Has(base, "x32")) return false;
+  if (Has(product, "x64")) return true;
+  if (Has(product, "x86")) return false;
+  return Has("/" + folders + "/", "/x64/") || Has("/" + folders + "/", "/64/") || Has("/" + folders + "/", "/win64/");
+}
+
+std::string VcArguments(int year) {
+  if (year <= 2008) return "/q";              // winetricks' switch for both (gog_redist.cpp: 2005's nested name)
+  if (year == 2010) return "/q /norestart";   // the last one built on Microsoft's own setup
+  return "/install /quiet /norestart";        // 2012 on: WiX Burn bundles
+}
+
+bool WriteSynced(const std::string& path, const std::string& text) {
+  const std::string temp = path + ".new";
+  const int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+  if (fd < 0) return false;
+  std::size_t written = 0;
+  while (written < text.size()) {
+    const ssize_t n = write(fd, text.data() + written, text.size() - written);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) break;
+    written += static_cast<std::size_t>(n);
+  }
+  const bool ok = written == text.size() && fsync(fd) == 0;
+  close(fd);
+  if (!ok || rename(temp.c_str(), path.c_str()) != 0) {
+    unlink(temp.c_str());
+    return false;
+  }
+  return true;
+}
+
+std::set<std::uint32_t> ReadIds(const std::string& path) {
+  std::set<std::uint32_t> ids;
+  FILE* file = std::fopen(path.c_str(), "rb");
+  if (!file) return ids;
+  char line[64];
+  while (std::fgets(line, sizeof(line), file)) {
+    char* end = nullptr;
+    const unsigned long id = std::strtoul(line, &end, 10);
+    if (end != line && id && id <= 0xffffffffUL) ids.insert(static_cast<std::uint32_t>(id));
+  }
+  std::fclose(file);
+  return ids;
+}
+
+}  // namespace
+
+std::optional<RedistGuess> ClassifyRedist(const std::string& relative, const ExeInfo& info) {
+  const std::string lower = Lower(relative);
+  const auto slash = lower.rfind('/');
+  const std::string base = slash == std::string::npos ? lower : lower.substr(slash + 1);
+  const std::string folders = slash == std::string::npos ? std::string() : lower.substr(0, slash);
+  const std::string product = Lower(info.product);
+  const bool exe = EndsWith(base, ".exe"), msi = EndsWith(base, ".msi");
+  if (!exe && !msi) return std::nullopt;
+  RedistGuess guess;
+  const auto arch = [&](const std::string& id) { return X64(base, folders, product) ? id + "_x64" : id; };
+  if (exe && (StartsWith(base, "vcredist") || StartsWith(base, "vc_redist") ||
+              (Has(product, "visual c++") && Has(product, "redistributable")))) {
+    int year = YearIn(base);
+    if (!year) year = YearIn(product);
+    if (!year) year = YearOfVersion(info.version);
+    if (!year) year = YearIn(folders);
+    if (!year) return std::nullopt;
+    if (year > 2015) year = 2015;  // 2015, 2017, 2019 and 2022 are one runtime: the newest replaces the others
+    guess.msvc_year = year;
+    guess.id = arch("MSVC" + std::to_string(year));
+    guess.arguments = VcArguments(year);
+    return guess;
+  }
+  if (Has(base, "physx")) {
+    guess.id = "PHYSX";
+    guess.arguments = msi ? "/qn" : "";  // NVIDIA's setup programs have no switch that works for all of them
+    return guess;
+  }
+  if (base == "oalinst.exe") {
+    guess.id = "openAL";
+    guess.arguments = "/s";
+    return guess;
+  }
+  if (base == "dxsetup.exe" || base == "dxwebsetup.exe") {
+    guess.id = "DirectX";
+    guess.arguments = "/silent";
+    return guess;
+  }
+  if (StartsWith(base, "ue4prereqsetup") || StartsWith(base, "ueprereqsetup")) {
+    guess.id = "UE4REDIST";
+    guess.arguments = "/quiet /norestart";
+    return guess;
+  }
+  if (exe && (StartsWith(base, "windowsdesktop-runtime") || StartsWith(base, "dotnet-runtime") ||
+              StartsWith(base, "dotnet-desktop"))) {
+    guess.id = arch("dotNetDesktopRuntime");
+    guess.arguments = "/install /quiet /norestart";
+    return guess;
+  }
+  if (StartsWith(base, "xnafx")) {
+    guess.id = "XNA";
+    return guess;
+  }
+  if (exe && (StartsWith(base, "dotnetfx") || StartsWith(base, "ndp") || StartsWith(base, "netfx"))) {
+    guess.id = "dotNet";
+    guess.arguments = "/q /norestart";
+    return guess;
+  }
+  return std::nullopt;
+}
+
+std::vector<gog::RedistStep> PlanNonSteamRedists(const std::string& program, bool microsoft_vc, std::string* root) {
+  std::string game_root;
+  const auto found = FindRedistInstallers(program, &game_root);
+  if (root) *root = game_root;
+  struct Pick {
+    RedistGuess guess;
+    std::string relative, version;
+  };
+  std::vector<std::string> order;
+  std::map<std::string, Pick> picks;
+  for (const auto& relative : found) {
+    const auto info = ReadExeInfo(game_root + "/" + relative);
+    const auto guess = ClassifyRedist(relative, info);
+    if (!guess) continue;
+    const auto at = picks.find(guess->id);
+    if (at == picks.end()) {
+      order.push_back(guess->id);
+      picks[guess->id] = {*guess, relative, info.version};
+    } else if (guess->msvc_year == 2015 && CompareVersions(info.version, at->second.version) > 0) {
+      at->second = {*guess, relative, info.version};  // the newest 2015-2022 runtime of the game's
+    }
+  }
+  std::vector<gog::RedistStep> steps;
+  for (const auto& id : order) {
+    const Pick& pick = picks[id];
+    gog::RedistStep step;
+    step.id = id;
+    step.program = pick.relative;
+    auto choice = gog::ChooseRedist(id, pick.guess.arguments);
+    if (!choice.run && pick.guess.msvc_year >= 2010 && microsoft_vc) {
+      choice.run = true;
+      choice.reason.clear();
+      choice.arguments = pick.guess.arguments;
+    }
+    step.run = choice.run;
+    step.reason = choice.reason;
+    step.arguments = choice.run ? choice.arguments : pick.guess.arguments;
+    steps.push_back(std::move(step));
+  }
+  return steps;
+}
+
+bool HasModernMsvc(const std::vector<gog::RedistStep>& steps) {
+  for (const auto& step : steps) {
+    const std::string lower = Lower(step.id);
+    if (StartsWith(lower, "msvc") && lower.size() >= 8 && std::atoi(lower.c_str() + 4) >= 2010) return true;
+  }
+  return false;
+}
+
+bool MicrosoftVcChosen(const std::string& path, std::uint32_t id) { return ReadIds(path).count(id) != 0; }
+
+bool SetMicrosoftVc(const std::string& path, std::uint32_t id, bool on) {
+  auto ids = ReadIds(path);
+  if (on) ids.insert(id);
+  else ids.erase(id);
+  std::string text;
+  for (const auto value : ids) text += std::to_string(value) + "\n";
+  return WriteSynced(path, text);
+}
+
+}  // namespace orbisdesk

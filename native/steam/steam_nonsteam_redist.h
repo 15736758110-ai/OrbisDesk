@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// An imported (non-Steam) game's redistributables, run once on its first Play, as a GOG game's are
+// (native/gog/gog_redist.h, whose rules, plan and results this reuses).
+//
+// An imported game names no dependencies, so its folder is searched for the installers games ship beside them
+// (FindRedistInstallers: _CommonRedist, Redist, Support... Microsoft's vcredist/vc_redist, PhysX, OpenAL, DirectX,
+// Unreal's prerequisites, .NET). Each is classified from its file name, its version resource and the folders it is in
+// (ClassifyRedist) into GOG's dependency IDs, and gog::ChooseRedist decides what runs:
+// - Visual C++ 2005 and 2008, PhysX, OpenAL, .NET (Core) desktop runtimes: run, silently where the installer allows;
+// - Visual C++ 2010 to 2022, DirectX, Unreal's prerequisites, the .NET Framework, XNA: not run, Wine has them.
+// Visual C++ 2010 to 2022 runs anyway for a game whose page turned "Microsoft's Visual C++" on: Microsoft's package
+// then replaces Wine's DLLs in the shared prefix, for every game (docs/VCRUNTIME_FALLBACK.md), so it is the player's
+// choice, per game, for a game that fails on Wine's.
+//
+// The prefix is shared, so what runs is installed for every game; each game keeps its own results (the plan and
+// "done" files under DATA_DIR/nonsteam-redist/<id>/, never in the game's folder), and an installer that finds its
+// package already there answers "already" at once. Logs carry IDs, counts and codes, never a path or a name.
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "../gog/gog_redist.h"
+#include "steam_nonsteam.h"
+
+namespace orbisdesk {
+
+struct RedistGuess {
+  std::string id;         // GOG's dependency ID: MSVC2008, MSVC2015_x64, PHYSX, openAL, DirectX...
+  std::string arguments;  // the installer's silent switches ("" when it has none known: it shows its own window)
+  int msvc_year = 0;      // Visual C++: 2005..2022 (2015 for the whole 2015-2022 family)
+};
+// What the installer at `relative` (game-relative, '/' separators) is, from its name, folders and version resource.
+std::optional<RedistGuess> ClassifyRedist(const std::string& relative, const ExeInfo& info);
+
+// The game's packages, in path order, one per ID (the newest Visual C++ 2015-2022 of each architecture), each with
+// what Play does with it. `microsoft_vc`: the page's choice to run Visual C++ 2010-2022 too. `root` gets the game's
+// folder (a console path).
+std::vector<gog::RedistStep> PlanNonSteamRedists(const std::string& program, bool microsoft_vc, std::string* root);
+// Whether `steps` hold a Visual C++ 2010-2022 package (the page offers the choice only then).
+bool HasModernMsvc(const std::vector<gog::RedistStep>& steps);
+
+// The page's per-game choice, kept in `path` as one id per line (0600).
+bool MicrosoftVcChosen(const std::string& path, std::uint32_t id);
+bool SetMicrosoftVc(const std::string& path, std::uint32_t id, bool on);
+
+}  // namespace orbisdesk

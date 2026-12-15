@@ -162,6 +162,8 @@ for name in ('epic_session','epic_library','epic_account','epic_install','epic_l
 for name in GOG_WEB:compile(cxx,src/'web'/(name+'.cpp'),name='web_'+name)
 for name in ('gog_session','gog_library','gog_account','gog_signin','gog_install','gog_redist','gog_details'):
     compile(cxx,ROOT/'native/gog'/(name+'.cpp'),strict=True,extra=('-include',PS4_STAT))
+# an imported game's redistributables, on GOG's runner (native/steam/steam_nonsteam_redist.h)
+compile(cxx,ROOT/'native/steam/steam_nonsteam_redist.cpp',strict=True,extra=('-include',PS4_STAT))
 compile(cxx,ROOT/'native/steam/orbis/storage_none.cpp')
 compile(cc,QRDIR/'qrcodegen.c')
 compile(cc,ROOT/'native/steam/steam_tls.c',strict=True)
@@ -400,7 +402,7 @@ sources=[*sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/epic').rglob('*
          'native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp','native/steam/steam_bigpicture.inc.cpp',
          'native/steam/steam_bigpicture_state.inc.cpp','native/steam/steam_library_cache.inc.cpp','native/steam/steam_bp.cpp','native/steam/steam_bp.h',
          'native/steam/steam_covers.cpp','native/steam/steam_covers.h','native/steam/steam_nonsteam.cpp',
-         'native/steam/steam_nonsteam.h','native/steam/steam_nonsteam_ui.inc.cpp','native/steam/steam_draw.c','native/steam/steam_draw.h',
+         'native/steam/steam_nonsteam.h','native/steam/steam_nonsteam_redist.cpp','native/steam/steam_nonsteam_redist.h','native/steam/steam_nonsteam_ui.inc.cpp','native/steam/steam_draw.c','native/steam/steam_draw.h',
          'native/steam/steam_ui.h','native/steam/steam_install.cpp','native/steam/steam_storage.cpp','native/steam/steam_storage.h','native/steam/steam_install.h','native/steam/steam_shortcut.h','native/steam/steam_known_games.h','native/steam/steam_shortcut.cpp',
          'native/steam/steam_emu.cpp','native/steam/steam_session.cpp','native/steam/steam_ui.c','native/steam/steam_tls.c',
          'native/steam/orbis/orbis_clock.c','native/steam/orbis/orbis_net_fix.h','native/steam/orbis/orbis_stat_fix.h','native/steam/orbis/curl_config.h',

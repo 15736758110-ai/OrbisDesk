@@ -1855,35 +1855,92 @@ bool ServeOnlineRequest(Shell& shell) {
 
 enum class NonSteamSeedRoute { kNone, kReady, kError };
 
-// Imported games use their game directory as the title root. Apply an optional registry seed
-// through the same Wine helper used for Steam installs, before the imported executable starts.
-NonSteamSeedRoute PrepareNonSteamRegistrySeed(const Game& game, orbisdesk::LaunchEntry* launch) {
+#ifdef GOG_STORE
+// An imported game's redistributables (steam_nonsteam_redist.h, on GOG's runner): the page's Visual C++ choice, and
+// where the game's plan and results are kept (never in the game's folder).
+#define NONSTEAM_MICROSOFT_VC DATA_DIR "/nonsteam-microsoft-vc.txt"
+constexpr char kNonSteamRedistDir[] = DATA_DIR "/nonsteam-redist";
+std::string NonSteamRedistDir(const Game& game) { return std::string(kNonSteamRedistDir) + "/" + std::to_string(game.ns.id); }
+std::vector<orbisdesk::gog::RedistStep> NonSteamRedists(const Game& game) {
+  return orbisdesk::PlanNonSteamRedists(game.ns.program, orbisdesk::MicrosoftVcChosen(NONSTEAM_MICROSOFT_VC, game.ns.id),
+                                        nullptr);
+}
+#endif
+
+// Imported games use their game directory as the title root. Their registry seed, and the redistributables in
+// their folder the prefix lacks, go through steam-open --play as for Steam and GOG games, before the imported
+// executable starts. kNone: neither; the game starts by itself. `redist_run` gets the IDs steam-open runs.
+NonSteamSeedRoute PrepareNonSteamRegistrySeed(const Game& game, orbisdesk::LaunchEntry* launch,
+                                              std::vector<std::string>* redist_run = nullptr) {
   if (!game.non_steam || !launch) return NonSteamSeedRoute::kNone;
   const std::string root = orbisdesk::WindowsToUnix(
       game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program) : game.ns.folder);
   if (root.empty()) return NonSteamSeedRoute::kNone;
   const std::string seed_path = orbisdesk::RegistrySeedPath(root);
-  if (!orbisdesk::PathExists(seed_path)) return NonSteamSeedRoute::kNone;
+  bool seed = false;
+  if (orbisdesk::PathExists(seed_path)) {
+    const std::string state = orbisdesk::RegistrySeedState(root);
+    if (state.empty() && !orbisdesk::SetRegistrySeedState(root, "pending")) return NonSteamSeedRoute::kError;
+    seed = RegistrySeedArmed(root);
+    if (!seed && !(state == "none" || state == "legacy" || state.rfind("applied", 0) == 0))
+      return NonSteamSeedRoute::kError;
+  }
 
-  const std::string state = orbisdesk::RegistrySeedState(root);
-  if (state.empty() && !orbisdesk::SetRegistrySeedState(root, "pending")) return NonSteamSeedRoute::kError;
-  if (!RegistrySeedArmed(root))
-    return state == "none" || state == "legacy" || state.rfind("applied", 0) == 0 ? NonSteamSeedRoute::kNone
-                                                                                  : NonSteamSeedRoute::kError;
+  std::vector<std::string> pending_ids;
+  std::string redist_plan, redist_done;
+#ifdef GOG_STORE
+  namespace og = orbisdesk::gog;
+  // the redistributables still to run in this prefix; a plan that can't be written leaves them for the next Play
+  std::string game_root;
+  const bool microsoft_vc = orbisdesk::MicrosoftVcChosen(NONSTEAM_MICROSOFT_VC, game.ns.id);
+  const auto steps = orbisdesk::PlanNonSteamRedists(game.ns.program, microsoft_vc, &game_root);
+  const std::string redist_dir = NonSteamRedistDir(game);
+  auto pending = og::PendingRedists(steps, og::ReadRedistDone(redist_dir), orbisdesk::RegistrySeedPrefixId());
+  for (const auto& step : steps)
+    note("PWSTEAM nonsteam redist id=%s action=%s", step.id.c_str(), step.run ? "run" : ("skip reason=" + step.reason).c_str());
+  const std::string windows_root = game_root.empty() ? std::string() : orbisdesk::UnixToWindows(game_root);
+  if (!pending.empty() &&
+      (windows_root.empty() || (mkdir(kNonSteamRedistDir, 0777) && errno != EEXIST) ||
+       (mkdir(redist_dir.c_str(), 0777) && errno != EEXIST) ||
+       !og::WriteRedistPlan(redist_dir, og::RedistPlanText(pending, windows_root)))) {
+    note("PWSTEAM nonsteam redist plan=failed errno=%d", errno);
+    pending.clear();
+  }
+  for (const auto& step : pending) pending_ids.push_back(step.id);
+  if (!pending.empty()) {
+    redist_plan = orbisdesk::UnixToWindows(redist_dir + "/" + og::kRedistPlanName);
+    redist_done = orbisdesk::UnixToWindows(redist_dir + "/" + og::kRedistDoneName);
+  }
+#endif
+  if (!seed && pending_ids.empty()) return NonSteamSeedRoute::kNone;
 
-  const std::string seed = orbisdesk::UnixToWindows(seed_path);
-  const std::string seed_state = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedStatePath(root));
-  if (seed.empty() || seed_state.empty()) return NonSteamSeedRoute::kError;
   const std::string plan_dir = kLaunchPlanDir;
   const std::string plan_base = plan_dir + "/" + std::to_string(game.ns.id);
-  if (mkdir(plan_dir.c_str(), 0777) && errno != EEXIST) return NonSteamSeedRoute::kError;
   const std::string command = "\"" + game.ns.program + "\"" +
                               (game.ns.options.empty() ? "" : " " + game.ns.options);
-  const std::string plan = "state=ok\nimage=" + game.ns.program + "\ncommand=" + command +
-                           "\ndirectory=" + (game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program)
-                                                                        : game.ns.folder) +
-                           "\nini=0\nchosen=0\nregistry_seed=" + seed + "\nregistry_state=" + seed_state + "\n";
-  if (!WriteText(plan_base + ".plan", plan, 0644)) return NonSteamSeedRoute::kError;
+  std::string plan = "state=ok\nimage=" + game.ns.program + "\ncommand=" + command +
+                     "\ndirectory=" + (game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program)
+                                                                  : game.ns.folder) +
+                     "\nini=0\nchosen=0\n";
+  bool written = true;
+  if (seed) {
+    const std::string seed_windows = orbisdesk::UnixToWindows(seed_path);
+    const std::string seed_state = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedStatePath(root));
+    written = !seed_windows.empty() && !seed_state.empty();
+    plan += "registry_seed=" + seed_windows + "\nregistry_state=" + seed_state + "\n";
+  }
+  if (!pending_ids.empty()) {
+    written = written && !redist_plan.empty() && !redist_done.empty();
+    plan += "redist_plan=" + redist_plan + "\nredist_done=" + redist_done + "\n";
+  }
+  if (!written || (mkdir(plan_dir.c_str(), 0777) && errno != EEXIST) || !WriteText(plan_base + ".plan", plan, 0644)) {
+    if (seed) return NonSteamSeedRoute::kError;
+    // only redistributables: the game starts without them, and the next Play tries again
+    note("PWSTEAM nonsteam redist launch_plan=failed errno=%d", errno);
+    return NonSteamSeedRoute::kNone;
+  }
+  if (redist_run) *redist_run = pending_ids;
+  note("PWSTEAM nonsteam play registry_seed=%d redist_run=%zu", seed, pending_ids.size());
 
   launch->ok = true;
   launch->image = "C:\\orbis\\steam-open.exe";
@@ -1910,12 +1967,27 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     entry.image = game.ns.program;
     entry.arguments = game.ns.options;
     entry.directory = game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program) : game.ns.folder;
-    const auto seed_route = PrepareNonSteamRegistrySeed(game, &entry);
+    std::vector<std::string> redist_run;
+    const auto seed_route = PrepareNonSteamRegistrySeed(game, &entry, &redist_run);
     if (seed_route == NonSteamSeedRoute::kError) {
       StorageMessage("PLAY\n" + game.name + "\nTHE TITLE REGISTRY SEED COULD NOT BE PREPARED.");
       return false;
     }
-    return LaunchAndWait(shell, game, entry).ended;
+    const bool ended = LaunchAndWait(shell, game, entry).ended;
+#ifdef GOG_STORE
+    // what steam-open wrote for each redistributable it ran (Z:\orbisdesk\steam\gog-redist.txt has its own lines)
+    if (!redist_run.empty()) {
+      const auto done = orbisdesk::gog::ReadRedistDone(NonSteamRedistDir(game));
+      for (const auto& id : redist_run) {
+        const orbisdesk::gog::RedistResult* result = nullptr;
+        if (done)
+          if (const auto found = done->results.find(id); found != done->results.end()) result = &found->second;
+        if (result) note("PWSTEAM nonsteam redist id=%s result=%s code=%u", id.c_str(), result->result.c_str(), result->code);
+        else note("PWSTEAM nonsteam redist id=%s result=none", id.c_str());
+      }
+    }
+#endif
+    return ended;
   }
   const std::string root = GameRoot(game.app);
   orbisdesk::InstalledRecord record;

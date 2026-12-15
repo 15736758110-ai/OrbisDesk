@@ -18,6 +18,7 @@
 #include "gog/plan_file.h"
 #include "installs/install_record.h"
 #include "gog_redist.h"
+#include "steam_nonsteam_redist.h"
 
 #include <sys/stat.h>
 
@@ -787,6 +788,89 @@ void RecordsRoundTrip() {
   CHECK(!og::DecodeInstallRecord("odgog-install 2\n"));
 }
 
+// An imported game's installers (native/steam/steam_nonsteam_redist.h): classified by name, product and folders, found
+// in the game's folder above its bin/Win64 run, one per ID, and run by GOG's rules unless Microsoft's Visual C++ is chosen.
+void NonSteamRedists() {
+  using orbisdesk::ClassifyRedist;
+  using orbisdesk::ExeInfo;
+  const ExeInfo none;
+  auto id = [&](const std::string& path, const ExeInfo& info) {
+    const auto guess = ClassifyRedist(path, info);
+    return guess ? guess->id + " " + guess->arguments : std::string("-");
+  };
+  CHECK(id("_CommonRedist/vcredist/2008/vcredist_x86.exe", none) == "MSVC2008 /q");
+  CHECK(id("_CommonRedist/vcredist/2008/vcredist_x64.exe", none) == "MSVC2008_x64 /q");
+  CHECK(id("Redist/vcredist_2005_x86.exe", none) == "MSVC2005 /q");
+  CHECK(id("_CommonRedist/vcredist/2019/VC_redist.x64.exe", none) == "MSVC2015_x64 /install /quiet /norestart");
+  CHECK(id("Support/vcredist_x86.exe", none) == "-");  // no year anywhere: not guessed
+  ExeInfo product;
+  product.product = "Microsoft Visual C++ 2010  x86 Redistributable";
+  CHECK(id("Support/vcredist_x86.exe", product) == "MSVC2010 /q /norestart");
+  ExeInfo versioned;
+  versioned.version = "9.0.30729.6161";
+  CHECK(id("redist/vcredist.exe", versioned) == "MSVC2008 /q");
+  CHECK(id("redist/x64/vcredist.exe", versioned) == "MSVC2008_x64 /q");
+  CHECK(id("_CommonRedist/PhysX/9.13.0604/PhysX-9.13.0604-SystemSoftware-Legacy.msi", none) == "PHYSX /qn");
+  CHECK(id("Redist/PhysX_9.10.0513_SystemSoftware.exe", none) == "PHYSX ");
+  CHECK(id("Redist/oalinst.exe", none) == "openAL /s");
+  CHECK(id("_CommonRedist/DirectX/Jun2010/DXSETUP.exe", none) == "DirectX /silent");
+  CHECK(id("Engine/Extras/Redist/en-us/UE4PrereqSetup_x64.exe", none) == "UE4REDIST /quiet /norestart");
+  CHECK(id("_CommonRedist/DotNet/windowsdesktop-runtime-6.0.36-win-x64.exe", none) ==
+        "dotNetDesktopRuntime_x64 /install /quiet /norestart");
+  CHECK(id("_CommonRedist/DotNet/4.7.2/NDP472-KB4054530-x86-x64-AllOS-ENU.exe", none) == "dotNet /q /norestart");
+  CHECK(id("_CommonRedist/XNA/4.0/xnafx40_redist.msi", none) == "XNA ");
+  CHECK(id("Game.exe", none) == "-");
+
+  // a game whose program is in Binaries/Win64: its folder is two above, and its installers are found there
+  auto& roots = orbisdesk::Roots();
+  const std::string base = g_scratch.string() + "/nonsteam";
+  roots.drive_c = base + "/drive_c";
+  roots.z = base + "/z";
+  roots.usb = {base + "/usb0"};
+  const std::string game = roots.usb[0] + "/Games/Demo";
+  for (const char* dir : {"/Binaries/Win64", "/_CommonRedist/vcredist/2008", "/_CommonRedist/vcredist/2015",
+                          "/_CommonRedist/vcredist/2022", "/_CommonRedist/DirectX/Jun2010", "/_CommonRedist/PhysX"})
+    fs::create_directories(game + dir);
+  for (const char* file : {"/Binaries/Win64/Demo.exe", "/_CommonRedist/vcredist/2008/vcredist_x86.exe",
+                           "/_CommonRedist/vcredist/2015/vc_redist.x64.exe", "/_CommonRedist/vcredist/2022/vc_redist.x64.exe",
+                           "/_CommonRedist/DirectX/Jun2010/DXSETUP.exe", "/_CommonRedist/PhysX/PhysX_SystemSoftware.msi"}) {
+    FILE* f = std::fopen((game + file).c_str(), "wb");
+    CHECK(f);
+    std::fputs("not a pe", f);
+    std::fclose(f);
+  }
+  const std::string program = "D:\\Games\\Demo\\Binaries\\Win64\\Demo.exe";
+  std::string root;
+  const auto found = orbisdesk::FindRedistInstallers(program, &root);
+  CHECK(root == game && found.size() == 5);
+  auto steps = orbisdesk::PlanNonSteamRedists(program, false, &root);
+  std::map<std::string, og::RedistStep> by_id;
+  for (const auto& step : steps) by_id[step.id] = step;
+  CHECK(steps.size() == 4);  // 2015 and 2022 x64: one ID
+  CHECK(by_id["MSVC2008"].run && by_id["MSVC2008"].arguments == "/q" &&
+        by_id["MSVC2008"].program == "_CommonRedist/vcredist/2008/vcredist_x86.exe");
+  CHECK(!by_id["MSVC2015_x64"].run && by_id["MSVC2015_x64"].reason == "builtin");
+  CHECK(!by_id["DirectX"].run && by_id["DirectX"].reason == "builtin");
+  CHECK(by_id["PHYSX"].run && by_id["PHYSX"].arguments == "/qn");
+  CHECK(orbisdesk::HasModernMsvc(steps));
+  steps = orbisdesk::PlanNonSteamRedists(program, true, &root);
+  for (const auto& step : steps) by_id[step.id] = step;
+  CHECK(by_id["MSVC2015_x64"].run && by_id["MSVC2015_x64"].arguments == "/install /quiet /norestart");
+  CHECK(!by_id["DirectX"].run);
+  // the plan steam-open runs: Windows paths in the game's folder, an MSI through msiexec
+  const auto text = og::RedistPlanText(og::PendingRedists(steps, std::nullopt, "p"), "D:\\Games\\Demo");
+  CHECK(text.find("run\tMSVC2008\tD:\\Games\\Demo\\_CommonRedist\\vcredist\\2008\\vcredist_x86.exe\t") != std::string::npos);
+  CHECK(text.find("msiexec.exe /i \"D:\\Games\\Demo\\_CommonRedist\\PhysX\\PhysX_SystemSoftware.msi\" /qn") != std::string::npos);
+
+  // the page's choice, per game
+  const std::string choices = base + "/microsoft-vc.txt";
+  CHECK(!orbisdesk::MicrosoftVcChosen(choices, 0x80000001u));
+  CHECK(orbisdesk::SetMicrosoftVc(choices, 0x80000001u, true) && orbisdesk::SetMicrosoftVc(choices, 0x80000002u, true));
+  CHECK(orbisdesk::MicrosoftVcChosen(choices, 0x80000001u) && orbisdesk::MicrosoftVcChosen(choices, 0x80000002u));
+  CHECK(orbisdesk::SetMicrosoftVc(choices, 0x80000001u, false));
+  CHECK(!orbisdesk::MicrosoftVcChosen(choices, 0x80000001u) && orbisdesk::MicrosoftVcChosen(choices, 0x80000002u));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -795,6 +879,7 @@ int main(int argc, char** argv) {
   g_scratch = argv[2];
   RecordsRoundTrip();
   RedistChoices();
+  NonSteamRedists();
   Gen2Installs();
   Gen2Resumes();
   Gen1Installs();

@@ -28,6 +28,7 @@ with tempfile.TemporaryDirectory(prefix='orbisdesk-gog-',dir=sys.argv[1] if len(
     protocol=re.findall(r"'(\w+)'",script[script.index('GOG_PROTOCOL=['):script.index(']',script.index('GOG_PROTOCOL=['))])
     sources=['tests/gog_host.cpp','native/gog/gog_account.cpp','native/gog/gog_library.cpp','native/gog/gog_session.cpp',
              'native/gog/gog_install.cpp','native/gog/gog_redist.cpp','native/gog/gog_details.cpp','native/steam/steam_session.cpp',
+             'native/steam/steam_nonsteam.cpp','native/steam/steam_nonsteam_redist.cpp',
              *[str(playden/'gog'/(n+'.cpp')) for n in protocol],
              str(playden/'installs/install_record.cpp'),str(playden/'stores/gog_update.cpp'),
              str(playden/'steam/backend/json.cpp'),str(playden/'steam/backend/http_client.cpp')]

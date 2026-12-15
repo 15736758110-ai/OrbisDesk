@@ -51,6 +51,7 @@ struct ExeInfo {
   bool pe = false;
   std::string arch;     // "x86", "x64", "other"
   std::string product;  // UTF-8, "" when none
+  std::string version;  // FileVersion, else ProductVersion ("9.0.30729.6161"), "" when none
 };
 ExeInfo ReadExeInfo(const std::string& unix_path);
 
@@ -61,6 +62,13 @@ struct LinkTarget {
 };
 LinkTarget ReadLink(const std::string& unix_path);
 LinkTarget ParseLink(const std::string& bytes);
+
+// The redistributable installers in an imported game's folder (steam_nonsteam_redist.h): the game's folder is the
+// program's, or the one above its bin/Win64 run (`root` gets it, a console path), and the walk goes four folders
+// below it, at most 300 folders, links not followed. Files named like Microsoft's, NVIDIA's, Creative's and Epic's
+// installers (vcredist, vc_redist, physx, oalinst, dxsetup, ue4prereqsetup, windowsdesktop-runtime, dotnetfx, ndp,
+// xnafx...), as paths in the game's folder with '/' separators, by path, at most 32.
+std::vector<std::string> FindRedistInstallers(const std::string& program, std::string* root);
 
 // Setup, uninstall, updater, crash reporter and redistributable programs: never offered as a game.
 bool ExcludedProgram(const std::string& file_name);

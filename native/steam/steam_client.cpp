@@ -133,6 +133,7 @@
 #include "gog_details.h"
 #include "gog_install.h"
 #include "gog_redist.h"
+#include "steam_nonsteam_redist.h"
 #include "gog_signin.h"
 #include "platform/secret.h"
 #endif
