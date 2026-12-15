@@ -662,11 +662,14 @@ int pw_hw_steam_exe_running(const char *name)
 /* Steam Big Picture returns over the desktop once no program it started is still open (a launcher may end
  * before its game): how many programs are open now */
 int pw_hw_open_programs(void);
+extern int pw_hw_separate_open(void) __attribute__((weak));  /* native/pop_loader_spawn.h (06.71) */
 int pw_hw_open_programs(void)
 {
     pthread_mutex_lock(&lock);
     int count=program_count;
     pthread_mutex_unlock(&lock);
+    /* a program in a separate process (GOG Diablo's launcher): starting, or with a window */
+    if(pw_hw_separate_open && pw_hw_separate_open()) count++;
     return count;
 }
 /* Editor identity is independent of the runtime owner, and stays pinned until menu close. */
