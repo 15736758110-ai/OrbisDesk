@@ -1638,6 +1638,11 @@ for arch,windows in (('x86_64-windows','system32'),('i386-windows','syswow64')):
         if (module.is_file() and not keep_library_copy(module.name) and twin.is_file()
                 and twin.read_bytes()==module.read_bytes()):
             module.unlink();library_copies_removed.append(module.relative_to(data).as_posix())
+# The sealed prefix may already contain an older user32 in lib/wine. Reapply the freshly-built PE64 after pruning
+# so the package cannot silently keep that stale file when adding the Qt compatibility API.
+gui_user32=gui['modules']['user32.dll']
+copy_verified(ROOT/'out/wine-gui'/gui_user32['path'],
+             data/'wine/lib/wine/x86_64-windows/user32.dll',gui_user32['sha256'])
 qt_user32=data/'wine/lib/wine/x86_64-windows/user32.dll'
 if not qt_user32.is_file() or b'SkipPointerFrameMessages' not in qt_user32.read_bytes():
     raise SystemExit('Qt compatibility: the patched x64 user32 builtin must be shipped from lib/wine')
