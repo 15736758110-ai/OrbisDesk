@@ -309,7 +309,7 @@ bool Keyboard(const std::string& field, const bp::Cover& cover, std::string* tex
       return true;
     } else if (button == STEAM_UI_CROSS) {
       std::string ch;
-      switch (bp::KeyAt(view.row, view.col, view.shift, &ch)) {
+      switch (bp::KeyAt(view.row, view.col, view.layer, &ch)) {
         case bp::kKeyChar:
           if (view.text.size() < most) view.text += ch;
           break;
