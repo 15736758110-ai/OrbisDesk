@@ -950,7 +950,8 @@ replacement = '''        if ((ptr = map_reserved_area( start, end, host_size, to
          * placeholders through views_tree so the full range is checked before registration. */
         if (alloc_type & MEM_RESERVE_PLACEHOLDER)
         {
-            if (!(ptr = map_free_area( start, end, host_size, top_down, unix_prot, align_mask )))
+            if (!(ptr = map_free_area( start, end, host_size, top_down,
+                                      pw_backing_prot ? PROT_NONE : unix_prot, align_mask )))
                 return STATUS_NO_MEMORY;
             TRACE( "PWVM placeholder from free view range %p-%p\\n", ptr, (char *)ptr + size );
             goto done;
