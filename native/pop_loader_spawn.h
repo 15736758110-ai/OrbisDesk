@@ -16,7 +16,6 @@
 #include <string.h>
 #include <unistd.h>
 #include <pthread.h>
-#include <time.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -216,19 +215,6 @@ static struct pop_sep_frame pop_sep_shown;      /* header of the frame on screen
 static uint32_t *pop_sep_pixels;               /* its pixels, pop_sep_shown.w * .h */
 static size_t pop_sep_pixels_cap;
 static int pop_sep_visible;
-/* 06.71: a separate process counts as an open program for Big Picture (pw_hw_separate_open, native/hw_overlay.c
- * pw_hw_open_programs) from its start request until its first window connects (at most POP_SEP_STARTING_S), and
- * while its windows are connected. GOG Diablo's launcher, separate: Big Picture came back over it after 1-5 s, and
- * each Play then started another launcher. */
-enum {POP_SEP_STARTING_S=30};
-static volatile int pop_sep_connected;
-static volatile long pop_sep_starting_until;   /* CLOCK_MONOTONIC seconds, 0 for none */
-static long pop_sep_now_s(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (long)t.tv_sec;}
-int pw_hw_separate_open(void);
-int pw_hw_separate_open(void){
-    const long until=pop_sep_starting_until;
-    return pop_sep_connected || (until && pop_sep_now_s()<until);
-}
 extern void pw_hw_cursor_moved(void);           /* platform/ps4/pw_wine_sink_ps4.c: re-show the output */
 
 static int pop_sep_read_all(int fd,void *buf,size_t len){
@@ -251,7 +237,6 @@ static void *pop_sep_surface_thread(void *arg){
         int client=accept(fd,NULL,NULL);
         if(client<0){if(errno!=EINTR){pop_sep_log(log,"surface_accept_errno",errno);usleep(100000);}continue;}
         pop_sep_log(log,"surface_connected",client);
-        pop_sep_connected=1;pop_sep_starting_until=0;
         unsigned long frames=0;
         for(;;){
             struct pop_sep_frame hdr;
@@ -272,7 +257,6 @@ static void *pop_sep_surface_thread(void *arg){
             pw_hw_cursor_moved();
         }
         pthread_mutex_lock(&pop_sep_surface_lock);pop_sep_visible=0;pthread_mutex_unlock(&pop_sep_surface_lock);
-        pop_sep_connected=0;
         pw_hw_cursor_moved();
         pop_sep_log(log,"surface_closed_frames",(long)frames);
         close(client);
@@ -358,7 +342,6 @@ static void *pop_separate_watch(void *arg){
             char app[8192];size_t got=fread(app,1,sizeof(app)-1,req);app[got]=0;fclose(req);
             unlink(POP_SEP_REQUEST);
             pop_sep_log(log,"spawn_requested",(long)got);
-            pop_sep_starting_until=pop_sep_now_s()+POP_SEP_STARTING_S;
 #if PW_IMAGE_VIEW_FD_RELEASE
             {
                 extern void pw_wine_resource_snapshot(const char *);
@@ -395,7 +378,6 @@ static void *pop_separate_watch(void *arg){
                 FILE *ff=fopen(failed,"w");if(ff){fprintf(ff,"%ld\n",sent);fclose(ff);chmod(failed,0666);}
                 unlink(POP_SEP_JOB);   /* no stale job for the next start */
                 pop_sep_log(log,"spawn_failed_reported",(long)token);
-                pop_sep_starting_until=0;
             }
         }
         usleep(200000);
