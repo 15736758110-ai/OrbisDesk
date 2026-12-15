@@ -1296,6 +1296,52 @@ static int reg_sync_default(char *out,size_t *used,size_t capacity,const char *b
     *used=*used-target_size+source_size;
     return 1;
 }
+/* One named value ("name"=...) in a registry block: 1 with its whole line, 0 when the key exists without it
+ * (*line is then where a value goes: after the key line and its #time/#class lines), -1 when the key is absent. */
+static int reg_value_line(const char *data,size_t size,const char *key,const char *value,const char **line,size_t *line_size)
+{
+    struct reg_key wanted={key,strlen(key)};
+    size_t value_len=strlen(value);
+    for(size_t pos=0;pos<size;) {
+        size_t end=pos;while(end<size && data[end]!='\n')end++;
+        const char *name=NULL;size_t len=data[pos]=='['?reg_key_at(data+pos,&name):0;
+        if(len && reg_key_equal(&wanted,name,len)) {
+            size_t at=end<size?end+1:end,insert=at;int values=0;
+            while(at<size && data[at]!='[') {
+                size_t line_end=at;while(line_end<size && data[line_end]!='\n')line_end++;
+                if(data[at]=='#' && !values) insert=line_end+(line_end<size?1:0);
+                else if(data[at]=='"' || data[at]=='@') values=1;
+                if(line_end-at>value_len+2 && data[at]=='"' && data[at+1+value_len]=='"' &&
+                   data[at+2+value_len]=='=') {
+                    struct reg_key here={data+at+1,value_len};
+                    if(reg_key_equal(&here,value,value_len)) {
+                        *line=data+at;*line_size=line_end+(line_end<size?1:0)-at;return 1;
+                    }
+                }
+                at=line_end+(line_end<size?1:0);
+            }
+            *line=data+insert;*line_size=0;return 0;
+        }
+        pos=end+(end<size?1:0);
+    }
+    return -1;
+}
+/* Add one build value to a key the live registry already has. The key merge below copies only keys the live file
+ * lacks, so a value a newer package adds to an existing key (FontSubstitutes "Times New Roman") never reached
+ * installed consoles. A value the live registry already has, the user's or Wine's, is kept. */
+static int reg_add_value(char *out,size_t *used,size_t capacity,const char *build,size_t build_size,
+                         const char *key,const char *value)
+{
+    const char *source=NULL,*target=NULL;size_t source_size=0,target_size=0;
+    if(reg_value_line(build,build_size,key,value,&source,&source_size)!=1 ||
+       reg_value_line(out,*used,key,value,&target,&target_size)!=0) return 0;
+    if(source[source_size-1]!='\n' || *used>capacity-source_size) return -1;
+    size_t offset=(size_t)(target-out);
+    memmove(out+offset+source_size,out+offset,*used-offset+1);
+    memcpy(out+offset,source,source_size);
+    *used+=source_size;
+    return 1;
+}
 static void merge_system_reg(void)
 {
     static const char live_path[]="/data/wine-prefix/system.reg",build_path[]="/data/wine-prefix/system.reg.build",
@@ -1368,6 +1414,20 @@ static void merge_system_reg(void)
         if(r<0) {note(HW_BUILD " system_reg_merge browser_handler_capacity key=%u\n",i);}
         else updated+=(unsigned)r;
     }
+    /* Liberation Serif in place of Times New Roman (tools/wine_fonts.py stage_liberation_serif; GOG Diablo's
+     * menus), once per app version with the key merge: Fonts and FontSubstitutes exist on every installed prefix. */
+    static const char fonts_key[]="Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\Fonts",
+                      substitutes_key[]="Software\\\\Microsoft\\\\Windows NT\\\\CurrentVersion\\\\FontSubstitutes";
+    static const struct {const char *key,*value;} build_values[]={
+        {fonts_key,"Liberation Serif (TrueType)"},{fonts_key,"Liberation Serif Bold (TrueType)"},
+        {fonts_key,"Liberation Serif Italic (TrueType)"},{fonts_key,"Liberation Serif Bold Italic (TrueType)"},
+        {substitutes_key,"Times New Roman"}};
+    unsigned values_added=0;
+    for(unsigned i=0;!already_done && i<sizeof(build_values)/sizeof(build_values[0]);i++) {
+        int r=reg_add_value(out,&used,out_capacity,build,build_size,build_values[i].key,build_values[i].value);
+        if(r<0) note(HW_BUILD " system_reg_merge value_capacity value=%u\n",i);
+        else values_added+=(unsigned)r;
+    }
     int rc=0;
     /* W230: never write unless both files look whole (the prefix's registry is about 1.4 MB and
      * 7000 keys); a cut read would replace system.reg with a fragment (W229) */
@@ -1377,7 +1437,7 @@ static void merge_system_reg(void)
              live_size,build_size,live_keys,build_keys);
         free(out);free(table);free(build);free(live);return;
     }
-    if(added || updated) {
+    if(added || updated || values_added) {
         int fd=open(temp_path,O_CREAT|O_TRUNC|O_WRONLY,0666);
         size_t done=0;
         while(fd>=0 && done<used) {ssize_t n=write(fd,out+done,used-done);if(n<=0)break;done+=(size_t)n;}
@@ -1386,9 +1446,9 @@ static void merge_system_reg(void)
         if(!rc) rc=sceKernelRename(temp_path,live_path);
         if(rc) unlink(temp_path);
     }
-    note(HW_BUILD " system_reg_merge live_keys=%u build_keys=%u added=%u browser_handlers_updated=%u bytes=%zu rc=0x%08x\n",
-         live_keys,build_keys,added,updated,added||updated?used:live_size,(unsigned)rc);
-    if(!rc && (!already_done || added || updated)) {
+    note(HW_BUILD " system_reg_merge live_keys=%u build_keys=%u added=%u values_added=%u browser_handlers_updated=%u bytes=%zu rc=0x%08x\n",
+         live_keys,build_keys,added,values_added,updated,added||updated||values_added?used:live_size,(unsigned)rc);
+    if(!rc && (!already_done || added || updated || values_added)) {
         marker=open(marker_path,O_CREAT|O_WRONLY|O_TRUNC,0644);
         if(marker>=0) {
             char line[96];int n=snprintf(line,sizeof(line),"%s added=%u\n",HW_BUILD,added);

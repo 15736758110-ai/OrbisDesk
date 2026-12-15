@@ -3,7 +3,7 @@
 """W303 (W001 kept in reports/wine-hardware-w001/release-w001): real Wine boot objects, automatic PE32 launch, file logs and packaged host UI."""
 import argparse,hashlib,json,os,pathlib,shutil,struct,subprocess,sys,tarfile
 from wine_prefix import validate_package
-from wine_fonts import stage_fonts
+from wine_fonts import stage_fonts,stage_liberation_serif
 from orbis_package import package_app
 from orbis_self import set_exec_type
 from project_brand import normalize_marker
@@ -583,6 +583,10 @@ for e in gui['modules'].values():
 for name in ('gui-window64.exe','gui-text64.exe'):
     copy_verified(ROOT/gui['targets'][name]['path'],prefix/'drive_c/orbis'/name,gui['targets'][name]['sha256'])
 stage_fonts(ROOT,ROOT/'out/wine-gui',gui['fonts'],prefix)
+# 2026-12-14: Times New Roman's metric twin, Liberation Serif 2.1.5 (tools/wine_fonts.py stage_liberation_serif;
+# GOG Diablo's menus). Pinned in product-assets.lock.json; SIL OFL 1.1, its LICENSE to Fonts\licenses.
+liberation_spec=json.loads((ROOT/'product-assets.lock.json').read_text())['downloads']['liberation-fonts']
+liberation_fonts=stage_liberation_serif(ROOT/liberation_spec['path'],liberation_spec['sha256'],prefix)
 # W116: the same window fixture as a PE32 (i386), the first 32-bit GUI program under WoW64
 # (wowprospero) on hardware; opened from the desktop it relaunches the title (kernelbase).
 gui32=work/'gui-window32.exe'
