@@ -266,17 +266,18 @@ std::string TrimSeedLine(std::string_view line) {
   return std::string(line);
 }
 
-// Keep a title's hand-written or installer-captured values when GOG refreshes the seed from its metadata and script.
-// Existing values win; only generated entries not already present are appended. Registry seeds are applied in order,
-// so appending a duplicate would silently overwrite a user's value.
+// The refreshed seed: the generated values (GOG metadata, title defaults, install scripts), then any value of the
+// existing seed the generated ones don't name, such as a line added by hand. Generated values win, so a refresh at
+// Play still corrects an older OrbisDesk's values and follows a new path or build. A value the game or the user
+// changed in the registry is kept anyway: steam-open writes back only the seed's values the registry no longer has
+// (RegistrySeedToApply).
 std::string MergeRegistrySeed(const std::string& existing, const std::string& generated) {
-  if (existing.empty()) return generated;
-  if (generated.empty()) return existing;
+  if (existing.empty() || generated.empty()) return generated.empty() ? existing : generated;
 
-  std::set<std::string> identities;
-  const auto collect = [&](const std::string& text, bool append, std::string* additions) {
+  std::set<std::string> generated_names;
+  // calls each(section, name, line) for each value line of `text`
+  const auto walk = [](const std::string& text, const auto& each) {
     std::string section;
-    std::string appended_section;
     std::size_t at = 0;
     while (at < text.size()) {
       const std::size_t end = text.find('\n', at);
@@ -290,27 +291,28 @@ std::string MergeRegistrySeed(const std::string& existing, const std::string& ge
       }
       const std::size_t equals = line.find('=');
       if (section.empty() || equals == std::string::npos) continue;
-      const std::string name = TrimSeedLine(std::string_view(line).substr(0, equals));
-      const bool inserted = identities.insert(SeedIdentity(section, name)).second;
-      if (!append || !inserted) continue;
-      if (appended_section.empty()) {
-        *additions += "\n; Added by OrbisDesk from GOG install metadata or scripts.\n";
-      }
-      if (SeedIdentity(section, "") != SeedIdentity(appended_section, "")) {
-        *additions += "\n[" + section + "]\n";
-        appended_section = section;
-      }
-      *additions += line + "\n";
+      each(section, TrimSeedLine(std::string_view(line).substr(0, equals)), line);
     }
   };
-
-  collect(existing, false, nullptr);
-  std::string additions;
-  collect(generated, true, &additions);
-  std::string merged = existing;
-  if (!additions.empty()) {
+  walk(generated, [&](const std::string& section, const std::string& name, const std::string&) {
+    generated_names.insert(SeedIdentity(section, name));
+  });
+  std::string kept, kept_section;
+  std::set<std::string> kept_names;
+  walk(existing, [&](const std::string& section, const std::string& name, const std::string& line) {
+    const std::string identity = SeedIdentity(section, name);
+    if (generated_names.count(identity) || !kept_names.insert(identity).second) return;
+    if (kept.empty()) kept += "\n; Kept from the previous seed: values OrbisDesk does not generate.\n";
+    if (SeedIdentity(section, "") != SeedIdentity(kept_section, "") || kept_section.empty()) {
+      kept += "\n[" + section + "]\n";
+      kept_section = section;
+    }
+    kept += line + "\n";
+  });
+  std::string merged = generated;
+  if (!kept.empty()) {
     if (merged.back() != '\n') merged += '\n';
-    merged += additions;
+    merged += kept;
   }
   return merged;
 }
@@ -356,7 +358,8 @@ ScriptsRun RunScripts(const std::string& root, const std::vector<std::uint64_t>&
   return result;
 }
 
-// The GOG metadata and script values as <root>/registry.seed, preserving any title-local entries already there.
+// The GOG metadata and script values as <root>/registry.seed, with the existing seed's other values
+// (MergeRegistrySeed).
 // False when it couldn't be written. `changed`: the seed's text is different now.
 bool WriteSeed(const std::string& root, const std::vector<pg::RegistrySetting>& registry, std::size_t* values,
                bool* changed) {
