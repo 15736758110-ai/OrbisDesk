@@ -112,6 +112,10 @@ SISTEMA → IDIOMA ofrece español (`lang=es`), inglés (`en`), portugués (`pt`
 `lang=` el menú está en inglés. El valor del ítem muestra el nombre completo del idioma pendiente (`ESPAÑOL`,
 `PORTUGUÊS`, `FRANÇAIS`...), y el deslizador de abajo muestra un código corto por posición: `ES EN PT FR DE IT TR`.
 
+Los diálogos propios de OrbisDesk en el escritorio, los que preguntan antes de reiniciarse para ejecutar solo un
+programa o avisan que un programa ya está abierto (`tools/build-guest-hw.py`), siguen el mismo ajuste en los siete
+idiomas; sin una línea `lang=` están en inglés. Leen `overlay.ini` cada vez que se abre uno.
+
 Todos los textos del menú, los nombres de los botones de MAPEO DE TECLAS y la etiqueta `SALIDA` de las estadísticas
 salen de una tabla por idioma. La fuente de 5×7 dibuja las letras acentuadas que necesitan estos idiomas como una letra
 base más una marca: agudo, grave, circunflejo, tilde y diéresis arriba de la letra, y la cedilla (`Ç`, `ç`) debajo de
