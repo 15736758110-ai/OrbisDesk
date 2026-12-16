@@ -157,7 +157,7 @@ for item in gbe.iterdir():shutil.copyfile(item,misc/item.name)
 out=ROOT/'out/steam-s4';shutil.rmtree(out,ignore_errors=True)
 title='OrbisDesk Steam'
 pkg=package_app(ROOT,app,out,title,TITLE_ID,CONTENT,version=VERSION,filename='OrbisDesk-Steam-S4-%s.pkg'%VERSION)
-sources=['native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp','native/steam/steam_bigpicture.inc.cpp',
+sources=['native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp','native/steam/steam_bigpicture.inc.cpp','native/steam/steam_layouts.inc.cpp','native/steam/steam_input_padmap.h',
          'native/steam/steam_bigpicture_state.inc.cpp','native/steam/steam_library_cache.inc.cpp','native/steam/steam_bp.cpp','native/steam/steam_covers.cpp','native/steam/steam_nonsteam.cpp','native/steam/steam_nonsteam.h','native/steam/steam_nonsteam_ui.inc.cpp','native/steam/steam_draw.c','native/steam/steam_install.cpp','native/steam/steam_install.h','native/steam/steam_storage.cpp','native/steam/steam_storage.h','native/steam/steam_shortcut.cpp','native/steam/steam_shortcut.h','native/steam/steam_known_games.h','native/steam/steam_emu.cpp','native/steam/steam_session.cpp','native/steam/steam_ui.c','native/steam/steam_tls.c',
          'native/steam/mbedtls_user_config.h','native/steam/orbis/curl_config.h','native/steam/orbis/orbis_net_fix.h']
 manifest={'build':BUILD,'title':title,'title_id':TITLE_ID,'app_version':VERSION,

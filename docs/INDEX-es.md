@@ -230,6 +230,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [FPS_LIMIT-es.md](FPS_LIMIT-es.md) — Límite de FPS (por programa)
 - [FRAME_GENERATION-es.md](FRAME_GENERATION-es.md) — Generación de fotogramas (experimental)
 - [GUEST_COMPATIBILITY-es.md](GUEST_COMPATIBILITY-es.md) — Compatibilidad al iniciar guests: candidata 04.59
+- [HOLLOW_KNIGHT_MEDIA-AND-CLOUD-2026-12-12-es.md](HOLLOW_KNIGHT_MEDIA-AND-CLOUD-2026-12-12-es.md) — Hollow Knight: vídeo y guardados en la nube — 2026-12-12
 - [HOME_TILES-es.md](HOME_TILES-es.md) — Íconos de juegos en la pantalla de inicio de la PS4
 - [INPROC_SYNC-es.md](INPROC_SYNC-es.md) — Sincronización dentro del proceso (eventos, semáforos y mutex sin el wineserver)
 - [MANAGE_INSTALLATION-es.md](MANAGE_INSTALLATION-es.md) — Administrar la instalación
@@ -238,10 +239,13 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [OVERLAY_MENU-es.md](OVERLAY_MENU-es.md) — El menú del overlay con L3+R3 (04.31)
 - [POP_SEPARATE_PROCESS-es.md](POP_SEPARATE_PROCESS-es.md) — Procesos de Windows separados (fases B–D de PoP)
 - [PROCESS_FAMILY_PROBES-es.md](PROCESS_FAMILY_PROBES-es.md) — Sondas de familias de procesos para launchers de base fija
+- [PS4_PRO_NEO-es.md](PS4_PRO_NEO-es.md) — Modo PS4 Pro (Neo)
 - [RELEASES-es.md](RELEASES-es.md) — Construcción del producto, releases y rama de desarrollo
 - [RELEASE_LICENSES-es.md](RELEASE_LICENSES-es.md) — Licencias del release (alpha-1)
 - [RELEASE_TRACES-es.md](RELEASE_TRACES-es.md) — Trazas en release: un solo interruptor para el alpha-1
+- [RELEASE_UPDATES-es.md](RELEASE_UPDATES-es.md) — Actualizaciones de OrbisDesk
 - [RUNTIME_SIZE-es.md](RUNTIME_SIZE-es.md) — Tamaño del runtime
+- [SCALING-es.md](SCALING-es.md) — Escalado (experimental)
 - [SEAMONKEY_DESCRIPTORS-es.md](SEAMONKEY_DESCRIPTORS-es.md) — SeaMonkey y los descriptores de archivo del título
 - [SEAMONKEY_FILE_LOCKS-es.md](SEAMONKEY_FILE_LOCKS-es.md) — SeaMonkey, SQLite y los bloqueos de rangos de bytes
 - [SEAMONKEY_FLEXIBLE_MEMORY-es.md](SEAMONKEY_FLEXIBLE_MEMORY-es.md) — SeaMonkey y la memoria flexible
