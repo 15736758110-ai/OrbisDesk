@@ -17,6 +17,7 @@
 // package already there answers "already" at once. Logs carry IDs, counts and codes, never a path or a name.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -64,6 +65,28 @@ std::size_t ForgetUninstalledMsvc(std::optional<gog::RedistDone>* done, const st
 // missing until the next start, which restores Wine's (hw_install_vcrt_repair). Microsoft's copies are never touched.
 // Returns how many it deleted.
 std::size_t RemoveWineMsvcCopies(const std::vector<gog::RedistStep>& pending, const std::string& windows_dir);
+
+// A PE file's version resource (VS_FIXEDFILEINFO's file version): {major, minor, build, revision}, or none.
+std::optional<std::array<unsigned, 4>> PeFileVersion(const std::string& path);
+
+// The prefix's VC\Runtimes\<x64|x86> version in Wine's system.reg text: {major, minor, build}, or none.
+std::optional<std::array<unsigned, 3>> RegistryMsvcVersion(const std::string& system_reg, bool x64);
+
+// Microsoft's Visual C++ bundle writes HKLM\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\<arch> after its
+// packages; the packages alone (vc_runtime*.msi) don't, and Unreal's launchers check it (LEGO Batman: Legacy of the
+// Dark Knight wants 14.42.34438). Wine's own value (loader/wine.inf, 14.42.34433) ships in OrbisDesk's
+// system.reg.build, so every OrbisDesk update puts it back (docs/REGISTRY_ACROSS_UPDATES.md: the build's keys win).
+// Keeps an OrbisDesk section in the game's registry.seed (`seed_path`, the user's own lines untouched) with the
+// version of Microsoft's msvcp140.dll in system32 (x64) and syswow64 (x86), and drops it while those are Wine's.
+// `written`: the seed file changed; `rearm`: it has to be applied again (it changed, or the prefix's registry,
+// `system_reg_path`, says less than it). `windows_dir`: the prefix's C:\windows as a console path.
+struct MsvcSeedResult {
+  bool written = false;
+  bool rearm = false;
+  bool failed = false;
+};
+MsvcSeedResult KeepMsvcSeed(const std::string& seed_path, const std::string& windows_dir,
+                            const std::string& system_reg_path);
 
 // The page's per-game choice, kept in `path` as one id per line (0600).
 bool MicrosoftVcChosen(const std::string& path, std::uint32_t id);

@@ -949,6 +949,78 @@ void NonSteamRedists() {
   CHECK(orbisdesk::ForgetUninstalledMsvc(&done, windows) == 0 && done->results.size() == 3);
   std::optional<og::RedistDone> no_done;
   CHECK(orbisdesk::ForgetUninstalledMsvc(&no_done, windows) == 0);
+
+  // Microsoft's msvcp140.dll: its version resource, then the game's registry.seed section
+  const auto pe = [](const std::string& path, unsigned major, unsigned minor, unsigned build, unsigned rbuild) {
+    std::string data = "MZ....This program cannot be run in DOS mode";
+    data.resize(256, '\0');
+    const std::uint32_t words[4] = {0xFEEF04BDu, 0x00010000u, major << 16 | minor, build << 16 | rbuild};
+    for (const auto word : words)
+      for (int i = 0; i < 4; ++i) data.push_back(static_cast<char>(word >> (8 * i) & 0xff));
+    data.resize(512, '\0');
+    FILE* f = std::fopen(path.c_str(), "wb");
+    CHECK(f);
+    std::fwrite(data.data(), 1, data.size(), f);
+    std::fclose(f);
+  };
+  pe(windows + "/system32/msvcp140.dll", 14, 44, 35211, 0);
+  const auto version = orbisdesk::PeFileVersion(windows + "/system32/msvcp140.dll");
+  CHECK(version && (*version)[0] == 14 && (*version)[1] == 44 && (*version)[2] == 35211 && (*version)[3] == 0);
+  CHECK(!orbisdesk::PeFileVersion(windows + "/syswow64/vcruntime140.dll"));
+
+  const std::string reg = "WINE REGISTRY Version 2\n\n[Software\\\\Microsoft\\\\VisualStudio\\\\14.0\\\\VC\\\\Runtimes\\\\x64] 1797197047\n"
+                          "#time=1dd8b48499db466\n\"Bld\"=dword:00008681\n\"Installed\"=dword:00000001\n"
+                          "\"Major\"=dword:0000000e\n\"Minor\"=dword:0000002a\n\"Rbld\"=dword:00000000\n"
+                          "\"Version\"=\"14.42.34433.0\"\n\n[Software\\\\Other] 1\n\"Bld\"=dword:1\n";
+  const auto live = orbisdesk::RegistryMsvcVersion(reg, true);
+  CHECK(live && (*live)[0] == 14 && (*live)[1] == 42 && (*live)[2] == 34433);
+  CHECK(!orbisdesk::RegistryMsvcVersion(reg, false));
+  const std::string system_reg = base + "/system.reg";
+  put(system_reg, reg.c_str());
+
+  // the user's own seed lines stay; the section is added once and the seed is armed again
+  const std::string seed = base + "/registry.seed";
+  put(seed, "[HKCU\\Software\\Example]\n\"Key\"=string:\"mine\"");
+  auto kept = orbisdesk::KeepMsvcSeed(seed, windows, system_reg);
+  CHECK(kept.written && kept.rearm && !kept.failed);
+  std::string seed_text;
+  {
+    FILE* f = std::fopen(seed.c_str(), "rb");
+    CHECK(f);
+    char buffer[4096];
+    seed_text.assign(buffer, std::fread(buffer, 1, sizeof(buffer), f));
+    std::fclose(f);
+  }
+  CHECK(seed_text.rfind("[HKCU\\Software\\Example]\n\"Key\"=string:\"mine\"\n; OrbisDesk:", 0) == 0);
+  CHECK(seed_text.find("[HKLM\\SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64]\n\"Installed\"=dword:1\n"
+                  "\"Major\"=dword:14\n\"Minor\"=dword:44\n\"Bld\"=dword:35211\n\"Rbld\"=dword:0\n"
+                  "\"Version\"=string:\"v14.44.35211.00\"\n") != std::string::npos);
+  CHECK(seed_text.find("Runtimes\\x86") == std::string::npos);  // syswow64's msvcp140.dll is Microsoft's but has no version
+  // the registry already says 14.44: nothing to do
+  put(system_reg, "WINE REGISTRY Version 2\n\n[Software\\\\Microsoft\\\\VisualStudio\\\\14.0\\\\VC\\\\Runtimes\\\\x64] 1\n"
+                  "\"Bld\"=dword:0000898b\n\"Major\"=dword:0000000e\n\"Minor\"=dword:0000002c\n");
+  kept = orbisdesk::KeepMsvcSeed(seed, windows, system_reg);
+  CHECK(!kept.written && !kept.rearm && !kept.failed);
+  // an update put Wine's 14.42 back: applied again, the file unchanged
+  put(system_reg, reg.c_str());
+  kept = orbisdesk::KeepMsvcSeed(seed, windows, system_reg);
+  CHECK(!kept.written && kept.rearm);
+  // Wine's msvcp140.dll again: the section goes, the user's lines stay
+  put(windows + "/system32/msvcp140.dll", "MZ....Wine builtin DLL....");
+  kept = orbisdesk::KeepMsvcSeed(seed, windows, system_reg);
+  CHECK(kept.written && !kept.rearm);
+  {
+    FILE* f = std::fopen(seed.c_str(), "rb");
+    CHECK(f);
+    char buffer[4096];
+    seed_text.assign(buffer, std::fread(buffer, 1, sizeof(buffer), f));
+    std::fclose(f);
+  }
+  CHECK(seed_text == "[HKCU\\Software\\Example]\n\"Key\"=string:\"mine\"\n");
+  // no seed and Wine's runtime: no file made
+  fs::remove(seed);
+  kept = orbisdesk::KeepMsvcSeed(seed, windows, system_reg);
+  CHECK(!kept.written && !kept.rearm && !fs::exists(seed));
 }
 
 }  // namespace

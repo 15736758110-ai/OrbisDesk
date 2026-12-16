@@ -1894,6 +1894,18 @@ NonSteamSeedRoute PrepareNonSteamRegistrySeed(const Game& game, orbisdesk::Launc
       game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program) : game.ns.folder);
   if (root.empty()) return NonSteamSeedRoute::kNone;
   const std::string seed_path = orbisdesk::RegistrySeedPath(root);
+#ifdef GOG_STORE
+  // Microsoft's Visual C++ in the prefix: its VC\Runtimes version in this game's registry.seed, applied again
+  // whenever the prefix's registry says less (an OrbisDesk update puts Wine's 14.42 back)
+  if (orbisdesk::MicrosoftVcChosen(NONSTEAM_MICROSOFT_VC, game.ns.id)) {
+    const auto kept = orbisdesk::KeepMsvcSeed(seed_path, orbisdesk::WindowsToUnix("C:\\windows"),
+                                              "/data/wine-prefix/system.reg");
+    const bool armed = kept.rearm && orbisdesk::SetRegistrySeedState(root, "pending");
+    if (kept.written || kept.rearm || kept.failed)
+      note("PWSTEAM nonsteam msvc_seed written=%d rearm=%d armed=%d failed=%d", kept.written, kept.rearm, armed,
+           kept.failed);
+  }
+#endif
   bool seed = false;
   if (orbisdesk::PathExists(seed_path)) {
     const std::string state = orbisdesk::RegistrySeedState(root);

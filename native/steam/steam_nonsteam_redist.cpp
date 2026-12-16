@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <set>
 #include <utility>
@@ -86,9 +87,9 @@ std::string VcArguments(int year) {
   return "/install /quiet /norestart";        // 2012 on: WiX Burn bundles
 }
 
-bool WriteSynced(const std::string& path, const std::string& text) {
+bool WriteSynced(const std::string& path, const std::string& text, mode_t mode = 0600) {
   const std::string temp = path + ".new";
-  const int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0600);
+  const int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, mode);
   if (fd < 0) return false;
   std::size_t written = 0;
   while (written < text.size()) {
@@ -389,6 +390,153 @@ std::size_t RemoveWineMsvcCopies(const std::vector<gog::RedistStep>& pending, co
       if (stat(path.c_str(), &st) == 0 && WineOwnDll(path) && unlink(path.c_str()) == 0) ++removed;
     }
   return removed;
+}
+
+
+namespace {
+
+std::optional<std::string> ReadSmall(const std::string& path, std::size_t limit) {
+  FILE* file = std::fopen(path.c_str(), "rb");
+  if (!file) return std::nullopt;
+  std::string text;
+  char buffer[65536];
+  std::size_t got;
+  while ((got = std::fread(buffer, 1, sizeof(buffer), file)) > 0) {
+    text.append(buffer, got);
+    if (text.size() > limit) {
+      std::fclose(file);
+      return std::nullopt;
+    }
+  }
+  std::fclose(file);
+  return text;
+}
+
+std::uint32_t Le32(const std::string& data, std::size_t at) {
+  return static_cast<std::uint32_t>(static_cast<unsigned char>(data[at])) |
+         static_cast<std::uint32_t>(static_cast<unsigned char>(data[at + 1])) << 8 |
+         static_cast<std::uint32_t>(static_cast<unsigned char>(data[at + 2])) << 16 |
+         static_cast<std::uint32_t>(static_cast<unsigned char>(data[at + 3])) << 24;
+}
+
+constexpr char kMsvcSeedBegin[] = "; OrbisDesk: Microsoft's Visual C++ runtime in this prefix (kept by OrbisDesk, do not edit)";
+constexpr char kMsvcSeedEnd[] = "; OrbisDesk: end of Microsoft's Visual C++ runtime";
+
+std::string MsvcSeedSection(bool x64, const std::array<unsigned, 4>& v) {
+  char text[512];
+  std::snprintf(text, sizeof(text),
+                "[%s\\SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\%s]\n\"Installed\"=dword:1\n"
+                "\"Major\"=dword:%u\n\"Minor\"=dword:%u\n\"Bld\"=dword:%u\n\"Rbld\"=dword:%u\n"
+                "\"Version\"=string:\"v%u.%u.%u.%02u\"\n",
+                x64 ? "HKLM" : "HKLM32", x64 ? "x64" : "x86", v[0], v[1], v[2], v[3], v[0], v[1], v[2], v[3]);
+  return text;
+}
+
+}  // namespace
+
+std::optional<std::array<unsigned, 4>> PeFileVersion(const std::string& path) {
+  const auto data = ReadSmall(path, 64u << 20);
+  if (!data || data->size() < 64 || data->compare(0, 2, "MZ") != 0) return std::nullopt;
+  // VS_FIXEDFILEINFO: dwSignature 0xFEEF04BD, dwStrucVersion, dwFileVersionMS, dwFileVersionLS
+  static const char signature[] = "\xBD\x04\xEF\xFE";
+  for (std::size_t at = data->find(signature, 0, 4); at != std::string::npos; at = data->find(signature, at + 4, 4)) {
+    if (at % 4 || at + 16 > data->size()) continue;
+    const std::uint32_t ms = Le32(*data, at + 8), ls = Le32(*data, at + 12);
+    return std::array<unsigned, 4>{ms >> 16, ms & 0xffff, ls >> 16, ls & 0xffff};
+  }
+  return std::nullopt;
+}
+
+std::optional<std::array<unsigned, 3>> RegistryMsvcVersion(const std::string& system_reg, bool x64) {
+  const std::string key = x64 ? "[software\\\\microsoft\\\\visualstudio\\\\14.0\\\\vc\\\\runtimes\\\\x64]"
+                              : "[software\\\\wow6432node\\\\microsoft\\\\visualstudio\\\\14.0\\\\vc\\\\runtimes\\\\x86]";
+  std::size_t at = 0;
+  while (at < system_reg.size()) {
+    std::size_t end = system_reg.find('\n', at);
+    if (end == std::string::npos) end = system_reg.size();
+    if (end - at >= key.size() && Lower(system_reg.substr(at, key.size())) == key) {
+      std::array<unsigned, 3> version{0, 0, 0};
+      bool found[3] = {false, false, false};
+      static const char* const names[3] = {"\"major\"=dword:", "\"minor\"=dword:", "\"bld\"=dword:"};
+      for (at = end + 1; at < system_reg.size() && system_reg[at] != '\n' && system_reg[at] != '['; at = end + 1) {
+        end = system_reg.find('\n', at);
+        if (end == std::string::npos) end = system_reg.size();
+        const std::string line = Lower(system_reg.substr(at, end - at));
+        for (int i = 0; i < 3; ++i)
+          if (line.rfind(names[i], 0) == 0) {
+            version[i] = static_cast<unsigned>(std::strtoul(line.c_str() + std::strlen(names[i]), nullptr, 16));
+            found[i] = true;
+          }
+      }
+      if (!found[0] || !found[1] || !found[2]) return std::nullopt;
+      return version;
+    }
+    at = end + 1;
+  }
+  return std::nullopt;
+}
+
+MsvcSeedResult KeepMsvcSeed(const std::string& seed_path, const std::string& windows_dir,
+                            const std::string& system_reg_path) {
+  MsvcSeedResult result;
+  if (seed_path.empty() || windows_dir.empty()) return result;
+  // what the section should say: each architecture whose msvcp140.dll is Microsoft's
+  std::string section;
+  std::array<unsigned, 4> wanted[2];
+  bool has[2] = {false, false};
+  for (int i = 0; i < 2; ++i) {
+    const bool x64 = i == 0;
+    const std::string dll = windows_dir + (x64 ? "/system32/" : "/syswow64/") + "msvcp140.dll";
+    struct stat st;
+    if (stat(dll.c_str(), &st) != 0 || WineOwnDll(dll)) continue;
+    const auto version = PeFileVersion(dll);
+    if (!version || (*version)[0] != 14) continue;
+    wanted[i] = *version;
+    has[i] = true;
+    section += MsvcSeedSection(x64, *version);
+  }
+  // the seed with its OrbisDesk section replaced (or removed), the user's lines as they were
+  struct stat seed_st;
+  const bool exists = stat(seed_path.c_str(), &seed_st) == 0;
+  std::string text;
+  if (exists) {
+    const auto read = ReadSmall(seed_path, 1u << 20);
+    if (!read) {
+      result.failed = true;
+      return result;
+    }
+    text = *read;
+  }
+  std::string kept = text;
+  const auto begin = kept.find(kMsvcSeedBegin);
+  if (begin != std::string::npos) {
+    auto end = kept.find(kMsvcSeedEnd, begin);
+    end = end == std::string::npos ? kept.size() : kept.find('\n', end);
+    kept.erase(begin, end == std::string::npos ? std::string::npos : end + 1 - begin);
+  }
+  std::string updated = kept;
+  if (!section.empty()) {
+    if (!updated.empty() && updated.back() != '\n') updated += '\n';
+    updated += std::string(kMsvcSeedBegin) + "\n" + section + kMsvcSeedEnd + "\n";
+  }
+  if (updated != text && (exists || !section.empty())) {
+    if (updated.empty() ? unlink(seed_path.c_str()) != 0 : !WriteSynced(seed_path, updated, 0666)) {
+      result.failed = true;
+      return result;
+    }
+    result.written = true;
+  }
+  if (section.empty()) return result;
+  result.rearm = result.written;
+  // an OrbisDesk update put Wine's value back: apply the seed again
+  if (const auto reg = ReadSmall(system_reg_path, 256u << 20))
+    for (int i = 0; i < 2; ++i) {
+      if (!has[i]) continue;
+      const auto live = RegistryMsvcVersion(*reg, i == 0);
+      const std::array<unsigned, 3> want{wanted[i][0], wanted[i][1], wanted[i][2]};
+      if (!live || *live < want) result.rearm = true;
+    }
+  return result;
 }
 
 }  // namespace orbisdesk
