@@ -88,3 +88,17 @@ Desde otra carpeta, Burn se copia a `%TEMP%\{guid}\.cr\` y arranca esa copia com
 Ahora, un invitado que arranca su propia imagen con un parámetro `-burn.` en la línea de comandos recibe una copia privada de esa imagen en `%TEMP%\OrbisDesk-burn-<hilo>-<tick>\`, como la que Burn hace de sí mismo en otras carpetas. La copia se carga como otro módulo junto al padre, que sigue corriendo, y los handles heredados del padre siguen abiertos. Un hilo espera a que termine el invitado de la copia y después la borra (`PWBURN own_image`, `PWBURN copy_removed`). Si no se puede hacer la copia, el inicio sigue como antes. Los demás programas que se reinician a sí mismos siguen usando W210.
 
 El cambio se verificó generando el overlay de invitados y compilando kernelbase para x86_64 e i386. Falta la prueba en la consola: desinstalar y reparar el redistribuible x86 desde Agregar o quitar programas. El log debería mostrar `PWBURN own_image`, después `PWBURN inherited kind=1 valid=1 flags=0x1`, ningún `relaunch_later`, y la interfaz propia de Burn.
+
+## 06.91: se liberan los archivos de un juego de 32 bits que se cuelga
+
+GTA IV: The Ballad of Gay Tony falló al cargar su mapa (run-0520, ver el issue 326). Después su salida se detuvo y nunca cerró los archivos del juego, así que el resto del título siguió fallando con `EMFILE`. Big Picture ya no podía abrir la carpeta del juego y mostraba el juego importado como faltante hasta reiniciar OrbisDesk.
+
+El log mostró por qué. Después de `other_threads_wait=0 count=33` no aparecía la línea `windows of this thread destroyed` ni la línea `PWGUEST files`. W209 le da `DefWindowProc` a cada ventana de un invitado antes de `DestroyWindow`, para que el `WM_DESTROY` propio del programa no se ejecute cuando sus otros hilos ya terminaron. Buscaba `SetWindowLongPtrW`, que el user32 de 32 bits no exporta (`LdrGetProcedureAddress "SetWindowLongPtrW" ... not found in ...syswow64\user32.dll`). Por eso W209 se omitía en todos los invitados de 32 bits. El `WM_DESTROY` de GTA IV se ejecutó con sus otros hilos terminados y nunca volvió, y el cierre de archivos de W206, que venía después de las ventanas, nunca se ejecutó.
+
+Tres cambios en `tools/build-guest-hw.py`:
+
+- Un invitado de 32 bits usa `SetWindowLongW`, así que W209 también funciona con programas de 32 bits.
+- `ps4_guest_exit_process` cierra los archivos y objetos con nombre del invitado (`ps4_guest_close_files`) en cuanto terminan sus otros hilos, antes de sus ventanas. Una ventana que todavía se trabe ya no deja los archivos abiertos. La llamada propia de `ps4_guest_unload` ya no encuentra nada.
+- `CreateFileA` registra el archivo con su propio llamador. `CreateFileW` veía como llamador al `CreateFileA` de kernelbase, código de Windows, así que los archivos que un programa abría con `CreateFileA` nunca se registraban. Un handle ya registrado no se registra dos veces.
+
+El cambio se verificó generando el overlay de invitados y compilando `file.c` y `process.c` para x86_64 e i386. Falta la prueba en la consola: arrancar TBoGT hasta que se cuelgue. El log debería mostrar `PWGUEST files module=00D90000 closed=N` con N en los cientos, después `windows of this thread destroyed`, y Big Picture debería seguir mostrando el juego. TBoGT en sí todavía se queda sin descriptores al cargar; eso es otro cambio.
