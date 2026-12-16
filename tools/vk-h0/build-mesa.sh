@@ -61,6 +61,8 @@ if [ "${VARIANT:-}" = wine ]; then
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-release.py "$MESA/src/amd/common/ac_ps4_drm.c"
   # W126: VK_EXT_map_memory_placed for Wine's 32-bit programs (DXVK x86)
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-placed.py "$MESA"
+  # PEAK run-0084: a buffer with no free direct memory range of its size is made of pieces
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-pieces.py "$MESA/src/amd/common/ac_ps4_drm.c"
   # 04.27 (docs/SHADER_CACHE.md): each pipeline create's time and cache hit, for the sink's PWPERF line
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-pipeline-trace.py "$MESA"
   # 04.27: Mesa's disk shader cache (zlib from the sysroot), its index allowed in memory on the PS4
