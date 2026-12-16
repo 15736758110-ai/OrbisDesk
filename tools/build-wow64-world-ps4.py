@@ -16,7 +16,6 @@ the moment a 32-bit PEB exists. Here it becomes per thread:
 - NtCreateThreadEx with flag 0x01000000 (PW_THREAD_CREATE_WOW64) starts a WoW64 thread from a 64-bit
   one (thread.c), with its TEB below 4 GiB (virtual.c virtual_alloc_teb_ex), its CPU area for i386
   and a 32-bit stack. A 32-bit thread's own threads are WoW64 as they always were.
-- IsWow64Process2 from a 32-bit thread names the i386 machine for its own process (system.c).
 - ProcessWow64Information answers for the calling thread (process.c); get_cpu_area looks at the
   thread asked about (thread.c); the initial 32-bit code selector is 0x33 in every process
   (signal_x86_64.c, W137 set it only for a 32-bit main image).
@@ -238,22 +237,6 @@ replace('process','''    case ProcessWineMakeProcessSystem:
 
     case ProcessWineMakeProcessSystem:
         if (size != sizeof(HANDLE *)) return STATUS_INFO_LENGTH_MISMATCH;''')
-
-# system.c: IsWow64Process2 (RtlWow64GetProcessMachines) from a 32-bit thread about its own process
-# names the 32-bit machine, as 64-bit Windows does. The server knows only the 64-bit main image, so
-# without this a 32-bit program (the WiX Burn bundle of VC_redist.x64.exe) thinks it runs on 32-bit
-# Windows, plans no x64 package and exits 0.
-replace('system','''                if (!(ret = wine_server_call( req ))) machine = reply->machine;
-            }
-            SERVER_END_REQ;
-            if (ret) return ret;
-''','''                if (!(ret = wine_server_call( req ))) machine = reply->machine;
-            }
-            SERVER_END_REQ;
-            if (ret) return ret;
-            if (process == NtCurrentProcess() && is_wow64() && is_machine_64bit( machine ))
-                machine = wow_machine();  /* OrbisDesk: this thread is 32-bit */
-''')
 
 # virtual.c: a WoW64 thread's TEB below 4 GiB; the 32-bit address limit, set late.
 replace('virtual','''NTSTATUS virtual_alloc_teb( struct thread_data *data )
