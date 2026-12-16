@@ -6343,6 +6343,127 @@ if _text.count(_old)!=2:raise SystemExit('Unexpected count of the already-open t
 _target.write_text(_text.replace(_old,'L"This program is already open. Wait for its window to appear, or close it before opening it again."'))
 revisions.append({'path':sources['kernelbase']['process'],'module':'kernelbase','why':'The already-open dialog in English (W293).'})
 
+# #319's SYSTEM > LANGUAGE for the guest model's dialogs: the overlay keeps it as "lang=xx" in C:\orbis\overlay.ini
+# (native/hw_overlay.c). Each dialog exists in Spanish (as first written) and English (W293): lang=es shows Spanish,
+# every other language, or none, English. Read at each dialog, so a change in the overlay applies at once.
+revise('kernelbase','process','#include "ps4_guest.h"','''#include "ps4_guest.h"
+
+/* #319: the overlay's SYSTEM > LANGUAGE, "lang=xx" in C:\\\\orbis\\\\overlay.ini (native/hw_overlay.c). These
+ * dialogs exist in Spanish and English: lang=es gets Spanish, every other language (or no file) English. */
+static BOOL ps4_ui_es( void )
+{
+    HANDLE file = CreateFileW( L"C:\\\\orbis\\\\overlay.ini", GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
+    DWORD size, got = 0;
+    const char *line;
+    char *text;
+    BOOL es = FALSE;
+
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    size = GetFileSize( file, NULL );
+    if (size != INVALID_FILE_SIZE && size < (1u << 20) && (text = HeapAlloc( GetProcessHeap(), 0, size + 1 )))
+    {
+        if (ReadFile( file, text, size, &got, NULL ))
+        {
+            text[got] = 0;
+            for (line = text; line; line = strchr( line, '\\n' ) ? strchr( line, '\\n' ) + 1 : NULL)
+                if (!strncmp( line, "lang=", 5 ))
+                {
+                    es = line[5] == 'e' && line[6] == 's' && (!line[7] || line[7] == '\\n' || line[7] == '\\r');
+                    break;
+                }
+        }
+        HeapFree( GetProcessHeap(), 0, text );
+    }
+    CloseHandle( file );
+    return es;
+}
+#define PS4_UI( es, en ) (ps4_ui_es() ? (es) : (en))''','The dialogs follow the overlay language (#319).')
+for old, new in (
+    # W293: the 32-bit world failed, its loader lock held
+    ('''                          L"This 32-bit program could not be opened inside the desktop (error %lu: thread %04lx holds "
+                          L"the 32-bit loader lock and has not released it, so 32-bit programs cannot start until "
+                          L"OrbisDesk restarts).\\n\\n"
+                          L"To open it, OrbisDesk restarts and runs it on its own; when you close it, you return to the "
+                          L"desktop. Open programs will be closed. Continue?", error, ps4_world_loader_owner );''',
+     '''                          PS4_UI( L"No se pudo abrir este programa de 32 bits dentro del escritorio (error %lu: el hilo "
+                                  L"%04lx tiene el bloqueo del cargador de 32 bits y no lo soltó, así que los programas de "
+                                  L"32 bits no pueden arrancar hasta que OrbisDesk se reinicie).\\n\\n"
+                                  L"Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; al cerrarlo vuelve al escritorio. "
+                                  L"Se cerrarán los programas abiertos. ¿Continuar?",
+                                  L"This 32-bit program could not be opened inside the desktop (error %lu: thread %04lx holds "
+                                  L"the 32-bit loader lock and has not released it, so 32-bit programs cannot start until "
+                                  L"OrbisDesk restarts).\\n\\n"
+                                  L"To open it, OrbisDesk restarts and runs it on its own; when you close it, you return to "
+                                  L"the desktop. Open programs will be closed. Continue?" ), error, ps4_world_loader_owner );'''),
+    # the 32-bit world failed
+    ('''                          L"This 32-bit program could not be opened inside the desktop (error %lu).\\n\\n"
+                          L"To open it, OrbisDesk restarts and runs it on its own; when you close it, you return to the "
+                          L"desktop. Open programs will be closed. Continue?", error );''',
+     '''                          PS4_UI( L"No se pudo abrir este programa de 32 bits dentro del escritorio (error %lu).\\n\\n"
+                                  L"Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; al cerrarlo vuelve al escritorio. "
+                                  L"Se cerrarán los programas abiertos. ¿Continuar?",
+                                  L"This 32-bit program could not be opened inside the desktop (error %lu).\\n\\n"
+                                  L"To open it, OrbisDesk restarts and runs it on its own; when you close it, you return to "
+                                  L"the desktop. Open programs will be closed. Continue?" ), error );'''),
+    # W262: a PE32 whose base another program holds
+    ('''                      L"This 32-bit program needs the same memory address as another program open on the "
+                      L"desktop, and it cannot be moved.\\n\\n"
+                      L"To open it, OrbisDesk restarts and runs it on its own, with the same arguments; when you close "
+                      L"it, you return to the desktop. Open programs will be closed. Continue?" );''',
+     '''                      PS4_UI( L"Este programa de 32 bits necesita la misma dirección de memoria que otro programa "
+                              L"abierto en el escritorio y no se puede mover.\\n\\n"
+                              L"Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo, con los mismos argumentos; al "
+                              L"cerrarlo vuelve al escritorio. Se cerrarán los programas abiertos. ¿Continuar?",
+                              L"This 32-bit program needs the same memory address as another program open on the "
+                              L"desktop, and it cannot be moved.\\n\\n"
+                              L"To open it, OrbisDesk restarts and runs it on its own, with the same arguments; when you "
+                              L"close it, you return to the desktop. Open programs will be closed. Continue?" ) );'''),
+    # #252: a 64-bit program whose fixed base another guest holds (the one W293 did not have yet)
+    ('''                          L"Este programa necesita una dirección de memoria que todavía ocupa otro programa del "
+                          L"escritorio, y no se puede mover.\\n\\n"
+                          L"Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; al cerrarlo vuelve al escritorio. "
+                          L"Se cerrarán los programas abiertos. ¿Continuar?" );''',
+     '''                          PS4_UI( L"Este programa necesita una dirección de memoria que todavía ocupa otro programa "
+                                  L"del escritorio, y no se puede mover.\\n\\n"
+                                  L"Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; al cerrarlo vuelve al "
+                                  L"escritorio. Se cerrarán los programas abiertos. ¿Continuar?",
+                                  L"This program needs a memory address that another desktop program still holds, and "
+                                  L"it cannot be moved.\\n\\n"
+                                  L"To open it, OrbisDesk restarts and runs it on its own; when you close it, you return "
+                                  L"to the desktop. Open programs will be closed. Continue?" ) );'''),
+    # a PE32, or a program marked to run alone
+    ('''                    L"This is a 32-bit program. To open it, OrbisDesk restarts and runs it on its own; "
+                    L"when you close it, you return to the desktop.\\n\\nOpen programs will be closed. Continue?" :
+                    L"This program runs on its own: OrbisDesk restarts to open it, and when you close it, you return "
+                    L"to the desktop.\\n\\nOpen programs will be closed. Continue?",''',
+     '''                    PS4_UI( L"Este es un programa de 32 bits. Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; "
+                            L"al cerrarlo vuelve al escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?",
+                            L"This is a 32-bit program. To open it, OrbisDesk restarts and runs it on its own; "
+                            L"when you close it, you return to the desktop.\\n\\nOpen programs will be closed. Continue?" ) :
+                    PS4_UI( L"Este programa se ejecuta solo: OrbisDesk se reinicia para abrirlo y al cerrarlo vuelve "
+                            L"al escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?",
+                            L"This program runs on its own: OrbisDesk restarts to open it, and when you close it, you "
+                            L"return to the desktop.\\n\\nOpen programs will be closed. Continue?" ),'''),
+    # a DLL of the program's own name already loaded
+    ('''L"This program cannot be opened now: it uses its own %s, and another one is "
+                      L"already loaded (%s).\\n\\nRestart OrbisDesk and open this program before the other one.", clash, loaded );''',
+     '''PS4_UI( L"Este programa no puede abrirse ahora: usa su propia %s y ya hay otra cargada "
+                      L"(%s).\\n\\nReiniciá OrbisDesk y abrilo antes que el otro programa.",
+                      L"This program cannot be opened now: it uses its own %s, and another one is "
+                      L"already loaded (%s).\\n\\nRestart OrbisDesk and open this program before the other one." ),
+                      clash, loaded );'''),
+):
+    revise('kernelbase','process',old,new,'A dialog in the overlay language (#319).')
+# the "already open" box, twice
+_text=_target.read_text()
+_old='L"This program is already open. Wait for its window to appear, or close it before opening it again."'
+if _text.count(_old)!=2:raise SystemExit('Unexpected count of the already-open text: %d'%_text.count(_old))
+_target.write_text(_text.replace(_old,'PS4_UI( L"Este programa ya está abierto. Esperá a que aparezca su ventana, o cerralo antes de '
+                                 'volver a abrirlo.", L"This program is already open. Wait for its window to appear, or close it '
+                                 'before opening it again." )'))
+revisions.append({'path':sources['kernelbase']['process'],'module':'kernelbase','why':'The already-open dialog in the overlay language (#319).'})
+
 # W235 (pe32-en-explorer-plan.md P6): the same modules, built for x86_64 (out/guest-hw) and for i386
 # alpha-1 (W299: a 403 KB release run log): diagnostic lines of guests and of the 32-bit world follow OrbisDesk's
 # trace switch, PW_TRACE=0|1 from the launcher (platform/ps4/pw_trace.h; unset counts as on). Failures still log.
