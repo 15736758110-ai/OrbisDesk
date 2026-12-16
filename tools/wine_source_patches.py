@@ -15,7 +15,8 @@ SOURCE=ROOT/'.deps/wine/source'
 PATCHES=(ROOT/'patches/wine/0005-quartz-mp3-without-gstreamer.patch',
          ROOT/'patches/wine/0006-msvproc-reject-undersized-video-buffers.patch',
          ROOT/'patches/wine/0007-mfsrcsnk-preserve-demuxer-sample-time.patch',
-         ROOT/'patches/wine/0008-mfreadwrite-synthesize-missing-sample-time.patch')
+         ROOT/'patches/wine/0008-mfreadwrite-synthesize-missing-sample-time.patch',
+         ROOT/'patches/wine/0009-user32-skip-pointer-frame-messages.patch')
 
 def _git(*args,check=False):
     return subprocess.run(['git','-C',str(SOURCE),*args],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,check=check)

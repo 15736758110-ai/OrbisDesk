@@ -923,13 +923,18 @@ void *anon_mmap_alloc( size_t size, int prot )
     if (prot == PROT_NONE)
     {
         extern int pw_ps4_kernel_reserve( void **address, size_t bytes, int flags, size_t alignment );
+        /* Placeholder placement is selected by map_view() through Wine's views_tree.
+         * Keep this low-level fallback kernel-first for callers outside that path. */
         void *ptr = NULL;
         int rc = pw_ps4_kernel_reserve( &ptr, size, 0, host_page_size );
 
         if (!rc && ptr) return ptr;
-        PW_HIGH_LOG( "PWVM reserve of %#zx bytes failed rc=%#x; trying high reservation/mmap\\n", size, rc );
+        PW_HIGH_LOG( "PWVM placeholder kernel reserve of %#zx bytes failed rc=%#x; trying high reservation\\n",
+                     size, rc );
         if (!is_wow64() && (ptr = pw_anon_reserve_high( size )) != MAP_FAILED)
             return ptr;
+        errno = ENOMEM;
+        return MAP_FAILED;
     }
     else
     {
@@ -1067,6 +1072,124 @@ text=substitute(text,'''    pages_vprot_size = ((size_t)host_addr_space_limit >>
 #endif
         pages_vprot_size = (pw_vprot_limit >> page_shift >> pages_vprot_shift) + 1;
     }''','virtual.c')
+needle = '''        if ((ptr = map_reserved_area( start, end, host_size, top_down, unix_prot, align_mask )))
+        {
+            TRACE( "got mem in reserved area %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+
+        if (start > address_space_start || end < host_addr_space_limit || top_down)'''
+replacement = '''        if ((ptr = map_reserved_area( start, end, host_size, top_down, unix_prot, align_mask )))
+        {
+            TRACE( "got mem in reserved area %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+
+#ifdef __ORBIS__
+        /* run-0493: mmap chose a range overlapping a live Wine placeholder. Choose new
+         * placeholders through views_tree so the full range is checked before registration. */
+        if (alloc_type & MEM_RESERVE_PLACEHOLDER)
+        {
+            if (!(ptr = map_free_area( start, end, host_size, top_down,
+                                      pw_backing_prot ? PROT_NONE : unix_prot, align_mask )))
+                return STATUS_NO_MEMORY;
+            TRACE( "PWVM placeholder from free view range %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+#endif
+
+        if (start > address_space_start || end < host_addr_space_limit || top_down)'''
+text = substitute(text, needle, replacement, 'virtual.c')
+# MEM_REPLACE_PLACEHOLDER may also include MEM_COMMIT. Wine updates its vprot table in
+# this branch without going through set_protection(); commit backing here before vprot
+# marks the pages committed, otherwise the later protect call skips the Orbis map.
+text=substitute(text,'''        view->protect = vprot | VPROT_PLACEHOLDER;
+        set_vprot( view, base, size, vprot );''','''#ifdef __ORBIS__
+        if (vprot & VPROT_COMMITTED)
+        {
+            int pw_prot = get_unix_prot( vprot );
+            ERR( "PWVM placeholder replacement commit base=%p size=%#zx prot=%#x\\n", base, size, pw_prot );
+            if (pw_prot) pw_commit_backing( base, size, pw_prot );
+        }
+#endif
+        view->protect = vprot | VPROT_PLACEHOLDER;
+        set_vprot( view, base, size, vprot );''','virtual.c')
+# W309 (experimental): free placeholders created by PCSX2's 4 KiB split operations must be
+# represented as Windows-page-aligned Wine views even when the Orbis host page is 16 KiB.
+# Other view types retain Wine's host-page alignment requirement; mainstream hosts have
+# matching 4 KiB host/Windows pages, so the exception has no effect there.
+text=substitute(text,'''    assert( !((UINT_PTR)base & host_page_mask) );''','''#ifdef __ORBIS__
+    assert( !((UINT_PTR)base & ((vprot & VPROT_FREE_PLACEHOLDER) ? page_mask : host_page_mask)) );
+#else
+    assert( !((UINT_PTR)base & host_page_mask) );
+#endif''','virtual.c')
+# W310: permit section replacement of a Windows-page-aligned placeholder even when its
+# address is not host-page-aligned. Wine's logical view tree owns the subpage; the host
+# mapping path still validates and reports whether it can represent the backing safely.
+unaligned_guard = '''    if ((UINT_PTR)*addr_ptr & host_page_mask)
+    {
+        ERR( "unaligned placeholder at %p\\n", *addr_ptr );
+        return STATUS_MAPPED_ALIGNMENT;
+    }'''
+unaligned_replace = '''    if ((UINT_PTR)*addr_ptr & host_page_mask)
+    {
+#ifdef __ORBIS__
+        /* PCSX2 Fastmem replaces Windows-page placeholders at 4 KiB granularity. */
+        if (alloc_type & MEM_REPLACE_PLACEHOLDER)
+            ERR( "PWVM Fastmem subpage section replace addr=%p size=%#zx\\n", *addr_ptr, *size_ptr );
+        else
+#endif
+        {
+            ERR( "unaligned placeholder at %p\\n", *addr_ptr );
+            return STATUS_MAPPED_ALIGNMENT;
+        }
+    }'''
+unaligned_guard_count = text.count(unaligned_guard)
+if unaligned_guard_count != 2:
+    raise SystemExit(f'Unexpected context in NtMapViewOfSection variants: found {unaligned_guard_count} alignment guards')
+# Wine has the same host-page guard in both NtMapViewOfSection and
+# NtMapViewOfSectionEx. Apply the Orbis-only replacement rule to both.
+text = text.replace(unaligned_guard, unaligned_replace)
+# Capture the exact view pair that trips Wine's overlap invariant on the console.
+text = substitute(text, '''        TRACE( "overlapping view %p-%p for %p-%p\\n",
+               view->base, (char *)view->base + view->size, base, (char *)base + size );
+        assert( view->protect & VPROT_SYSTEM );''', '''        TRACE( "overlapping view %p-%p for %p-%p\\n",
+               view->base, (char *)view->base + view->size, base, (char *)base + size );
+#ifdef __ORBIS__
+        ERR( "PWVM create_view overlap new=%p-%p prot=%#x old=%p-%p prot=%#x\\n",
+             base, (char *)base + size, vprot, view->base, (char *)view->base + view->size, view->protect );
+#endif
+        assert( view->protect & VPROT_SYSTEM );''', 'virtual.c')
+# W308 (experimental): PCSX2 Fastmem splits a host-aligned 16 KiB placeholder at 4 KiB
+# boundaries. Wine tracks placeholders at Windows-page granularity, while Orbis mmap can
+# replace only 16 KiB host pages. Permit 4 KiB split edges and round the remap below. This can
+# replace adjacent 4 KiB aliases in a host page; the PCSX2 test determines whether its mapping
+# sequence safely recreates them.
+text=substitute(text,'''        if ((UINT_PTR)base & host_page_mask ||
+            ((size & host_page_mask) && base + size != (char *)view->base + view->size))''','''#ifdef __ORBIS__
+        if (0)
+#else
+        if ((UINT_PTR)base & host_page_mask ||
+            ((size & host_page_mask) && base + size != (char *)view->base + view->size))
+#endif''','virtual.c')
+text=substitute(text,'''        status = remove_pages_from_view( view, base, size );''','''#ifdef __ORBIS__
+        if (((UINT_PTR)base & host_page_mask) || (size & host_page_mask))
+            ERR( "PWVM Fastmem placeholder subpage split base=%p size=%#zx view=%p-%p\\n",
+                 base, size, view->base, (char *)view->base + view->size );
+#endif
+        status = remove_pages_from_view( view, base, size );''','virtual.c')
+text=substitute(text,'''    anon_mmap_fixed( view->base, ROUND_SIZE( 0, view->size, host_page_mask ), PROT_NONE, 0 );''','''#ifdef __ORBIS__
+    {
+        char *host_base = ROUND_ADDR( view->base, host_page_mask );
+        size_t host_size = ROUND_SIZE( view->base, view->size, host_page_mask );
+        if (host_size != view->size || host_base != view->base)
+            ERR( "PWVM Fastmem host-page remap view=%p size=%#zx map=%p size=%#zx\\n",
+                 view->base, view->size, host_base, host_size );
+        anon_mmap_fixed( host_base, host_size, PROT_NONE, 0 );
+    }
+#else
+    anon_mmap_fixed( view->base, ROUND_SIZE( 0, view->size, host_page_mask ), PROT_NONE, 0 );
+#endif''','virtual.c')
 selected=work/'virtual.c';selected.write_text(text)
 obj=work/'virtual.o'
 command=[str(selected) if arg==str(original) else str(obj) if arg==str(ROOT/'build/wine-boot/virtual.o') else arg
