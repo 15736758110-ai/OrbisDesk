@@ -59,7 +59,16 @@ dbt_flags=['--target=x86_64-pc-freebsd12-elf','-fPIC','-funwind-tables','-march=
            '-ffunction-sections','-fdata-sections','-fvisibility=hidden',*PREFIX_MAP]
 for name in dbt:
     obj=work/'unix'/(name[:-2]+'.o');unix_objects.append(obj)
-    run(['clang',*dbt_flags,'-c',UP/'src'/name,'-o',obj])
+    source=UP/'src'/name
+    if name=='pw_x86_hostexec.c':
+        source=work/'src'/name
+        adaptations.append(adapt(UP/'src'/name,source,[
+            ('        regs[2] &= ~((1u << 11) | (1u << 16) | (1u << 21));   /* XOP, FMA4, TBM */\n    }\n}',
+             '        regs[2] &= ~((1u << 11) | (1u << 16) | (1u << 21));   /* XOP, FMA4, TBM */\n    }\n'
+             '    /* The per-EXE identity is shared with native WoW64; feature masking above remains unchanged. */\n'
+             '    extern void pw_cpu_profile_apply_cpuid(uint32_t,uint32_t,uint32_t[4]);\n'
+             '    pw_cpu_profile_apply_cpuid(leaf,subleaf,regs);\n}'),]))
+    run(['clang',*dbt_flags,'-I'+str(ROOT/'platform/ps4'),'-c',source,'-o',obj])
 
 # PE side: wowprospero.dll, as tools/build_wowprospero.sh links it.
 pe_flags=['-I'+str(MODULE),'-I'+str(HOST/'include'),'-I'+str(WINE/'include'),'-I'+str(WINE/'include/msvcrt'),

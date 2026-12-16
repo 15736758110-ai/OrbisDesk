@@ -153,7 +153,7 @@ def main():
                'separate_launcher.exe', 'separate_game.exe', 'separate_inverse.exe']
     inputs = ['native/pop_wine_child.c', 'native/pop_child_sink.c', 'native/pop_wine_child_stubs.c', 'native/pop_prx_probe.c',
               'platform/ps4/pw_wine_request_write.c',
-              'native/process_p014_child.c', 'native/pop_separate.h', 'native/pop_wine_join_core.h', 'native/pop_wine_proto.h',
+              'platform/ps4/pw_cpu_profiles.h', 'native/process_p014_child.c', 'native/pop_separate.h', 'native/pop_wine_join_core.h', 'native/pop_wine_proto.h',
               'native/pop_separate_window.h', 'fixtures/win32/separate_d1.c', 'fixtures/win32/separate_d2.c',
               'fixtures/win32/separate_pair.c', 'tools/build-pop-wine-child.py']
     manifest = {'schema_version': 1, 'remote_dir': '/data/orbisdesk', **wine,

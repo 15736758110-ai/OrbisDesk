@@ -1,0 +1,6 @@
+# OrbisDesk x86 translator CPU identity profiles
+# id|label|vendor|signature|brand
+# Entries change CPUID vendor, family/model/stepping and brand only. The translator's safe host feature mask remains active.
+amd_athlonxp|AMD Athlon XP 3200+|AuthenticAMD|000006a0|AMD Athlon(tm) XP 3200+
+amd_athlon64|AMD Athlon 64 3200+|AuthenticAMD|00000f48|AMD Athlon(tm) 64 Processor 3200+
+amd_athlon64x2|AMD Athlon 64 X2 4200+|AuthenticAMD|00020f32|AMD Athlon(tm) 64 X2 Dual Core Processor 4200+

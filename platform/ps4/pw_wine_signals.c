@@ -207,6 +207,10 @@ __attribute__((visibility("hidden"))) void pw_native_signal_dispatch(int signal,
 void pw_native_signal_dispatch(int signal,void *info,void *context)
 {
     const PwOrbisUcontext *uc=context;
+    extern int pw_cpu_profile_handle_trap(int,void *);
+
+    /* Native WoW64 CPUID sites are changed to same-size UD2 instructions only in the loaded image. */
+    if(pw_cpu_profile_handle_trap(signal,context)) return;
 
     /* 04.83 (run-0169 of 20261125T220642Z: 04.81's lines below made every separate-process child die right after
      * its drive mapping, with no line: the child is a PRX, whose thread-local variables the handler cannot reach):

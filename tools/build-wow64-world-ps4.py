@@ -122,6 +122,83 @@ header_replace('''extern NTSTATUS virtual_alloc_teb( struct thread_data *data );
 ''','''extern NTSTATUS virtual_alloc_teb( struct thread_data *data );
 extern NTSTATUS virtual_alloc_teb_ex( struct thread_data *data, BOOL wow );
 ''')
+
+# virtual.c: select the per-EXE CPU profile before the main image entry point, then instrument only executable
+# sections of PE32 images when the selected WoW64 backend is native. The in-memory UD2 sites are removed with
+# their view; the file on disk is never changed.
+replace('virtual','''static void delete_view( struct file_view *view ) /* [in] View */
+{
+    if (!(view->protect & VPROT_SYSTEM)) unmap_area( view->base, view->size );''','''static void delete_view( struct file_view *view ) /* [in] View */
+{
+#ifdef __ORBIS__
+    extern void pw_cpu_profile_unmap( void *, size_t );
+    pw_cpu_profile_unmap( view->base, view->size );
+#endif
+    if (!(view->protect & VPROT_SYSTEM)) unmap_area( view->base, view->size );''')
+replace('virtual','''static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRING *nt_name, int fd,''','''#ifdef __ORBIS__
+/* OrbisDesk: select the main EXE's CPU profile and mark the CPUID instructions of a PE32 image for native WoW64.
+ * Both kinds of image mapping call it, before their protections are set. */
+static void pw_cpuid_image( const IMAGE_NT_HEADERS *nt, const IMAGE_SECTION_HEADER *sec, char *ptr,
+                            SIZE_T total_size, const UNICODE_STRING *nt_name )
+{
+    int i;
+    if (!(nt->FileHeader.Characteristics & IMAGE_FILE_DLL))
+    {
+        extern int pw_hw_overlay_cpu_profile_for( const char *, struct pw_cpu_profile * );
+        extern void pw_cpu_profile_set_active( const struct pw_cpu_profile * );
+        struct pw_cpu_profile cpu_profile;
+        char exe[64];
+        const WCHAR *base_name = nt_name->Buffer, *end_name = nt_name->Buffer + nt_name->Length / sizeof(WCHAR);
+        size_t n = 0;
+        for (const WCHAR *at = base_name; at < end_name; at++)
+            if (*at == '\\\\' || *at == '/') base_name = at + 1;
+        while (base_name + n < end_name && n + 1 < sizeof(exe) && base_name[n] < 0x80)
+        {
+            exe[n] = (char)base_name[n]; n++;
+        }
+        exe[n] = 0;
+        if (base_name + n != end_name) exe[0] = 0;
+        if (nt->FileHeader.Machine == IMAGE_FILE_MACHINE_I386 && exe[0] &&
+            pw_hw_overlay_cpu_profile_for( exe, &cpu_profile ))
+        {
+            pw_cpu_profile_set_active( &cpu_profile );
+            fprintf( stderr, "PWCPUID profile exe=%s id=%s backend=%s\\n", exe, cpu_profile.id,
+                     pw_cpu_profile_native_intercept() ? "native" : "translator" );
+        }
+    }
+    if (nt->FileHeader.Machine == IMAGE_FILE_MACHINE_I386 && pw_cpu_profile_native_intercept())
+    {
+        extern int pw_cpu_profile_patch_text( void *, size_t );
+        int patched = 0;
+        for (i = 0; i < nt->FileHeader.NumberOfSections; i++)
+        {
+            SIZE_T size;
+            if (!(sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) || sec[i].VirtualAddress >= total_size) continue;
+            size = sec[i].Misc.VirtualSize ? sec[i].Misc.VirtualSize : sec[i].SizeOfRawData;
+            if (size > total_size - sec[i].VirtualAddress) size = total_size - sec[i].VirtualAddress;
+            patched += pw_cpu_profile_patch_text( ptr + sec[i].VirtualAddress, size );
+        }
+        if (patched) fprintf( stderr, "PWCPUID native sites=%d image=%s\\n", patched, debugstr_us(nt_name) );
+    }
+}
+#endif
+
+static NTSTATUS map_image_into_view( struct file_view *view, const UNICODE_STRING *nt_name, int fd,''')
+replace('virtual','''        /* set the image protections */
+        set_vprot( view, ptr, total_size, VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY | VPROT_EXEC );''','''#ifdef __ORBIS__
+        pw_cpuid_image( nt, sec, ptr, total_size, nt_name );  /* a flat image's CPUID sites, as below */
+#endif
+        /* set the image protections */
+        set_vprot( view, ptr, total_size, VPROT_COMMITTED | VPROT_READ | VPROT_WRITECOPY | VPROT_EXEC );''')
+replace('virtual','''    /* set the image protections */
+
+    set_vprot( view, ptr, ROUND_SIZE( 0, header_size, align_mask ), VPROT_COMMITTED | VPROT_READ );''','''#ifdef __ORBIS__
+    pw_cpuid_image( nt, sec, ptr, total_size, nt_name );
+#endif
+
+    /* set the image protections */
+
+    set_vprot( view, ptr, ROUND_SIZE( 0, header_size, align_mask ), VPROT_COMMITTED | VPROT_READ );''')
 (include/'unix_private.h').write_text(header)
 
 # thread.c: the CPU area of the thread asked about; i386 for 32-bit threads of a 64-bit image;
@@ -1060,10 +1137,12 @@ objects={};inputs={}
 for unit,(source,replaced) in sorted(units.items()):
     command=entries[unit]['command']
     original_source=command[command.index('-o')+2];original_object=command[command.index('-o')+1]
-    selected=work/(unit+'.c');selected.write_text(texts[unit]);obj=work/(unit+'.o')
+    selected=work/(unit+'.c')
+    selected.write_text(('#include "pw_cpu_profile_runtime.h"\n' if unit=='virtual' else '')+texts[unit])
+    obj=work/(unit+'.o')
     recipe=[str(selected) if arg==original_source else str(obj) if arg==original_object else arg for arg in command]
     if recipe.count(str(selected))!=1 or recipe.count(str(obj))!=1:raise SystemExit(unit+'.o recipe changed')
-    recipe[1:1]=['-I'+str(include)]  # the changed unix_private.h before every other copy
+    recipe[1:1]=['-I'+str(include),'-I'+str(ROOT/'platform/ps4')]  # changed/private OrbisDesk headers first
     with (work/(unit+'.log')).open('w') as log:
         run=subprocess.run(recipe,cwd=UNIX,stdout=log,stderr=subprocess.STDOUT)
     if run.returncode:raise SystemExit('cannot compile %s.c; see %s'%(unit,work/(unit+'.log')))
