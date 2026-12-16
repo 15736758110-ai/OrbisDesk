@@ -31,7 +31,7 @@ static std::string fixture(unsigned app=70){
   put(root+"/game.exe",std::string(1100000,'A'));put(root+"/empty","");
   put(root+"/sub/settings.ini","saved preferences");put(root+"/sub/.orbisdesk-move-token","ordinary nested file");
   put(root+"/steam_settings/configs.user.ini","emulator settings");fs::create_directories(root+"/empty-directory");
-  put(root+"/.orbisdesk-install.json","{\"format\":2,\"app\":"+std::to_string(app)+",\"language\":\"spanish\",\"bytes\":1100000,\"launches\":[{\"executable\":\"game.exe\",\"arguments\":\"-test 42\",\"working_dir\":\"sub\",\"present\":true,\"pe\":true,\"arch\":\"x86\"}]}");
+  put(root+"/.orbisdesk-install.json","{\"format\":2,\"app\":"+std::to_string(app)+",\"name\":\"Test Game\",\"installdir\":\"Test Game\",\"language\":\"spanish\",\"branch\":\"public\",\"installed_at\":1234,\"bytes\":1100000,\"depots\":[{\"id\":7001,\"manifest\":\"99001\",\"owner\":"+std::to_string(app)+"},{\"id\":7002,\"manifest\":\"99002\",\"owner\":77}],\"launches\":[{\"executable\":\"game.exe\",\"arguments\":\"-test 42\",\"working_dir\":\"sub\",\"present\":true,\"pe\":true,\"arch\":\"x86\"}]}");
   assert(RememberGameStorage(app,volume(0),true));return root;
 }
 static bool links(unsigned app,const std::string& source,const std::string& dest){
@@ -61,6 +61,44 @@ int main(int argc,char**argv){
   assert(get(link).find("E:\\Steam Games\\70\\game.exe")!=std::string::npos);
   MoveProgress back;r=move(dest,volume(0),cancel,back);assert(r.ok&&!r.cleanup_pending&&FindGameRoot(70)==src&&!fs::exists(dest));
   assert(get(link).find("Z:\\orbisdesk\\steam-games\\70\\game.exe")!=std::string::npos);pass("round trip, exact internal root, bytes, metadata, shortcuts and progress");
+
+  setup();src=fixture();
+  InstalledRecord install_record;assert(ReadInstallRecord(src,&install_record));
+  assert(install_record.name=="Test Game"&&install_record.install_dir=="Test Game"&&install_record.branch=="public");
+  assert(install_record.depots.size()==2&&install_record.depots[0].manifest==99001&&install_record.depots[0].owner_app==70&&
+         install_record.depots[1].id==7002&&install_record.depots[1].owner_app==77);
+  const auto client=home+"/steam-client/client";
+  put(client+"/steamapps/libraryfolders.vdf",R"VDF("libraryfolders"
+{
+	"0"
+	{
+		"path"		"Z:\\orbisdesk\\steam-client\\client"
+		"label"		"Keep this library"
+		"contentid"		"0"
+		"totalsize"		"0"
+		"apps"
+		{
+		}
+	}
+}
+)VDF");
+  std::string registration_error;
+  assert(RegisterValveSteamGame(src,client,"Z:\\orbisdesk\\steam-client\\client",&registration_error,nullptr)&&registration_error.empty());
+  const auto alias=in+"/steamapps/common/Test Game";
+  assert(fs::is_symlink(alias)&&fs::read_symlink(alias)==src);
+  const auto manifest=get(in+"/steamapps/appmanifest_70.acf");
+  assert(manifest.find("\"appid\"\t\t\"70\"")!=std::string::npos);
+  assert(manifest.find("\"7001\"")!=std::string::npos&&manifest.find("\"manifest\"\t\t\"99001\"")!=std::string::npos);
+  assert(manifest.find("\"dlcappid\"\t\t\"77\"")!=std::string::npos);
+  assert(RegisterValveSteamGame(src,client,"Z:\\orbisdesk\\steam-client\\client",&registration_error,nullptr));
+  const auto libraries=get(client+"/steamapps/libraryfolders.vdf");
+  assert(libraries.find("Keep this library")!=std::string::npos);
+  assert(libraries.find("Z:\\\\orbisdesk\\\\steam-client\\\\client")!=std::string::npos);
+  assert(libraries.find("Z:\\\\orbisdesk\\\\steam-games")!=std::string::npos);
+  assert(libraries.find("\"70\"")!=std::string::npos);
+  assert(UnregisterValveSteamGame(install_record,src,client));
+  assert(!fs::exists(alias)&&!fs::exists(in+"/steamapps/appmanifest_70.acf"));
+  pass("Valve client registration: existing install is linked, DLC depots recorded, repeat safe, library list preserved");
 
   setup();src=fixture();target=volume(2);MoveProgress partial;
   StorageTestHook([&](const char* stage,const std::string&){if(std::string(stage)=="copied_chunk")cancel=true;});

@@ -79,9 +79,9 @@ def sha(path):return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 commit=subprocess.check_output(['git','-C',str(SOURCE),'rev-parse','HEAD'],text=True).strip()
 if commit!=json.loads((ROOT/'sources.lock.json').read_text())['sources']['wine']['commit']:
     raise SystemExit('Wine source is not the pinned revision')
-# DMC HD Collection: keep this PS4-only WMV decoder in the Unixlib source override so the cached
-# host Wine block stays valid. The patch is applied to a fresh copy of the pinned Wine demuxer.
-_winedmo_patch=ROOT/'patches/wine-ps4/0001-wmv-decode-in-winedmo.patch'
+# DMC HD Collection and Hollow Knight: keep these PS4-only software decoders in the Unixlib source
+# override so the cached host Wine block stays valid. Apply the combined patch to a fresh pinned copy.
+_winedmo_patch=ROOT/'patches/wine-ps4/0001-wmv-h264-decode-in-winedmo.patch'
 _winedmo_overlay=work/'winedmo-overlay'
 if _winedmo_overlay.exists():shutil.rmtree(_winedmo_overlay)
 _winedmo_source=_winedmo_overlay/'dlls/winedmo/unix_demuxer.c'

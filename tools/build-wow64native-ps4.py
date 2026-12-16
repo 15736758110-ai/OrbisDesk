@@ -159,14 +159,35 @@ void * WINAPI pw_native_prepare_simulate(void)
 '''),
     ('        NtTerminateProcess(GetCurrentProcess(), status);\n        RtlRaiseStatus(status);\n',
      '        pw_end_after_failure(status);\n        RtlRaiseStatus(status);\n'),
+    # NFS MW (06.26): a 32-bit thread's first x87/SSE state was the FXSAVE of whatever the 64-bit side had left
+    # in this thread (W262 "first state"), sticky exception flags included; NFS MW then unmasks exceptions with
+    # _controlfp and its next x87 instruction traps on a stale invalid-operation flag. Windows starts a thread
+    # with a clean x87/SSE state (FCW 0x27f, FSW 0, empty stack, MXCSR 0x1f80), as Wine's initial context says.
+    # Only the thread's first BTCpuSimulate: re-entries (after an exception, for callbacks) keep the live state.
+    # The marker is the last dword of cpu->Context.ExtendedRegisters, which Wine leaves alone for this thread.
+    ('                   "movl %eax,0xc8(%r13)\\n\\t"   /* context->SegSs */\n                   "jmp syscall_32to64_return\\n" )\n',
+     '                   "movl %eax,0xc8(%r13)\\n\\t"   /* context->SegSs */\n'
+     '                   "btsl $0,0x2c8(%r13)\\n\\t"    /* OrbisDesk: this thread\'s first simulate? */\n'
+     '                   "jc 1f\\n\\t"\n'
+     '                   "movw $0x27f,0x30(%rsp)\\n\\t" /* FCW */\n'
+     '                   "movw $0,0x32(%rsp)\\n\\t"     /* FSW */\n'
+     '                   "movw $0,0x34(%rsp)\\n\\t"     /* abridged FTW: all empty */\n'
+     '                   "movw $0,0x36(%rsp)\\n\\t"     /* FOP */\n'
+     '                   "movq $0,0x38(%rsp)\\n\\t"     /* FIP */\n'
+     '                   "movq $0,0x40(%rsp)\\n\\t"     /* FDP */\n'
+     '                   "movl $0x1f80,0x48(%rsp)\\n"   /* MXCSR */\n'
+     '                   "1:\\tjmp syscall_32to64_return\\n" )\n'),
     # W262 (W261: NFS Underground 2 and Most Wanted unmask x87 exceptions; a pending one fired at an FWAIT in musl's
     # malloc, in 64-bit code, c0000090 that nothing could dispatch): the guest's x87/SSE state is saved at each
     # 32->64 transition and restored at each 64->32 one; the 64-bit side runs with this thread's own control words.
     # BTCpuSimulate's frame: guest FXSAVE image at 0x30, 64-bit FCW at 0x330 and MXCSR at 0x334.
     ('                   "fxrstor64 0x30(%rsp)\\n\\t"\n                   PW_RESTORE_YMM_HIGH("0x230")\n',
      '                   "fxrstor64 0x30(%rsp)\\n\\t"\n                   PW_RESTORE_YMM_HIGH("0x230")\n'
-     '                   "fnstcw 0x330(%rsp)\\n\\t"     /* OrbisDesk W262: this thread\'s 64-bit FCW */\n'
-     '                   "stmxcsr 0x334(%rsp)\\n\\t"    /* and MXCSR; 0x30 holds the guest\'s first state */\n'),
+     # NFS MW (06.24): not read from the hardware. After a hardware exception in 32-bit code wow64's
+     # cpu_simulate_handler unwinds and calls BTCpuSimulate again with the guest's FP state live, so the
+     # game's unmasked control word (0x272) became the 64-bit side's for every later transition.
+     '                   "movw $0x37f,0x330(%rsp)\\n\\t" /* OrbisDesk W262: the 64-bit side\'s FCW, all masked */\n'
+     '                   "movl $0x1f80,0x334(%rsp)\\n\\t" /* and MXCSR; 0x30 holds the guest\'s first state */\n'),
     ('                   "call pw_native_restore_host_fs\\n\\t"\n                   "movq %rax,%rcx\\n\\t"',
      '                   "call pw_native_restore_host_fs\\n\\t"\n'
      '                   "fxsave64 0x30(%rsp)\\n\\t"    /* OrbisDesk W262: the guest\'s x87/SSE state */\n'
@@ -671,7 +692,25 @@ adaptations.append(adapt(WINE/'dlls/wow64/system.c',system_c,[
     switch (class)
     {
     case SystemPerformanceInformation:  /* SYSTEM_PERFORMANCE_INFORMATION */''')]))
+sync_c=work/'src/wow64-sync.c'
+qpc_source=ROOT/'platform/ps4/pw_wow64_qpc.inc.c'
+sync_c.with_name(qpc_source.name).write_bytes(qpc_source.read_bytes())
+adaptations.append(adapt(WINE/'dlls/wow64/sync.c',sync_c,[
+    ('WINE_DEFAULT_DEBUG_CHANNEL(wow);\n',
+     'WINE_DEFAULT_DEBUG_CHANNEL(wow);\n\n#include "pw_wow64_qpc.inc.c"\n'),
+    ('    return NtQueryPerformanceCounter( counter, frequency );',
+     '    if (pw_wow64_qpc( counter, frequency )) return STATUS_SUCCESS;\n'
+     '    return NtQueryPerformanceCounter( counter, frequency );'),
+    ('    return NtDelayExecution( alertable, timeout );',
+     '    NTSTATUS status;\n\n'
+     '    if (!alertable && timeout && !timeout->QuadPart && pw_wow64_yield( &status )) return status;\n'
+     '    return NtDelayExecution( alertable, timeout );'),
+    ('    return NtYieldExecution();',
+     '    NTSTATUS status;\n\n'
+     '    if (pw_wow64_yield( &status )) return status;\n'
+     '    return NtYieldExecution();')]))
 recipe=subprocess.check_output(['make','-n','-W','../../source/dlls/wow64/syscall.c','-W','../../source/dlls/wow64/process.c',
+                                '-W','../../source/dlls/wow64/sync.c',
                                 '-W','../../source/dlls/wow64/system.c',
                                 'dlls/wow64/x86_64-windows/wow64.dll'],
                                cwd=HOST,text=True).replace('\\\n',' ').splitlines()
@@ -685,12 +724,16 @@ run([str(work/'pe/process.o') if arg=='dlls/wow64/x86_64-windows/process.o' else
 system_line=next(line for line in recipe if 'dlls/wow64/x86_64-windows/system.o' in line and ' -c ' in line)
 run([str(work/'pe/system.o') if arg=='dlls/wow64/x86_64-windows/system.o' else
      str(system_c) if arg.endswith('dlls/wow64/system.c') else arg for arg in shlex.split(system_line)],cwd=HOST)
+sync_line=next(line for line in recipe if 'dlls/wow64/x86_64-windows/sync.o' in line and ' -c ' in line)
+run([str(work/'pe/sync.o') if arg=='dlls/wow64/x86_64-windows/sync.o' else
+     str(sync_c) if arg.endswith('dlls/wow64/sync.c') else arg for arg in shlex.split(sync_line)],cwd=HOST)
 link_line=next(line for line in recipe if 'winegcc' in line and 'wow64.dll' in line)
 wow64=out/'x86_64-windows/wow64.dll'
 link_args=[str(wow64) if arg=='dlls/wow64/x86_64-windows/wow64.dll' else
            str(work/'pe/syscall.o') if arg=='dlls/wow64/x86_64-windows/syscall.o' else
            str(work/'pe/process.o') if arg=='dlls/wow64/x86_64-windows/process.o' else
            str(work/'pe/system.o') if arg=='dlls/wow64/x86_64-windows/system.o' else arg for arg in shlex.split(link_line)]
+link_args=[str(work/'pe/sync.o') if arg=='dlls/wow64/x86_64-windows/sync.o' else arg for arg in link_args]
 run(link_args,cwd=HOST)
 
 # B1 (pe32-en-explorer-plan.md P4): wow64win.dll leaves the 64-bit PEB's callback table to 64-bit user32 in a
@@ -725,6 +768,7 @@ run([str(wow64win) if arg=='dlls/wow64win/x86_64-windows/wow64win.dll' else
 
 manifest={'schema_version':1,'wine_commit':commit,'prospero_win_revision':
           subprocess.check_output(['git','-C',str(UP),'rev-parse','HEAD'],text=True).strip(),
+          'qpc_source_sha256':sha(qpc_source),
           'adaptations':adaptations,'derived_from':['upstream/prospero-win/wine/wow64native (LGPL-2.1-or-later)',
           'upstream/prospero-win/wine/patches/0611-wow64-ps5-take-the-cpu-from-the-environment.patch',
           'upstream/prospero-win/wine/patches/0614-wow64-ps5-translator-when-the-native-cpu-does-not-start.patch'],

@@ -39,7 +39,7 @@ def build(version, cache_mode='reuse'):
     for name in ('stage-wine-pe64', 'stage-wine-gui', 'stage-wine-programs', 'stage-wine-i386',
                  'stage-wine-extras', 'build-bcrypt-x64', 'build-dmsynth-i386', 'stage-mshtml-hw',
                  'stage-dshow-i386', 'stage-wine-gecko', 'stage-wine-mono', 'stage-vlc',
-                 'stage-dxvk', 'stage-vkd3d-proton', 'build-wowprospero-ps4', 'build-wow64native-ps4', 'build-freetype-ps4',
+                 'stage-dxvk', 'stage-dxvk-alternate', 'stage-dxvk-async', 'stage-vkd3d-proton', 'build-wowprospero-ps4', 'build-wow64native-ps4', 'build-freetype-ps4',
                  'build-win32u-ps4', 'build-winevulkan-batch', 'build-winevulkan-ps4',
                  'build-winedmo-ps4', 'build-unixlibs-ps4', 'build-audio-ps4', 'build-xinput-hw', 'build-hidstack-hw',
                  'build-dinput-hw', 'build-joycpl-hw', 'build-env-ps4', 'build-signal-ps4',
@@ -47,7 +47,7 @@ def build(version, cache_mode='reuse'):
                  'build-wine-directory-ps4', 'build-wow64-world-ps4', 'build-ddraw-hw',
                  'build-wined3d-hw', 'build-wmvcore-hw', 'build-msstyles-hw',
                  'build-nsi-hw', 'build-dxgi-hw', 'build-faudio-hw', 'build-winevulkan-hw', 'build-winmm-hw',
-                 'build-taskmgr-hw', 'build-winecfg-hw', 'build-explorer-hw', 'build-guest-hw',
+                 'build-taskmgr-hw', 'build-winecfg-hw', 'build-shell32-hw', 'build-explorer-hw', 'build-guest-hw',
                  'build-wfm', 'build-dos-runtime', 'build-games', 'make-icons', 'make-start-menu', 'make-app-icon'):
         python(name)
     python('build-guest-hw', '--process32-only')

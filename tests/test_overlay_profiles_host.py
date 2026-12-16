@@ -172,7 +172,7 @@ static void tests(void){
 static void ppm(const char *path,const struct surface *s){FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\n%d %d\n255\n",s->width,s->height);for(int y=0;y<s->height;y++)for(int x=0;x<s->width;x++){uint32_t c=s->pixels[y*s->pitch+x];unsigned char rgb[]={c>>16,c>>8,c};fwrite(rgb,1,3,f);}fclose(f);}
 static void previews(void){
  enum {W=1280,H=720};uint32_t *pixels=calloc(W*H,sizeof(*pixels));assert(pixels);struct surface s={pixels,W,W,H};
- for(int l=0;l<2;l++)for(int scene=0;scene<7;scene++){
+ for(int l=0;l<LANGS;l++)for(int scene=0;scene<7;scene++){
   lang=l;section=scene==4?SEC_CONTROLS:SEC_GRAPHICS;focus=FOCUS_PROFILE;item=0;view=VIEW_PANEL;
   strcpy(edit_program,"hl2.exe");strcpy(render_program,edit_program);render_saved=render_choice=3;reset_choices();
   render_error=0;render_request=RENDER_NONE;
@@ -183,7 +183,7 @@ static void previews(void){
   draw_panel(&s,0,0);
   if(scene==1){profile_picker_open();draw_profiles(&s);}
   if(scene==2){view=VIEW_PROFILE_NAME;strcpy(profile_name,"hl2.exe");profile_caret=7;kb_row=1;kb_col=0;draw_keyboard(&s);}
-  char file[64];snprintf(file,sizeof(file),"%s-%d.ppm",l==LANG_ES?"es":"en",scene);ppm(file,&s);
+  char file[64];snprintf(file,sizeof(file),"%s-%d.ppm",lang_words[l],scene);ppm(file,&s);
  }
  free(pixels);
 }
@@ -200,7 +200,7 @@ def run(d):
     if args.preview_dir:
         from PIL import Image
         for p in d.glob('*.ppm'):Image.open(p).save(p.with_suffix('.png'))
-        (d/'provenance.json').write_text(json.dumps({'kind':'Host rendering of real overlay; not PS4 evidence','source_hashes':{str(p.relative_to(r)):hashlib.sha256(p.read_bytes()).hexdigest() for p in (source,r/'native/hw_overlay_profiles.inc.c',r/'native/hw_overlay_profiles_draw.inc.c',r/'platform/ps4/pw_overlay_profiles.h')},'languages':['es','en']},indent=2)+'\n')
+        (d/'provenance.json').write_text(json.dumps({'kind':'Host rendering of real overlay; not PS4 evidence','source_hashes':{str(p.relative_to(r)):hashlib.sha256(p.read_bytes()).hexdigest() for p in (source,r/'native/hw_overlay_profiles.inc.c',r/'native/hw_overlay_profiles_draw.inc.c',r/'platform/ps4/pw_overlay_profiles.h')},'languages':re.findall(r'"(\w\w)"',text[text.index('lang_words[LANGS]={'):text.index('};',text.index('lang_words[LANGS]={'))])},indent=2)+'\n')
 if args.preview_dir:
     d=args.preview_dir.resolve();d.mkdir(parents=True,exist_ok=True);run(d)
 else:

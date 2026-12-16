@@ -1,0 +1,23 @@
+--- a/src/d3d11/d3d11_main.cpp
++++ b/src/d3d11/d3d11_main.cpp
+@@ -51,6 +51,20 @@
+         return E_FAIL;
+     }
+     
++    // OrbisDesk: Unity's video player decodes on a second device created for video and opens its frames on the
++    // first through IDXGIResource::GetSharedHandle. Without VK_KHR_external_memory_win32 no handle can be given, so
++    // that device is refused, as Wine merge request 11398 proposes for Wine bug 50277, and Unity decodes on the CPU
++    // instead. Only in Unity players: another program may ask for video support on the device it renders with and
++    // have no way to go on without it.
++    if ((Flags & D3D11_CREATE_DEVICE_VIDEO_SUPPORT) && !dxvkAdapter->features().khrExternalMemoryWin32
++#ifdef _WIN32
++        && GetModuleHandleA("UnityPlayer.dll")
++#endif
++        ) {
++      Logger::err("D3D11InternalCreateDevice: D3D11_CREATE_DEVICE_VIDEO_SUPPORT refused: no shared resources");
++      return E_FAIL;
++    }
++
+     // Feature levels to probe if the
+     // application does not specify any.
+     std::array<D3D_FEATURE_LEVEL, 6> defaultFeatureLevels = {
