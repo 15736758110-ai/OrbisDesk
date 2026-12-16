@@ -98,6 +98,7 @@ struct Frame {  // what every tab shows above and below its own content
   int download_permille = -1;
   std::string clock;
   std::string brand = "ORBISDESK \xc2\xb7 STEAM";
+  std::string update_banner;  // stable OrbisDesk release available; points to Settings
 };
 
 struct HomeView {

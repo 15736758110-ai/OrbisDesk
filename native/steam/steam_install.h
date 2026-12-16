@@ -124,10 +124,14 @@ bool ParsePe(const std::function<bool(std::uint8_t*, std::size_t, std::uint64_t)
 // between chunks, leaving what is in place for the next run. Without a free space measurement the
 // install stops before writing, unless `unmeasured_ok` (the user said to go on); a drive that fills up
 // then stops it with its own failure (ENOSPC). SteamStub is read from the executables once they are in place.
+// `workers`: chunks fetched at once (Settings > Download connections), 1 to kMaxDownloadWorkers.
+constexpr int kDefaultDownloadWorkers = 8;
+constexpr int kMaxDownloadWorkers = 16;
 InstallResult RunInstall(const std::string& ca, playden::steam::CmClient& cm, const playden::StoredSession& session,
                          const InstallPlan& plan, const std::string& root, const std::atomic<bool>& cancel,
                          bool unmeasured_ok, InstallProgress* progress, NoteFn note,
-                         const std::function<bool()>& storage_available = {});
+                         const std::function<bool()>& storage_available = {},
+                         int workers = kDefaultDownloadWorkers);
 
 // Whether `root` holds a finished install (its record).
 bool Installed(const std::string& root);
@@ -136,8 +140,15 @@ bool Installed(const std::string& root);
 struct InstalledRecord {
   std::uint32_t app = 0;
   int format = 0;  // 2 from 01.11; 0 for 01.08..01.10's records (no launches or steam_api paths)
-  std::string language;
+  std::string name, install_dir, language, branch;
   std::string executable, arch;
+  struct Depot {
+    std::uint32_t id = 0;
+    std::uint64_t manifest = 0;
+    std::uint32_t owner_app = 0;
+  };
+  std::vector<Depot> depots;
+  std::uint64_t installed_at = 0;
   bool steamstub = false;
   bool steam_api = false;
   std::vector<std::string> steam_api_paths;

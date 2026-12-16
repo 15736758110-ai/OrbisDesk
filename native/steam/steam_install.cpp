@@ -6,6 +6,7 @@
 #include "steam_shortcut.h"
 #include "steam_storage.h"
 #include <stdlib.h>
+#include "orbis/orbis_rmdir.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -19,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <memory>
@@ -50,7 +52,6 @@ namespace {
 constexpr char kRecord[] = ".orbisdesk-install.json";
 constexpr char kSeedFile[] = "registry.seed";
 constexpr char kSeedStateFile[] = "registry.seed.state";
-constexpr int kWorkers = 4;
 constexpr std::uint64_t kSpaceMargin = 512ull << 20;  // left free on the drive after an install
 
 std::uint64_t NowMs() {
@@ -493,12 +494,39 @@ bool ReadInstallRecord(const std::string& root, InstalledRecord* record) {
   };
   const auto* format = parsed->Find("format");
   record->format = format && format->AsUint64() ? static_cast<int>(*format->AsUint64()) : 0;
+  record->name = string("name");
+  record->install_dir = string("installdir");
   record->language = string("language");
+  record->branch = string("branch");
+  if (record->branch.empty()) record->branch = "public";
+  if (const auto* installed_at = parsed->Find("installed_at"); installed_at && installed_at->AsUint64())
+    record->installed_at = *installed_at->AsUint64();
   record->executable = string("executable");
   record->arch = string("arch");
   record->steamstub = boolean("steamstub");
   record->steam_api = boolean("steam_api");
   if (const auto* bytes = parsed->Find("bytes"); bytes && bytes->AsUint64()) record->bytes = *bytes->AsUint64();
+  if (const auto* depots = parsed->Find("depots"); depots && depots->is_array()) {
+    for (const auto& item : depots->array()) {
+      if (!item.is_object()) continue;
+      const auto* id_value = item.Find("id");
+      if (!id_value || !id_value->AsUint64() || !*id_value->AsUint64() || *id_value->AsUint64() > UINT32_MAX) continue;
+      InstalledRecord::Depot depot;
+      depot.id = static_cast<std::uint32_t>(*id_value->AsUint64());
+      const auto* manifest = item.Find("manifest");
+      if (manifest && manifest->AsUint64()) depot.manifest = *manifest->AsUint64();
+      else if (manifest && manifest->is_string() && !manifest->text().empty()) {
+        char* end = nullptr;
+        const auto parsed_manifest = std::strtoull(manifest->text().c_str(), &end, 10);
+        if (end && *end == '\0') depot.manifest = parsed_manifest;
+      }
+      const auto* owner = item.Find("owner");
+      if (!owner) owner = item.Find("owner_app");
+      if (owner && owner->AsUint64() && *owner->AsUint64() <= UINT32_MAX)
+        depot.owner_app = static_cast<std::uint32_t>(*owner->AsUint64());
+      record->depots.push_back(depot);
+    }
+  }
   record->steam_api_paths.clear();
   if(const auto* entries=parsed->Find("launches");entries&&entries->is_array())for(const auto& entry:entries->array()) {
     if(!entry.is_object())continue;
@@ -1129,7 +1157,7 @@ unsigned FolderSteamStub(const std::string& root, const std::map<std::string, Pl
 InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playden::StoredSession& session,
                          const InstallPlan& plan, const std::string& root, const std::atomic<bool>& cancel,
                          bool unmeasured_ok, InstallProgress* progress, NoteFn note,
-                         const std::function<bool()>& storage_available) {
+                         const std::function<bool()>& storage_available, int workers_wanted) {
   InstallResult result;
   const auto started = NowMs();
   auto fail = [&](const char* step, std::string text) {
@@ -1346,7 +1374,11 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
   };
   for (const auto* file : zero_chunk_files) check_file(*file, false, false);
   std::vector<std::thread> workers;
-  for (int i = 0; i < kWorkers; ++i) workers.emplace_back(worker, i);
+  // Each worker waits a whole round trip for a chunk before its bytes come, and the CDNs are 50-250 ms away from some
+  // consoles: more requests in flight keep the line busy meanwhile.
+  const int worker_count = std::clamp(workers_wanted, 1, kMaxDownloadWorkers);
+  note("PWSTEAM install workers=%d", worker_count);
+  for (int i = 0; i < worker_count; ++i) workers.emplace_back(worker, i);
   for (auto& thread : workers) thread.join();
   result.verified = verified;
   result.failed = failed;
@@ -1397,9 +1429,16 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
   std::string record = "{\n \"format\": 2,\n \"app\": " + std::to_string(plan.app) + ",\n \"name\": " + JsonText(plan.name) +
                        ",\n \"installdir\": " + JsonText(plan.install_dir) + ",\n \"language\": " + JsonText(plan.language) +
                        ",\n \"branch\": \"public\",\n \"depots\": [";
-  for (std::size_t d = 0; d < depots.size(); ++d)
+  for (std::size_t d = 0; d < depots.size(); ++d) {
+    std::uint32_t owner_app = plan.app;
+    const auto selected = std::find_if(plan.depots.begin(), plan.depots.end(), [&](const auto& item) {
+      return item.id == depots[d].manifest.depot_id;
+    });
+    if (selected != plan.depots.end() && selected->owner_app) owner_app = selected->owner_app;
     record += std::string(d ? ", " : "") + "{\"id\": " + std::to_string(depots[d].manifest.depot_id) +
-              ", \"manifest\": \"" + std::to_string(depots[d].manifest.gid) + "\"}";
+              ", \"manifest\": \"" + std::to_string(depots[d].manifest.gid) + "\", \"owner\": " +
+              std::to_string(owner_app) + "}";
+  }
   record += "],\n \"files\": " + std::to_string(result.files) + ",\n \"bytes\": " + std::to_string(total) +
             ",\n \"executable\": " + JsonText(launches.empty() ? std::string() : launches.front().executable) +
             ",\n \"arch\": " + JsonText(result.arch) + ",\n \"steamstub\": " + (result.steamstub ? "true" : "false") +
@@ -1475,7 +1514,7 @@ void RemoveEntries(const std::string& root, const std::string& relative, Uninsta
     if (probe >= 0) {
       close(probe);
       RemoveEntries(root, inner, result, progress);
-      if (rmdir(path.c_str())) fail(inner, errno);
+      if (pw_steam_rmdir(path.c_str())) fail(inner, errno);
       else ++result->folders;
     } else if (unlink(path.c_str())) {
       fail(inner, errno);
@@ -1497,7 +1536,7 @@ UninstallResult RemoveGameFolder(const std::string& root, NoteFn note, void (*pr
       result.failures = 1;
       result.first_errno = errno;
       result.first_failure = kRecord;
-    } else if (rmdir(root.c_str())) {
+    } else if (pw_steam_rmdir(root.c_str())) {
       result.failures = 1;
       result.first_errno = errno;
       result.first_failure = ".";

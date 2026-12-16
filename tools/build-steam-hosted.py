@@ -62,14 +62,14 @@ BACKEND=['proto_wire','auth_messages','cm_messages','json','token_claims','http_
          # so the native client can reconcile the installed game's saves with the signed-in account.
          'cloud_messages','cloud_mapping','cloud_sync','steam_cloud_runner']
 EXPORTS=['pw_hw_steam_open','pw_hw_steam_draw','pw_hw_steam_pad','pw_hw_steam_active','pw_hw_steam_online',
-         'pw_hw_steam_online_end','pw_hw_steam_apply_pending']  # 05.84: the overlay's kept launch mode
+         'pw_hw_steam_online_end','pw_hw_steam_apply_pending','pw_steam_layout_fetch','pw_steam_layout_app']  # 05.84: the overlay's kept launch mode; issue 278: KEY MAPPING's Steam layouts
 # what the object may need that Wine's ELF doesn't have yet: the S2 imports the standalone title proved
 # on the console (docs/STEAM_S2.md), and OrbisDesk's optional ROOT accessor (weak)
 NEW_IMPORTS={'sceNetRecv','sceNetResolverAbort','sceNetGetDnsInfo','__pthread_cleanup_push_imp',
              '__pthread_cleanup_pop_imp','pthread_equal','pw_hw_root_mode','pw_hw_steam_exe_running',
-             # Steam Big Picture's native side (native/wine_hardware.c, native/hw_overlay.c), weak
+             # Steam Big Picture and release version accessors (native/wine_hardware.c, native/hw_overlay.c), weak
              'pw_hw_bigpicture_boot','pw_hw_bigpicture_ready','pw_hw_restart_mode','pw_hw_close_title',
-             'pw_hw_open_programs','pw_hw_share_steam','pw_hw_steam_modes','pw_hw_steam_mode_take',
+             'pw_hw_open_programs','pw_hw_app_version','pw_hw_share_steam','pw_hw_steam_modes','pw_hw_steam_mode_take',
              # PS4 Home-screen tiles (native/home_link_manager.c in OrbisDesk's ELF, docs/HOME_TILES.md), weak
              'pw_home_link_available','pw_home_link_lookup','pw_home_link_create','pw_home_link_remove','pw_home_link_create_icon'}
 sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
@@ -86,6 +86,9 @@ for path,expected in (STB,STBTT,STBIW,CACERT,*((QRDIR/n,h) for n,h in QRCODEGEN.
 deps=ROOT/'build/steam-deps-ps4/prefix';curl_src=ROOT/'build/steam-deps-ps4/src/curl-8.22.0'
 if not (deps/'lib/libmbedtls.a').is_file() or not curl_src.is_dir():
     raise SystemExit('run tools/build-steam-deps.py --target ps4 first')
+# curl is compiled again below from this source: a tree extracted before the blocked-send patch would damage uploads
+if b'send_blocked_queued' not in (curl_src/'lib/vtls/mbedtls.c').read_bytes():
+    raise SystemExit('%s has no curl-mbedtls-blocked-send.patch: run tools/build-steam-deps.py --target ps4 again'%curl_src)
 if not (VK/'sysroot/include/c++/v1/__config').is_file():raise SystemExit('no ~/vk-h0/sysroot libc++ headers')
 work=ROOT/'build/steam-hosted';shutil.rmtree(work,ignore_errors=True);work.mkdir(parents=True)
 env=dict(os.environ,OO_PS4_TOOLCHAIN=str(SDK))
@@ -146,17 +149,28 @@ compile(cc,QRDIR/'qrcodegen.c')
 compile(cc,ROOT/'native/steam/steam_tls.c',strict=True)
 compile(cc,ROOT/'native/steam/steam_ui.c',strict=True)
 compile(cc,ROOT/'native/steam/steam_draw.c',strict=True)
+# OrbisDesk's own sources too: the SDK's struct stat is not the kernel's, so st_size and st_mtime read other fields
+# (native/steam/orbis/orbis_stat_fix.h). The file-type tests come out the same either way.
+STAT_FIX=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h')
 for name in ('steam_session','steam_install','steam_storage','steam_shortcut','steam_emu','steam_bp','steam_covers','steam_nonsteam','steam_client'):
-    compile(cxx,ROOT/'native/steam'/(name+'.cpp'),strict=True,extra=('-Wframe-larger-than=32768',) if name=='steam_storage' else ())
-for source in (PLAYDEN_PS4/'src/platform/managed_directory.cpp',PLAYDEN_PS4/'src/runtime/artifact_hash.cpp',
-               PLAYDEN_PS4/'src/update/file_ops.cpp',PLAYDEN_PS4/'src/update/zip_extract.cpp',
+    compile(cxx,ROOT/'native/steam'/(name+'.cpp'),strict=True,
+            extra=STAT_FIX+(('-Wframe-larger-than=32768',) if name=='steam_storage' else ()))
+for source in (PLAYDEN_PS4/'src/runtime/artifact_hash.cpp',PLAYDEN_PS4/'src/update/zip_extract.cpp',
                PLAYDEN_PS4/'src/runtime/steam_client_install.cpp'):
     # their stat, lstat and fstat read the PS4 kernel's struct stat (native/steam/orbis/orbis_stat_fix.h)
     compile(cxx,source,strict=True,extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
+ps4_source=work/'playden-ps4-source'
+for relative in ('src/platform/managed_directory.cpp','src/update/file_ops.cpp'):
+    staged=ps4_source/relative;staged.parent.mkdir(parents=True,exist_ok=True)
+    shutil.copyfile(PLAYDEN_PS4/relative,staged)
+for patch in sorted((ROOT/'native/steam/patches-playden-ps4-source').glob('*.patch')):
+    run(['patch','--fuzz=0','-p1','-i',patch],cwd=ps4_source)
+for relative in ('src/platform/managed_directory.cpp','src/update/file_ops.cpp'):
+    compile(cxx,ps4_source/relative,strict=True,extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
 compile(cc,PLAYDEN_PS4/'third_party/miniz/miniz.c',strict=True)
 compile(cxx,ROOT/'native/steam/steam_valve_client.cpp',strict=True,
         extra=('-include',ROOT/'native/steam/orbis/orbis_stat_fix.h'))
-compile(cxx,ROOT/'native/steam/steam_valve_host.cpp',strict=True)
+compile(cxx,ROOT/'native/steam/steam_valve_host.cpp',strict=True,extra=STAT_FIX)
 # curl again, with STEAM_UI_HOSTED's TCP option numbers (orbis_net_fix.h, through curl_config.h)
 lib=curl_src/'lib';curl_objects=[]
 for source in sorted([*lib.glob('*.c'),*[s for d in ('curlx','vauth','vdns','vquic','vssh','vtls') for s in (lib/d).glob('*.c')]]):
@@ -375,13 +389,13 @@ desktop=work/'prefix/users/orbis/Desktop';desktop.mkdir(parents=True)
 (desktop/'Open Steam Client.lnk').write_bytes(shortcut('C:\\orbis\\steam-open.exe','Open Steam Client','C:\\orbis'))
 
 sources=[*sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/epic').rglob('*') if p.is_file()),
-         'native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp','native/steam/steam_bigpicture.inc.cpp',
+         'native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp','native/steam/steam_bigpicture.inc.cpp','native/steam/steam_layouts.inc.cpp','native/steam/steam_input_padmap.h',
          'native/steam/steam_bigpicture_state.inc.cpp','native/steam/steam_library_cache.inc.cpp','native/steam/steam_bp.cpp','native/steam/steam_bp.h',
          'native/steam/steam_covers.cpp','native/steam/steam_covers.h','native/steam/steam_nonsteam.cpp',
          'native/steam/steam_nonsteam.h','native/steam/steam_nonsteam_ui.inc.cpp','native/steam/steam_draw.c','native/steam/steam_draw.h',
          'native/steam/steam_ui.h','native/steam/steam_install.cpp','native/steam/steam_storage.cpp','native/steam/steam_storage.h','native/steam/steam_install.h','native/steam/steam_shortcut.h','native/steam/steam_known_games.h','native/steam/steam_shortcut.cpp',
          'native/steam/steam_emu.cpp','native/steam/steam_session.cpp','native/steam/steam_ui.c','native/steam/steam_tls.c',
-         'native/steam/orbis/orbis_clock.c','native/steam/orbis/orbis_net_fix.h','native/steam/orbis/orbis_stat_fix.h','native/steam/orbis/curl_config.h',
+         'native/steam/orbis/orbis_clock.c','native/steam/orbis/orbis_net_fix.h','native/steam/orbis/orbis_stat_fix.h','native/steam/orbis/orbis_rmdir.h','native/steam/orbis/curl_config.h',
          'native/steam/orbis_steam_open.c','platform/ps4/pw_shell_open.h','native/steam/steam_computer_name.h','native/steam/mbedtls_user_config.h',
          'native/steam/steam_valve_client.cpp','native/steam/steam_valve_client.h','native/steam/steam_valve_host.cpp','native/steam/steam_valve_host.h',
          'platform/ps4/pw_steamstub_profile.h','tools/build-steamstub-addon.py','LICENSES/Detours-MIT.txt',
@@ -393,6 +407,7 @@ manifest={'build':BUILD,'object':str(out.relative_to(ROOT)),'object_sha256':sha(
     'playden_ps4_steam_host_revision':PLAYDEN_PS4_REVISION,
     'patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches').glob('*.patch'))},
     'playden_ps4_patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches-playden-ps4').glob('*.patch'))},
+    'playden_ps4_source_patches':{p.name:sha(p) for p in sorted((ROOT/'native/steam/patches-playden-ps4-source').glob('*.patch'))},
     'gbe_fork':{'tag':GBE_TAG,**GBE},'steamstub_addon':addon_manifest,
     'qrcodegen':QRCODEGEN,'stb_truetype_sha256':STBTT[1],'stb_image_write_sha256':STBIW[1],'sources_sha256':{s:sha(ROOT/s) for s in sources},
     'prefix_files':{str(p.relative_to(work/'prefix')):sha(p) for p in sorted((work/'prefix').rglob('*')) if p.is_file()},

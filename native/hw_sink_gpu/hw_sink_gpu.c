@@ -27,12 +27,14 @@
 #include <stdio.h>
 #include <string.h>
 #include <orbis/VideoOut.h>
+#include <orbis/libkernel.h>
 /* the entry points below are this file's own pointers, loaded from RADV */
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
 
 #include "screen_frag.h"
 #include "screen_frag_pool.h"
+#include "screen_frag_filter.h"
 #include "screen_vert.h"
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_icdGetInstanceProcAddr(VkInstance instance, const char *name);
@@ -69,6 +71,11 @@ static VkFramebuffer framebuffers[BUFFERS];
 static VkRenderPass pass;
 static VkPipelineLayout layout;
 static VkPipeline pipeline;
+/* ESCALADO: screen.frag built with FILTERS, made and checked for FLAT like the image pipeline; VK_NULL_HANDLE when
+ * it could not be, and then every filter draws as nearest. filter_mode is the sink's choice for the program in front
+ * (pw_sink_gpu_set_filter), read on each draw. */
+static VkPipeline filter_pipeline;
+static volatile int filter_mode;
 static VkDescriptorSet set;
 static VkCommandBuffer cmd;
 static VkFence fence;
@@ -88,7 +95,7 @@ static uint32_t timestamp_bits;
     X(vkCmdBindPipeline) X(vkCmdBindDescriptorSets) X(vkCmdPushConstants) X(vkCmdSetViewport) \
     X(vkCmdSetScissor) X(vkCmdDraw) X(vkCreateFence) X(vkResetFences) X(vkWaitForFences) X(vkQueueSubmit) \
     X(vkGetBufferDeviceAddressKHR) X(vkGetPipelineExecutablePropertiesKHR) \
-    X(vkGetPipelineExecutableInternalRepresentationsKHR)
+    X(vkGetPipelineExecutableInternalRepresentationsKHR) X(vkCmdBlitImage) X(vkCmdPipelineBarrier)
 #define DECLARE(name) static PFN_##name name;
 DEVICE_FUNCTIONS(DECLARE)
 #undef DECLARE
@@ -387,13 +394,26 @@ static int pipeline_init(void)
          .descriptorType=VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,.pBufferInfo=&layer_info}};
     vkUpdateDescriptorSets(device,2,writes,0,NULL);
 
-    VkPushConstantRange range={VK_SHADER_STAGE_FRAGMENT_BIT,0,9*sizeof(int32_t)};
+    VkPushConstantRange range={VK_SHADER_STAGE_FRAGMENT_BIT,0,10*sizeof(int32_t)};  /* ESCALADO: the 10th is the filter */
     VkPipelineLayoutCreateInfo layout_info={.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,.setLayoutCount=1,
                                             .pSetLayouts=&set_layout,.pushConstantRangeCount=1,.pPushConstantRanges=&range};
     TRY(vkCreatePipelineLayout(device,&layout_info,NULL,&layout));
     if(images && !make_pipeline(screen_frag,sizeof(screen_frag),VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR)) {
         int flat=uses_flat(pipeline,VK_SHADER_STAGE_FRAGMENT_BIT);
-        if(!flat) {fprintf(stderr,"PWSINK gpu_images shader=address flat=0\n");goto commands;}
+        if(!flat) {
+            fprintf(stderr,"PWSINK gpu_images shader=address flat=0\n");
+            /* ESCALADO: the filtered build is a pipeline of its own, so a failure here leaves the image pipeline as
+             * it was and only turns the filters off */
+            VkPipeline images_pipeline=pipeline;
+            pipeline=VK_NULL_HANDLE;
+            if(!make_pipeline(screen_frag_filter,sizeof(screen_frag_filter),VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR)) {
+                int filter_flat=uses_flat(pipeline,VK_SHADER_STAGE_FRAGMENT_BIT);
+                if(!filter_flat) {filter_pipeline=pipeline;fprintf(stderr,"PWSINK gpu_filters on flat=0\n");}
+                else fprintf(stderr,"PWSINK gpu_filters off: the compiled shader %s\n",filter_flat>0?"uses FLAT":"could not be checked");
+            } else fprintf(stderr,"PWSINK gpu_filters off: no pipeline\n");
+            pipeline=images_pipeline;
+            goto commands;
+        }
         fprintf(stderr,"PWSINK gpu_images off: the compiled shader %s\n",flat>0?"uses FLAT":"could not be checked");
     } else if(images) fprintf(stderr,"PWSINK gpu_images off: no pipeline with image layers\n");
     images=0;
@@ -412,56 +432,145 @@ commands:;
     return 0;
 }
 
+/* #354: in PS4 Pro (Neo) mode VideoOut flips only buffers of the output's size: on the Pro (06.53 probe, run-0109)
+ * the output was 1920x1080, and the flip of a 1280x720 buffer failed with 0x8029001C in every pixel format while
+ * 1920x1080 ones flipped. There the desktop's two 1280x720 buffers stay as they are (the compositor and the sink's
+ * CPU drawing use them) but are not registered: pw_sink_gpu_scanout scales the one about to be shown into a
+ * registered buffer of the output's size. On a base PS4, and on a Pro outside Neo mode, nothing changes. */
+static VkImage out_images[BUFFERS],scan_images[BUFFERS];
+static unsigned scan_width,scan_height;
+
+/* a linear image of width x height bound to device-local host-visible memory at a 2 MiB aligned address */
+static int linear_image(unsigned width,unsigned height,VkImageUsageFlags usage,VkImage *image,void **address,unsigned *row)
+{
+    VkImageCreateInfo info={.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,.imageType=VK_IMAGE_TYPE_2D,.format=out_format,
+        .extent={width,height,1},.mipLevels=1,.arrayLayers=1,.samples=VK_SAMPLE_COUNT_1_BIT,
+        .tiling=VK_IMAGE_TILING_LINEAR,.usage=usage,.initialLayout=VK_IMAGE_LAYOUT_UNDEFINED};
+    TRY(vkCreateImage(device,&info,NULL,image));
+    VkMemoryRequirements req;vkGetImageMemoryRequirements(device,*image,&req);
+    uint32_t type=memory_type(req.memoryTypeBits,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT|
+                              VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    if(type==UINT32_MAX) {fprintf(stderr,"PWSINK gpu_failed no device-local host-visible memory type\n");return -1;}
+    /* VideoOut wants 2 MiB aligned buffers: over-allocate and bind at an aligned offset */
+    const VkDeviceSize slack=2<<20;
+    VkMemoryAllocateInfo alloc={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.allocationSize=req.size+slack,
+                                .memoryTypeIndex=type};
+    VkDeviceMemory backing;uint8_t *base;
+    TRY(vkAllocateMemory(device,&alloc,NULL,&backing));
+    TRY(vkMapMemory(device,backing,0,VK_WHOLE_SIZE,0,(void **)&base));
+    VkDeviceSize offset=((uintptr_t)base+slack-1)/slack*slack-(uintptr_t)base;
+    offset=(offset+req.alignment-1)/req.alignment*req.alignment;
+    TRY(vkBindImageMemory(device,*image,backing,offset));
+    VkImageSubresource subresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0};
+    VkSubresourceLayout placed;vkGetImageSubresourceLayout(device,*image,&subresource,&placed);
+    if(placed.rowPitch%4) {fprintf(stderr,"PWSINK gpu_failed row pitch %llu\n",(unsigned long long)placed.rowPitch);return -1;}
+    *address=base+offset+placed.offset;*row=(unsigned)(placed.rowPitch/4);
+    memset(*address,0,(size_t)placed.rowPitch*height);
+    fprintf(stderr,"PWSINK gpu_buffer %ux%u memory_type=%u at %p row_pitch=%llu\n",width,height,type,*address,
+            (unsigned long long)placed.rowPitch);
+    return 0;
+}
+
+int pw_sink_gpu_scanout(unsigned buffer);
 /* The two VideoOut buffers, registered on video. *pixels and *pitch (in pixels) let the sink
  * fall back to its CPU copy into the same buffers. */
 int pw_sink_gpu_buffers(int video,unsigned width,unsigned height,uint32_t **pixels,unsigned *pitch);
 int pw_sink_gpu_buffers(int video,unsigned width,unsigned height,uint32_t **pixels,unsigned *pitch)
 {
     if(device_init() || pipeline_init()) return -1;
+    if(sceKernelIsNeoMode()==1) {
+        OrbisVideoOutResolutionStatus status;memset(&status,0,sizeof(status));
+        const int rc=sceVideoOutGetResolutionStatus(video,&status);
+        if(!rc && status.width && status.height && (status.width!=width || status.height!=height)) {
+            scan_width=status.width;scan_height=status.height;
+        }
+        fprintf(stderr,"PWSINK neo output rc=%x %ux%u scanout=%ux%u\n",(unsigned)rc,status.width,status.height,scan_width,scan_height);
+    }
     void *addresses[BUFFERS];unsigned row=0;
     for(int i=0;i<BUFFERS;++i) {
-        VkImageCreateInfo info={.sType=VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,.imageType=VK_IMAGE_TYPE_2D,.format=out_format,
-            .extent={width,height,1},.mipLevels=1,.arrayLayers=1,.samples=VK_SAMPLE_COUNT_1_BIT,
-            .tiling=VK_IMAGE_TILING_LINEAR,.usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
-            .initialLayout=VK_IMAGE_LAYOUT_UNDEFINED};
-        VkImage image;
-        TRY(vkCreateImage(device,&info,NULL,&image));
-        VkMemoryRequirements req;vkGetImageMemoryRequirements(device,image,&req);
-        uint32_t type=memory_type(req.memoryTypeBits,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT|
-                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        if(type==UINT32_MAX) {fprintf(stderr,"PWSINK gpu_failed no device-local host-visible memory type\n");return -1;}
-        /* VideoOut wants 2 MiB aligned buffers: over-allocate and bind at an aligned offset */
-        const VkDeviceSize slack=2<<20;
-        VkMemoryAllocateInfo alloc={.sType=VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,.allocationSize=req.size+slack,
-                                    .memoryTypeIndex=type};
-        VkDeviceMemory backing;uint8_t *base;
-        TRY(vkAllocateMemory(device,&alloc,NULL,&backing));
-        TRY(vkMapMemory(device,backing,0,VK_WHOLE_SIZE,0,(void **)&base));
-        VkDeviceSize offset=((uintptr_t)base+slack-1)/slack*slack-(uintptr_t)base;
-        offset=(offset+req.alignment-1)/req.alignment*req.alignment;
-        TRY(vkBindImageMemory(device,image,backing,offset));
-        VkImageSubresource subresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0};
-        VkSubresourceLayout placed;vkGetImageSubresourceLayout(device,image,&subresource,&placed);
-        addresses[i]=base+offset+placed.offset;pixels[i]=addresses[i];
-        if(placed.rowPitch%4 || (i && row!=placed.rowPitch/4)) {fprintf(stderr,"PWSINK gpu_failed row pitch %llu\n",
-            (unsigned long long)placed.rowPitch);return -1;}
-        row=(unsigned)(placed.rowPitch/4);
-        memset(addresses[i],0,(size_t)placed.rowPitch*height);
-        VkImageViewCreateInfo view_info={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,.image=image,
+        void *address;unsigned image_row;
+        if(linear_image(width,height,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|(scan_width?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0),
+                        &out_images[i],&address,&image_row)) return -1;
+        if(i && row!=image_row) {fprintf(stderr,"PWSINK gpu_failed row pitch differs %u %u\n",row,image_row);return -1;}
+        row=image_row;addresses[i]=address;pixels[i]=address;
+        VkImageViewCreateInfo view_info={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,.image=out_images[i],
             .viewType=VK_IMAGE_VIEW_TYPE_2D,.format=out_format,.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
         VkImageView view;
         TRY(vkCreateImageView(device,&view_info,NULL,&view));
         VkFramebufferCreateInfo fb={.sType=VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,.renderPass=pass,.attachmentCount=1,
                                     .pAttachments=&view,.width=width,.height=height,.layers=1};
         TRY(vkCreateFramebuffer(device,&fb,NULL,&framebuffers[i]));
-        fprintf(stderr,"PWSINK gpu_buffer %d memory_type=%u at %p row_pitch=%llu\n",i,type,addresses[i],
-                (unsigned long long)placed.rowPitch);
+    }
+    unsigned shown_width=width,shown_height=height,shown_row=row;
+    if(scan_width) {
+        for(int i=0;i<BUFFERS;++i) {
+            unsigned image_row;
+            if(linear_image(scan_width,scan_height,VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                            &scan_images[i],&addresses[i],&image_row)) {scan_width=0;return -1;}
+            if(i && shown_row!=image_row) {fprintf(stderr,"PWSINK gpu_failed scanout row pitch differs\n");scan_width=0;return -1;}
+            shown_row=image_row;
+        }
+        shown_width=scan_width;shown_height=scan_height;
     }
     OrbisVideoOutBufferAttribute attribute;memset(&attribute,0,sizeof(attribute));
-    sceVideoOutSetBufferAttribute(&attribute,FORMAT_A8R8G8B8_SRGB,TILING_LINEAR,0,width,height,row);
+    sceVideoOutSetBufferAttribute(&attribute,FORMAT_A8R8G8B8_SRGB,TILING_LINEAR,0,shown_width,shown_height,shown_row);
     int rc=sceVideoOutRegisterBuffers(video,0,addresses,BUFFERS,&attribute);
-    if(rc) {fprintf(stderr,"PWSINK gpu_failed register rc=%x\n",rc);return -1;}
+    if(rc) {fprintf(stderr,"PWSINK gpu_failed register rc=%x\n",rc);scan_width=0;return -1;}
     out_width=width;out_height=height;*pitch=row;
+    if(scan_width) {
+        /* 06.54 (run-0110): RADV builds its blit shaders on the first vkCmdBlitImage, and its compiler
+         * (nir_opt_varyings) overflowed the small stack of the sink's presenting thread (SIGSEGV in the guard
+         * page). One blit here, on the thread that built this file's pipelines, builds them up front. */
+        const int warm=pw_sink_gpu_scanout(0);
+        fprintf(stderr,"PWSINK neo scanout_warm rc=%d\n",warm);
+        if(warm) {scan_width=0;return -1;}
+    }
+    return 0;
+}
+
+/* #354: before the flip, in Neo mode: buffer (the finished 1280x720 frame, CPU drawing included) scaled into
+ * its registered buffer of the output's size; waits for the GPU. 0 when there is nothing to do. */
+int pw_sink_gpu_scanout(unsigned buffer);
+int pw_sink_gpu_scanout(unsigned buffer)
+{
+    if(!scan_width) return 0;
+    if(buffer>=BUFFERS) return -1;
+    TRY(vkResetCommandBuffer(cmd,0));
+    VkCommandBufferBeginInfo begin={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                    .flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    TRY(vkBeginCommandBuffer(cmd,&begin));
+    const VkImageSubresourceRange range={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    VkImageMemoryBarrier before[2]={
+        {.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_HOST_WRITE_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+         .dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT,.oldLayout=VK_IMAGE_LAYOUT_GENERAL,.newLayout=VK_IMAGE_LAYOUT_GENERAL,
+         .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
+         .image=out_images[buffer],.subresourceRange=range},
+        {.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,.srcAccessMask=0,.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT,
+         .oldLayout=VK_IMAGE_LAYOUT_UNDEFINED,.newLayout=VK_IMAGE_LAYOUT_GENERAL,
+         .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
+         .image=scan_images[buffer],.subresourceRange=range}};
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_HOST_BIT|VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,0,NULL,2,before);
+    VkImageBlit region={.srcSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},
+                        .srcOffsets={{0,0,0},{(int32_t)out_width,(int32_t)out_height,1}},
+                        .dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},
+                        .dstOffsets={{0,0,0},{(int32_t)scan_width,(int32_t)scan_height,1}}};
+    vkCmdBlitImage(cmd,out_images[buffer],VK_IMAGE_LAYOUT_GENERAL,scan_images[buffer],VK_IMAGE_LAYOUT_GENERAL,1,&region,
+                   VK_FILTER_LINEAR);
+    VkImageMemoryBarrier after={.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_HOST_READ_BIT,.oldLayout=VK_IMAGE_LAYOUT_GENERAL,
+        .newLayout=VK_IMAGE_LAYOUT_GENERAL,.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
+        .image=scan_images[buffer],.subresourceRange=range};
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT|VK_PIPELINE_STAGE_HOST_BIT,
+                         0,0,NULL,0,NULL,1,&after);
+    TRY(vkEndCommandBuffer(cmd));
+    VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&cmd};
+    pthread_mutex_lock(&queue_lock);   /* frame generation submits from a presenting thread */
+    VkResult submitted=vkQueueSubmit(queue,1,&submit,fence);
+    pthread_mutex_unlock(&queue_lock);
+    TRY(submitted);
+    TRY(vkWaitForFences(device,1,&fence,VK_TRUE,1000000000ull));
+    TRY(vkResetFences(device,1,&fence));
     return 0;
 }
 
@@ -509,12 +618,14 @@ int pw_sink_gpu_draw_layers(unsigned buffer,const struct layer *layers,unsigned 
     VkRenderPassBeginInfo rp={.sType=VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,.renderPass=pass,
                               .framebuffer=framebuffers[buffer],.renderArea={{0,0},{out_width,out_height}}};
     vkCmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);
-    vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+    int filter=filter_mode;
+    if(!filter_pipeline || filter<0 || filter>3) filter=0;
+    vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,filter?filter_pipeline:pipeline);
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,NULL);
     VkViewport viewport={0,0,(float)out_width,(float)out_height,0,1};
     VkRect2D scissor={{0,0},{out_width,out_height}};
     vkCmdSetViewport(cmd,0,1,&viewport);vkCmdSetScissor(cmd,0,1,&scissor);
-    int32_t push[9]={(int32_t)width,(int32_t)height,(int32_t)count,left,top,scale_w,scale_h,cursor_x,cursor_y};
+    int32_t push[10]={(int32_t)width,(int32_t)height,(int32_t)count,left,top,scale_w,scale_h,cursor_x,cursor_y,filter};
     vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(push),push);
     vkCmdDraw(cmd,3,1,0,0);
     vkCmdEndRenderPass(cmd);
@@ -527,6 +638,16 @@ int pw_sink_gpu_draw_layers(unsigned buffer,const struct layer *layers,unsigned 
     TRY(vkWaitForFences(device,1,&fence,VK_TRUE,1000000000ull));
     TRY(vkResetFences(device,1,&fence));
     return 0;
+}
+
+/* ESCALADO: how the next draws scale image layers: 0 nearest (the pipeline as before), 1 bilinear, 2 FSR1's EASU,
+ * 3 EASU with RCAS sharpening (screen.frag FILTERS). Logged when it changes. */
+void pw_sink_gpu_set_filter(int mode);
+void pw_sink_gpu_set_filter(int mode)
+{
+    if(mode==filter_mode) return;
+    filter_mode=mode;
+    fprintf(stderr,"PWSINK filter=%d available=%d\n",mode,filter_pipeline!=VK_NULL_HANDLE);
 }
 
 /* The desktop of pw_sink_gpu_screen as one layer (W142). */

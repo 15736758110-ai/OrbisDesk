@@ -1,0 +1,42 @@
+From: plastikman <1246023+plastikman@users.noreply.github.com>
+Subject: [PATCH] mfsrcsnk: set demuxer time on returned sample
+
+The legacy IMediaBuffer wrapper used by winedmo also exposes IMFSample, but
+the Media Foundation source reader still reports samples without timestamps
+in Hollow Knight. Propagate the DMO timestamp directly to the sample that the
+source queues, and report bounded diagnostics if it is still missing.
+
+--- a/dlls/mfsrcsnk/media_source.c
++++ b/dlls/mfsrcsnk/media_source.c
+@@ -636,6 +636,10 @@ static HRESULT demuxer_read_sample(struct winedmo_demuxer demuxer, UINT *index, IMFSample **out)
+ {
+     UINT buffer_size = 0x1000;
+     IMFSample *sample;
++    static LONG missing_timestamp_count;
++    LONGLONG sample_time;
++    HRESULT time_hr;
++    HRESULT set_hr;
+     HRESULT hr;
+ 
+     do
+@@ -657,6 +661,20 @@ static HRESULT demuxer_read_sample(struct winedmo_demuxer demuxer, UINT *index, IMFSample **out)
+             IMFSample_Release(sample);
+             sample = NULL;
+         }
++        else
++        {
++            if (output.dwStatus & DMO_OUTPUT_DATA_BUFFERF_TIME)
++                if (FAILED(set_hr = IMFSample_SetSampleTime(sample, output.rtTimestamp)))
++                    ERR("failed to set winedmo sample time %I64d, hr %#lx\n", output.rtTimestamp, set_hr);
++
++            if (FAILED(time_hr = IMFSample_GetSampleTime(sample, &sample_time)))
++            {
++                LONG count = InterlockedIncrement(&missing_timestamp_count);
++                if (count <= 8)
++                    ERR("winedmo stream %u returned sample without time, status %#lx, DMO timestamp %I64d, hr %#lx\n",
++                            *index, output.dwStatus, output.rtTimestamp, time_hr);
++            }
++        }
+         IMediaBuffer_Release(output.pBuffer);
+     }
+     while (hr == E_PENDING);
