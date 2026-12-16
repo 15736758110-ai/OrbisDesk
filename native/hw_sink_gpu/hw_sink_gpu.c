@@ -439,6 +439,7 @@ commands:;
  * registered buffer of the output's size. On a base PS4, and on a Pro outside Neo mode, nothing changes. */
 static VkImage out_images[BUFFERS],scan_images[BUFFERS];
 static unsigned scan_width,scan_height;
+static void *out_addresses[BUFFERS];
 
 /* a linear image of width x height bound to device-local host-visible memory at a 2 MiB aligned address */
 static int linear_image(unsigned width,unsigned height,VkImageUsageFlags usage,VkImage *image,void **address,unsigned *row)
@@ -471,28 +472,91 @@ static int linear_image(unsigned width,unsigned height,VkImageUsageFlags usage,V
     return 0;
 }
 
+static int blit(VkImage src,unsigned sw,unsigned sh,VkImage dst,unsigned dw,unsigned dh);
 int pw_sink_gpu_scanout(unsigned buffer);
+
+/* #354, Neo mode: VideoOut flips only buffers of the output's size, so the finished 720p frame is blitted into
+ * output-size scan buffers. 06.97: the output size is read again when a flip is refused (pw_sink_gpu_output_changed),
+ * and a 2160p output whose buffers VideoOut refuses gets them as 1920x1080. */
+static int neo,video_handle=-1;
+static unsigned out_row,flip_base,resizes;
+
+/* VideoOut's buffers at start: the out images (width x height) themselves, or scan buffers of want_w x want_h.
+ * register returns the set's index, negative on failure. */
+static int register_set(unsigned start,unsigned want_w,unsigned want_h)
+{
+    void *addresses[BUFFERS];
+    OrbisVideoOutBufferAttribute attribute;
+    unsigned row=out_row,width=out_width,height=out_height;
+    int rc;
+    if(want_w==out_width && want_h==out_height) {
+        for(int i=0;i<BUFFERS;++i) addresses[i]=out_addresses[i];
+        memset(&attribute,0,sizeof(attribute));
+        sceVideoOutSetBufferAttribute(&attribute,FORMAT_A8R8G8B8_SRGB,TILING_LINEAR,0,width,height,row);
+        rc=sceVideoOutRegisterBuffers(video_handle,(int32_t)start,addresses,BUFFERS,&attribute);
+        fprintf(stderr,"PWSINK neo register %ux%u start=%u rc=%x\n",width,height,start,(unsigned)rc);
+        if(rc<0) return -1;
+        scan_width=scan_height=0;
+        return 0;
+    }
+    /* scan images are not freed when replaced (a few output changes in a session, each bounded by resizes) */
+    VkImage images[BUFFERS];
+    for(int i=0;i<BUFFERS;++i) {
+        unsigned image_row;
+        if(linear_image(want_w,want_h,VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                        &images[i],&addresses[i],&image_row)) return -1;
+        if(i && row!=image_row) {fprintf(stderr,"PWSINK gpu_failed scanout row pitch differs\n");return -1;}
+        row=image_row;
+    }
+    width=want_w;height=want_h;
+    memset(&attribute,0,sizeof(attribute));
+    sceVideoOutSetBufferAttribute(&attribute,FORMAT_A8R8G8B8_SRGB,TILING_LINEAR,0,width,height,row);
+    rc=sceVideoOutRegisterBuffers(video_handle,(int32_t)start,addresses,BUFFERS,&attribute);
+    fprintf(stderr,"PWSINK neo register %ux%u start=%u rc=%x\n",width,height,start,(unsigned)rc);
+    if(rc<0 && width>1920 && height>1080) {
+        /* 06.97 (run-0560..0562): a Pro with 2160p output refused 3840x2160 linear buffers (0x80290001); the sink fell
+         * back to its 720p CPU copy, every flip of which failed (0x8029001C): a black screen. The same buffers as
+         * 1920x1080, with their 3840 pixel pitch; the blit fills that corner. */
+        width=1920;height=1080;
+        memset(&attribute,0,sizeof(attribute));
+        sceVideoOutSetBufferAttribute(&attribute,FORMAT_A8R8G8B8_SRGB,TILING_LINEAR,0,width,height,row);
+        rc=sceVideoOutRegisterBuffers(video_handle,(int32_t)start,addresses,BUFFERS,&attribute);
+        fprintf(stderr,"PWSINK neo register %ux%u pitch=%u start=%u rc=%x\n",width,height,row,start,(unsigned)rc);
+    }
+    if(rc<0) return -1;
+    for(int i=0;i<BUFFERS;++i) scan_images[i]=images[i];
+    scan_width=width;scan_height=height;
+    return 0;
+}
+
+/* The output's size in Neo mode; 0 when not known */
+static int neo_output(unsigned *width,unsigned *height,const char *why)
+{
+    OrbisVideoOutResolutionStatus status;memset(&status,0,sizeof(status));
+    const int rc=sceVideoOutGetResolutionStatus(video_handle,&status);
+    fprintf(stderr,"PWSINK neo output rc=%x %ux%u (%s)\n",(unsigned)rc,status.width,status.height,why);
+    if(rc || !status.width || !status.height) return 0;
+    *width=status.width;*height=status.height;
+    return 1;
+}
+
 /* The two VideoOut buffers, registered on video. *pixels and *pitch (in pixels) let the sink
  * fall back to its CPU copy into the same buffers. */
 int pw_sink_gpu_buffers(int video,unsigned width,unsigned height,uint32_t **pixels,unsigned *pitch);
 int pw_sink_gpu_buffers(int video,unsigned width,unsigned height,uint32_t **pixels,unsigned *pitch)
 {
     if(device_init() || pipeline_init()) return -1;
-    if(sceKernelIsNeoMode()==1) {
-        OrbisVideoOutResolutionStatus status;memset(&status,0,sizeof(status));
-        const int rc=sceVideoOutGetResolutionStatus(video,&status);
-        if(!rc && status.width && status.height && (status.width!=width || status.height!=height)) {
-            scan_width=status.width;scan_height=status.height;
-        }
-        fprintf(stderr,"PWSINK neo output rc=%x %ux%u scanout=%ux%u\n",(unsigned)rc,status.width,status.height,scan_width,scan_height);
-    }
-    void *addresses[BUFFERS];unsigned row=0;
+    video_handle=video;
+    neo=sceKernelIsNeoMode()==1;
+    unsigned row=0;
     for(int i=0;i<BUFFERS;++i) {
         void *address;unsigned image_row;
-        if(linear_image(width,height,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|(scan_width?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0),
+        /* in Neo mode also a blit's source and target: the warm-up below, scan buffers later */
+        if(linear_image(width,height,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|
+                        (neo?VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT:0),
                         &out_images[i],&address,&image_row)) return -1;
         if(i && row!=image_row) {fprintf(stderr,"PWSINK gpu_failed row pitch differs %u %u\n",row,image_row);return -1;}
-        row=image_row;addresses[i]=address;pixels[i]=address;
+        row=image_row;out_addresses[i]=address;pixels[i]=address;
         VkImageViewCreateInfo view_info={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,.image=out_images[i],
             .viewType=VK_IMAGE_VIEW_TYPE_2D,.format=out_format,.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1}};
         VkImageView view;
@@ -501,40 +565,56 @@ int pw_sink_gpu_buffers(int video,unsigned width,unsigned height,uint32_t **pixe
                                     .pAttachments=&view,.width=width,.height=height,.layers=1};
         TRY(vkCreateFramebuffer(device,&fb,NULL,&framebuffers[i]));
     }
-    unsigned shown_width=width,shown_height=height,shown_row=row;
-    if(scan_width) {
-        for(int i=0;i<BUFFERS;++i) {
-            unsigned image_row;
-            if(linear_image(scan_width,scan_height,VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
-                            &scan_images[i],&addresses[i],&image_row)) {scan_width=0;return -1;}
-            if(i && shown_row!=image_row) {fprintf(stderr,"PWSINK gpu_failed scanout row pitch differs\n");scan_width=0;return -1;}
-            shown_row=image_row;
-        }
-        shown_width=scan_width;shown_height=scan_height;
+    out_width=width;out_height=height;out_row=row;*pitch=row;
+    unsigned want_w=width,want_h=height;
+    if(neo) neo_output(&want_w,&want_h,"start");
+    if(register_set(0,want_w,want_h)) {
+        fprintf(stderr,"PWSINK gpu_failed register\n");
+        scan_width=0;return -1;
     }
-    OrbisVideoOutBufferAttribute attribute;memset(&attribute,0,sizeof(attribute));
-    sceVideoOutSetBufferAttribute(&attribute,FORMAT_A8R8G8B8_SRGB,TILING_LINEAR,0,shown_width,shown_height,shown_row);
-    int rc=sceVideoOutRegisterBuffers(video,0,addresses,BUFFERS,&attribute);
-    if(rc) {fprintf(stderr,"PWSINK gpu_failed register rc=%x\n",rc);scan_width=0;return -1;}
-    out_width=width;out_height=height;*pitch=row;
-    if(scan_width) {
+    flip_base=0;
+    if(neo) {
         /* 06.54 (run-0110): RADV builds its blit shaders on the first vkCmdBlitImage, and its compiler
          * (nir_opt_varyings) overflowed the small stack of the sink's presenting thread (SIGSEGV in the guard
-         * page). One blit here, on the thread that built this file's pipelines, builds them up front. */
-        const int warm=pw_sink_gpu_scanout(0);
+         * page). One blit here, on the thread that built this file's pipelines, builds them up front; 06.97: also
+         * when the output is 720p now, since a later output size blits on the presenting thread. */
+        const int warm=scan_width?pw_sink_gpu_scanout(0):blit(out_images[0],width,height,out_images[1],width,height);
         fprintf(stderr,"PWSINK neo scanout_warm rc=%d\n",warm);
         if(warm) {scan_width=0;return -1;}
     }
     return 0;
 }
 
+/* 06.97 (run-0564): the sink's flip was refused (0x8029001C). In Neo mode, when the output's size is now another
+ * (a display changed, or the console's resolution setting), buffers of that size are registered as a new set
+ * after the current ones and the sink flips those (pw_sink_gpu_flip_base). 1 when it did. */
+int pw_sink_gpu_output_changed(void);
+int pw_sink_gpu_output_changed(void)
+{
+    unsigned want_w=0,want_h=0;
+    const unsigned shown_w=scan_width?scan_width:out_width,shown_h=scan_width?scan_height:out_height;
+    if(!neo || video_handle<0 || resizes>=6) return 0;
+    if(!neo_output(&want_w,&want_h,"flip refused")) return 0;
+    if(want_w==shown_w && want_h==shown_h) return 0;
+    /* the 1920x1080 stand-in for a 2160p output (register_set) is what that output gets */
+    if(scan_width==1920 && scan_height==1080 && want_w>1920 && want_h>1080) return 0;
+    const unsigned start=(flip_base+BUFFERS)%16;  /* VideoOut has 16 buffer slots */
+    ++resizes;
+    if(register_set(start,want_w,want_h)) return 0;
+    flip_base=start;
+    return 1;
+}
+
+/* the VideoOut index of the sink's buffer 0 */
+unsigned pw_sink_gpu_flip_base(void);
+unsigned pw_sink_gpu_flip_base(void) {return flip_base;}
+
 /* #354: before the flip, in Neo mode: buffer (the finished 1280x720 frame, CPU drawing included) scaled into
  * its registered buffer of the output's size; waits for the GPU. 0 when there is nothing to do. */
 int pw_sink_gpu_scanout(unsigned buffer);
-int pw_sink_gpu_scanout(unsigned buffer)
+/* src (sw x sh) scaled into the top left dw x dh of dst; waits until the GPU is done */
+static int blit(VkImage src,unsigned sw,unsigned sh,VkImage dst,unsigned dw,unsigned dh)
 {
-    if(!scan_width) return 0;
-    if(buffer>=BUFFERS) return -1;
     TRY(vkResetCommandBuffer(cmd,0));
     VkCommandBufferBeginInfo begin={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                     .flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
@@ -544,23 +624,23 @@ int pw_sink_gpu_scanout(unsigned buffer)
         {.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_HOST_WRITE_BIT|VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
          .dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT,.oldLayout=VK_IMAGE_LAYOUT_GENERAL,.newLayout=VK_IMAGE_LAYOUT_GENERAL,
          .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
-         .image=out_images[buffer],.subresourceRange=range},
+         .image=src,.subresourceRange=range},
         {.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,.srcAccessMask=0,.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT,
          .oldLayout=VK_IMAGE_LAYOUT_UNDEFINED,.newLayout=VK_IMAGE_LAYOUT_GENERAL,
          .srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
-         .image=scan_images[buffer],.subresourceRange=range}};
+         .image=dst,.subresourceRange=range}};
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_HOST_BIT|VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                          VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,0,NULL,2,before);
     VkImageBlit region={.srcSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},
-                        .srcOffsets={{0,0,0},{(int32_t)out_width,(int32_t)out_height,1}},
+                        .srcOffsets={{0,0,0},{(int32_t)sw,(int32_t)sh,1}},
                         .dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},
-                        .dstOffsets={{0,0,0},{(int32_t)scan_width,(int32_t)scan_height,1}}};
-    vkCmdBlitImage(cmd,out_images[buffer],VK_IMAGE_LAYOUT_GENERAL,scan_images[buffer],VK_IMAGE_LAYOUT_GENERAL,1,&region,
+                        .dstOffsets={{0,0,0},{(int32_t)dw,(int32_t)dh,1}}};
+    vkCmdBlitImage(cmd,src,VK_IMAGE_LAYOUT_GENERAL,dst,VK_IMAGE_LAYOUT_GENERAL,1,&region,
                    VK_FILTER_LINEAR);
     VkImageMemoryBarrier after={.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT,
         .dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_HOST_READ_BIT,.oldLayout=VK_IMAGE_LAYOUT_GENERAL,
         .newLayout=VK_IMAGE_LAYOUT_GENERAL,.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,
-        .image=scan_images[buffer],.subresourceRange=range};
+        .image=dst,.subresourceRange=range};
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT|VK_PIPELINE_STAGE_HOST_BIT,
                          0,0,NULL,0,NULL,1,&after);
     TRY(vkEndCommandBuffer(cmd));
@@ -572,6 +652,13 @@ int pw_sink_gpu_scanout(unsigned buffer)
     TRY(vkWaitForFences(device,1,&fence,VK_TRUE,1000000000ull));
     TRY(vkResetFences(device,1,&fence));
     return 0;
+}
+
+int pw_sink_gpu_scanout(unsigned buffer)
+{
+    if(!scan_width) return 0;
+    if(buffer>=BUFFERS) return -1;
+    return blit(out_images[buffer],out_width,out_height,scan_images[buffer],scan_width,scan_height);
 }
 
 /* Draws the layers (bottom first) of a width x height desktop, scaled into
