@@ -265,8 +265,47 @@ std::vector<gog::RedistStep> SharedMsvcRedists(const std::string& shared_dir, co
       at->second = {step, info.version};
     }
   }
+  // Microsoft's runtime packages taken out of a bundle (its 32-bit bootstrapper, WiX Burn, fails in OrbisDesk's
+  // WoW64): <folder>/vc_runtimeMinimum_x64.msi and vc_runtimeAdditional_x64.msi, each beside its cab1.cab. They
+  // replace the bundle of their ID and run in 64-bit msiexec, Minimum first, with the properties the bundle passes.
+  std::map<std::string, std::vector<gog::RedistStep>> packages;  // by ID
+  std::vector<std::string> folders;
+  if (DIR* dir = opendir(shared_dir.c_str())) {
+    while (const dirent* entry = readdir(dir))
+      if (entry->d_name[0] != '.') folders.push_back(entry->d_name);
+    closedir(dir);
+  }
+  std::sort(folders.begin(), folders.end());
+  for (const char* part : {"minimum", "additional"}) {
+    for (const auto& folder : folders) {
+      DIR* dir = opendir((shared_dir + "/" + folder).c_str());
+      if (!dir) continue;
+      while (const dirent* entry = readdir(dir)) {
+        const std::string name = entry->d_name;
+        const std::string lower = Lower(name);
+        for (const char* arch : {"x64", "x86"}) {
+          if (lower != std::string("vc_runtime") + part + "_" + arch + ".msi") continue;
+          const std::string id = std::string("MSVC2015") + (std::string(arch) == "x64" ? "_x64" : "");
+          if (have.count(id)) continue;
+          gog::RedistStep step;
+          step.id = id;
+          step.program = folder + "/" + name;
+          step.arguments = "/qn /norestart MSIFASTINSTALL=7 NOVSUI=1";
+          step.run = true;
+          packages[id].push_back(step);
+        }
+      }
+      closedir(dir);
+    }
+  }
+  for (const auto& [id, list] : packages)
+    if (!picks.count(id)) order.push_back(id);
   std::vector<gog::RedistStep> steps;
-  for (const auto& id : order) steps.push_back(picks[id].first);
+  for (const auto& id : order) {
+    const auto found = packages.find(id);
+    if (found == packages.end()) steps.push_back(picks[id].first);
+    else steps.insert(steps.end(), found->second.begin(), found->second.end());
+  }
   return steps;
 }
 

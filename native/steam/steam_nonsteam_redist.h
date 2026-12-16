@@ -45,7 +45,9 @@ bool HasModernMsvc(const std::vector<gog::RedistStep>& steps);
 
 // The shared folder's Visual C++ 2010-2022 installers (`shared_dir`, a console path, its files only: the player puts
 // Microsoft's vc_redist.x64.exe there for games that ship none), for a game that chose Microsoft's Visual C++: the
-// IDs `game_steps` don't have, newest per ID, programs relative to `shared_dir`, all to run.
+// IDs `game_steps` don't have, newest per ID, programs relative to `shared_dir`, all to run. Microsoft's runtime
+// packages taken out of a bundle, one folder each (vc_runtimeMinimum_x64.msi and vc_runtimeAdditional_x64.msi beside
+// their cab1.cab), replace the bundle of their ID: two steps of one ID, run by 64-bit msiexec.
 std::vector<gog::RedistStep> SharedMsvcRedists(const std::string& shared_dir, const std::vector<gog::RedistStep>& game_steps);
 
 // An installer can end with 0 and install nothing (Microsoft's Visual C++ bundle did, when Wine told the 32-bit

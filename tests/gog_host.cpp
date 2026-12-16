@@ -877,6 +877,25 @@ void NonSteamRedists() {
   extra = orbisdesk::SharedMsvcRedists(shared, steps);  // the game has its own 2015 x64
   CHECK(extra.size() == 1 && extra[0].id == "MSVC2015");
   CHECK(orbisdesk::SharedMsvcRedists(base + "/missing", {}).empty());
+  // a bundle's runtime packages, taken out into folders: they replace the bundle of their ID, Minimum first
+  for (const char* file : {"/vcRuntimeMinimum_amd64/vc_runtimeMinimum_x64.msi", "/vcRuntimeMinimum_amd64/cab1.cab",
+                           "/vcRuntimeAdditional_amd64/vc_runtimeAdditional_x64.msi", "/vcRuntimeAdditional_amd64/cab1.cab"}) {
+    fs::create_directories(fs::path(shared + file).parent_path());
+    FILE* f = std::fopen((shared + file).c_str(), "wb");
+    CHECK(f);
+    std::fputs("not an msi", f);
+    std::fclose(f);
+  }
+  extra = orbisdesk::SharedMsvcRedists(shared, {});
+  CHECK(extra.size() == 3 && extra[0].id == "MSVC2015_x64" &&
+        extra[0].program == "vcRuntimeMinimum_amd64/vc_runtimeMinimum_x64.msi" &&
+        extra[0].arguments == "/qn /norestart MSIFASTINSTALL=7 NOVSUI=1" && extra[1].id == "MSVC2015_x64" &&
+        extra[1].program == "vcRuntimeAdditional_amd64/vc_runtimeAdditional_x64.msi" && extra[2].id == "MSVC2015" &&
+        extra[2].program == "vc_redist.x86.exe");
+  const auto msi_plan = og::RedistPlanText(extra, "Z:\\orbisdesk\\redist");
+  CHECK(msi_plan.find("run\tMSVC2015_x64\tC:\\windows\\system32\\msiexec.exe\tmsiexec.exe /i "
+                      "\"Z:\\orbisdesk\\redist\\vcRuntimeMinimum_amd64\\vc_runtimeMinimum_x64.msi\" /qn") != std::string::npos);
+  CHECK(orbisdesk::SharedMsvcRedists(shared, steps).size() == 1);  // the game has its own 2015 x64
 
   // the page's choice, per game
   const std::string choices = base + "/microsoft-vc.txt";
