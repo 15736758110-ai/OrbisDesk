@@ -974,6 +974,15 @@ text=substitute(text,'''        view->protect = vprot | VPROT_PLACEHOLDER;
 #endif
         view->protect = vprot | VPROT_PLACEHOLDER;
         set_vprot( view, base, size, vprot );''','virtual.c')
+# W309 (experimental): free placeholders created by PCSX2's 4 KiB split operations must be
+# represented as Windows-page-aligned Wine views even when the Orbis host page is 16 KiB.
+# Other view types retain Wine's host-page alignment requirement; mainstream hosts have
+# matching 4 KiB host/Windows pages, so the exception has no effect there.
+text=substitute(text,'''    assert( !((UINT_PTR)base & host_page_mask) );''','''#ifdef __ORBIS__
+    assert( !((UINT_PTR)base & ((vprot & VPROT_FREE_PLACEHOLDER) ? page_mask : host_page_mask)) );
+#else
+    assert( !((UINT_PTR)base & host_page_mask) );
+#endif''','virtual.c')
 # W308 (experimental): PCSX2 Fastmem splits a host-aligned 16 KiB placeholder at 4 KiB
 # boundaries. Wine tracks placeholders at Windows-page granularity, while Orbis mmap can
 # replace only 16 KiB host pages. Permit 4 KiB split edges and round the remap below. This can
