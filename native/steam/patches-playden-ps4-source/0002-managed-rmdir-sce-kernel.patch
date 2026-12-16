@@ -1,0 +1,13 @@
+diff -ru a/src/platform/managed_directory.cpp b/src/platform/managed_directory.cpp
+--- a/src/platform/managed_directory.cpp
++++ b/src/platform/managed_directory.cpp
+@@ -1,5 +1,6 @@
+ #include "platform/managed_directory.h"
+ 
++#include "orbis/orbis_rmdir.h"
+ #include <cerrno>
+ #include <fcntl.h>
+ #include <limits.h>
+@@ -340 +341 @@
+-    removed = directory ? ::rmdir((path_ / name).c_str()) : ::unlink((path_ / name).c_str());
++    removed = directory ? pw_steam_rmdir((path_ / name).c_str()) : ::unlink((path_ / name).c_str());

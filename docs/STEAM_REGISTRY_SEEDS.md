@@ -15,6 +15,12 @@ when you choose Play. For example, an imported game at
 `D:\orbisdesk\Import\Sierra\Half-Life` uses
 `D:\orbisdesk\Import\Sierra\Half-Life\registry.seed`. Keep this file visible to file-transfer tools.
 
+A Steam install with no seed of its own writes one from the game's `installscript.vdf` "Registry" section, the values
+Steam writes when it installs the game: `HKEY_LOCAL_MACHINE` keys go to `HKLM32` (Steam is a 32-bit program),
+`HKEY_CURRENT_USER` keys to `HKCU`, and `%INSTALLDIR%` becomes the game's folder as Windows sees it. `string` and
+`dword` values are written; a value with another `%...%` token is left out. Skyrim Special Edition's
+`Installed Path` comes in this way. That seed is armed (`pending`) like one put there by hand.
+
 ## Format
 
 The seed is UTF-8 text. Each section selects a registry hive and key. Each following line writes one string or DWORD

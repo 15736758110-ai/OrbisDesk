@@ -18,7 +18,7 @@ FPS, generación de cuadros, estirar, cursor, tipo de control y mapeo de teclas 
 
 Estadísticas, emulación de mouse de la sesión, teclado común y Cerrar el programa siguen actuando sobre la sesión/ventana actual, independientemente del perfil elegido; el idioma sigue siendo global. Para comparar renderers de Portal, elegí/agregá `hl2.exe`, guardá GRÁFICOS → RENDERER → WINED3D + OPENGL y volvé a iniciar el juego. Esto no establece la causa del cierre.
 
-Validación: las pruebas de host ejercitan el aislamiento del overlay real, persistencia, fallos de guardado, respuestas del renderer para un EXE cerrado durante el cierre de otro, filtrado interno, conservación de arquitectura, navegación, teclado local de nombres y mapeo inactivo. Las vistas previas en inglés/español usan las funciones nativas reales de dibujo y la compilación para PS4 pasa. La interacción física y la compatibilidad de Portal quedan pendientes de pruebas en consola.
+Validación: las pruebas de host ejercitan el aislamiento del overlay real, persistencia, fallos de guardado, respuestas del renderer para un EXE cerrado durante el cierre de otro, filtrado interno, conservación de arquitectura, navegación, teclado local de nombres y mapeo inactivo. Las vistas previas en cada idioma del overlay usan las funciones nativas reales de dibujo y la compilación para PS4 pasa. La interacción física y la compatibilidad de Portal quedan pendientes de pruebas en consola.
 
 ### Inicio y recuperación del renderer (04.58)
 
@@ -58,8 +58,11 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | RENDIMIENTO | LÍMITE FPS: no, 30, 60, auto | deslizador | por programa, `fpslimit.<exe>=` |
 | | GENERAR CUADROS | interruptor | por programa, `framegen.<exe>=on` |
 | | ESTADÍSTICAS: la lectura propia, o la tecla de MangoHud | interruptor, o `MANGOHUD` | no se guarda |
-| GRÁFICOS | RENDERIZADO: DXVK o wined3d, Vulkan u OpenGL | deslizador | por programa de 32 bits, registro de Wine (desde el próximo arranque) |
-| | ESTIRAR | interruptor | por programa, `stretch.<exe>=on` |
+| GRÁFICOS | ESTIRAR | interruptor | por programa, `stretch.<exe>=on` |
+| | RENDERIZADO: DXVK o wined3d, Vulkan u OpenGL | deslizador | por programa de 32 bits, registro de Wine (desde el próximo arranque) |
+| | RESOLUCION: 960x540, la del escritorio (predeterminada), 1920x1080, el modo de pantalla con el que arranca el juego ([escalado](SCALING-es.md#resolución)) | deslizador | por programa, `resolution.<exe>=`, próximo arranque |
+| | ESCALADO: nítido (vecino más cercano, como antes), suave (bilineal), FSR, FSR+ ([escalado](SCALING-es.md)) | deslizador | por programa, `scaler.<exe>=` |
+| | VERSIÓN DE DXVK: 2.7.1 (predeterminada), 3.1.1 (experimental), 2.7.1 ASYNC o 3.1.1 ASYNC | desplegable | por programa, `dxvk.<exe>=`, desde el próximo arranque |
 | CONTROLES | CONTROL: genérico, Xbox 360, Xbox One, DualSense | deslizador | por programa, `pad.<exe>=` |
 | | INTERCAMBIAR STICKS | interruptor | por programa, `swapsticks.<exe>=on` |
 | | INVERTIR A/B Y X/Y | interruptor | por programa, `swapbuttons.<exe>=on` |
@@ -70,11 +73,26 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | SISTEMA | MODO DE EJECUCIÓN: automático, en el escritorio, procesos separados, exclusivo, exclusivo x86 | deslizador | por programa, registro de Wine, como winecfg (desde su próximo inicio) |
 | | DLL OVERRIDES: un preset y cada DLL en Wine o nativa | acción: una pantalla con las DLL del programa | por programa, `AppDefaults\<exe>\DllOverrides`, como winecfg (desde su próximo inicio) |
 | | CURSOR AL BOTÓN DEL DIÁLOGO: al abrirse un mensaje o diálogo, el cursor salta a su botón predeterminado (Aceptar, Sí; si no, el primer botón) y uno modal lo devuelve al cerrarse, si sigue sobre el diálogo. Encendido por defecto, para todos los programas, por encima del SPI_SETSNAPTODEFBUTTON de cada programa; se lee al abrirse cada diálogo (#215) | interruptor | `snaptobutton=off` (encendido no escribe línea) |
+| | MODO PS4 PRO: en una PS4 Pro, los juegos y programas usan la GPU completa de la Pro (4 motores de shaders, 36 CU); apagado, 2 motores como en una PS4 base, mientras la consola sigue en modo Neo. Encendido por defecto en una Pro; gris y apagado en una PS4 base. Se lee al crearse el dispositivo Vulkan de cada programa ([modo PS4 Pro](PS4_PRO_NEO-es.md)) (#354) | interruptor | `ps4pro=off` (encendido no escribe línea) |
 | | COMPARTIR AJUSTES | acción: un código QR con los ajustes del perfil elegido para un reporte de compatibilidad | `C:\orbis\compat\<exe>.txt` (solo lectura) |
-| | IDIOMA: español, inglés, al pie de la sección | deslizador | `lang=` |
+| | IDIOMA: español, inglés, portugués, francés, alemán, italiano, turco, al pie de la sección | deslizador | `lang=` |
 | STEAM (05.83) | MODO DE INICIO: directo, emulador de Steam API, emulación completa, ColdClient + SteamStub, Steam de Valve (Online) | deslizador | por juego de Steam, `.orbisdesk-launch-mode.txt` en su carpeta, que escribe el cliente de Steam al cerrar el juego |
 | | STEAM BIG PICTURE (05.86: solo acá) | acción | no |
 | SALIR | CERRAR EL PROGRAMA (VOLVER AL ESCRITORIO para un programa que corre solo) | acción | no |
+
+Las versiones alternativas de DXVK se eligen antes de que el proceso raíz de Wine cargue sus DLL gráficas, así que solo
+se aplican a un juego que corre solo (**Exclusivo**); el escritorio compartido sigue con 2.7.1. Elegir una alternativa
+guarda el modo de ejecución del juego y lo pasa a Exclusivo; volver a 2.7.1 restaura el modo guardado
+(`dxvkmode.<exe>=` en `overlay.ini`). Pasar de una alternativa a otra deja el modo como está. Las opciones ASYNC son
+dxvk-gplasync, iniciado con `DXVK_ASYNC=1`: un pipeline que todavía no se compiló se salta en ese dibujo en lugar de
+frenar el cuadro. El loader registra `PWDXVK selected=<versión>`.
+
+Un programa que inicia un juego que corre solo, y que está configurado para correr en un proceso separado (por ejemplo
+`gta4Browser.exe`), arranca como proceso propio en lugar de reemplazar al juego (`PWSEP alone_started`).
+
+En una PS4 Pro (12.50), GTA IV arrancó con cada opción y la generación de cuadros produjo cuadros con las cuatro. 2.7.1
+mantuvo los tiempos de cuadro más parejos; 3.1.1 y las dos ASYNC no fueron más rápidas. Con la 06.37 las alternativas
+cargan la capa de MangoHud, así que su fila de FPS dice FG; esa build todavía no se probó en la consola.
 
 `overlay.ini`, `padtype.txt` y los valores del registro se escriben igual que antes. Los archivos existentes no necesitan cambios.
 
@@ -86,6 +104,20 @@ RENDERIZADO sólo se aplica a programas de 32 bits, así que queda en gris para 
 - Muestra `SOLO 32 BITS`, sin deslizador. La línea de botones es `O: VOLVER`, y X sólo muestra el aviso `RENDERIZADO: SOLO PROGRAMAS DE 32 BITS`.
 - Cómo sabe el menú de qué mundo es un programa: el lanzamiento de invitados de kernelbase avisa de cada programa por la biblioteca Unix de xinput. Un invitado de 64 bits llama por su tabla de 64 bits y uno de 32 por la de WoW64 (`tools/build-xinput-hw.py`). El overlay guarda la respuesta de los últimos 16 programas y registra `PWOVERLAY program <exe> bits=64|32`.
 - Un programa del que no se sabe el mundo mantiene RENDERIZADO habilitado, como antes.
+
+## Idiomas
+
+SISTEMA → IDIOMA ofrece español (`lang=es`), inglés (`en`), portugués (`pt`, con redacción de Brasil), francés
+(`fr`), alemán (`de`), italiano (`it`) y turco (`tr`). Se aplica en el momento y se guarda en `C:\orbis\overlay.ini`; sin una línea
+`lang=` el menú está en inglés. El valor del ítem muestra el nombre completo del idioma pendiente (`ESPAÑOL`,
+`PORTUGUÊS`, `FRANÇAIS`...), y el deslizador de abajo muestra un código corto por posición: `ES EN PT FR DE IT TR`.
+
+Todos los textos del menú, los nombres de los botones de MAPEO DE TECLAS y la etiqueta `SALIDA` de las estadísticas
+salen de una tabla por idioma. La fuente de 5×7 dibuja las letras acentuadas que necesitan estos idiomas como una letra
+base más una marca: agudo, grave, circunflejo, tilde y diéresis arriba de la letra, y la cedilla (`Ç`, `ç`) debajo de
+la línea base. La `ß` alemana tiene su propio glifo; en mayúsculas se escribe `SS`. El turco suma `Ğ ğ` (breve), `İ` (punto), `Ş ş` (cedilla) y la `ı` sin punto. Cada traducción mantiene cada texto
+dentro del largo de la más larga de sus versiones en español e inglés, y cada aviso dentro de su búfer de 47 bytes,
+así entran en los diseños existentes.
 
 ## Navegación
 
@@ -278,7 +310,10 @@ CONTROLES → MAPEO DE TECLAS le da a cada botón y dirección de stick una tecl
 
 **El selector de teclas.** X sobre una fila lo abre sobre la lista.
 
-- Es un teclado de 13 columnas: ESC y F1–F12; los dígitos y BORRAR; las letras; TAB, SUPR, CTRL, ENTER, MAYÚS, INS, INICIO, ALT, ESPACIO, REPÁG, AVPÁG, FIN; y las cuatro flechas.
+- Es un teclado de 13 columnas: ESC y F1–F12; los dígitos y BORRAR; TAB, las letras y SUPR; L CTRL y ENTER; L SHIFT y R SHIFT; L ALT, ESPACIO, R ALT y R CTRL; las teclas de puntuación `` ` - = [ ]  ; ' , . / `` (distribución de EE. UU.) y CAPS; INS, INICIO, FIN, REPÁG y AVPÁG; y las cuatro flechas.
+  - Cada modificador está de su lado del teclado. Un `ctrl`, `shift` o `alt` sin lado en el mapa sirve para cualquiera de los dos y se envía como la tecla izquierda, así que se ve como L CTRL, L SHIFT o L ALT.
+  - Una tecla de puntuación se puede escribir en el mapa por su nombre (`grave`, `minus`, `equals`, `bracket_left`, `bracket_right`, `backslash`, `semicolon`, `quote`, `comma`, `period`, `slash`) o con el carácter mismo (`r1 = ]`); las dos formas se ven como la misma tecla. Bloq Mayús es `capslock`, y los modificadores con lado son `lctrl`, `rctrl`, `lshift`, `rshift`, `lalt` y `ralt`.
+  - CAPS activa y desactiva Bloq Mayús, igual que la tecla del teclado. Si el mapa de un juego lo dejó activado (un número impar de pulsaciones), se desactiva cuando se va el perfil del juego, para que el escritorio no escriba en mayúsculas (`PWPAD profile caps lock restored`).
 - Sus dos últimas filas son el mouse: CLIC IZQUIERDO, CLIC DERECHO, CLIC CENTRAL, RUEDA ARRIBA y RUEDA ABAJO.
   - Un botón del mouse queda apretado mientras se mantiene el botón del mando, y hace clic donde está la flecha. Por ejemplo, CLIC DEL TOUCHPAD = CLIC IZQUIERDO.
   - Un destino de rueda la gira un paso por pulsación.

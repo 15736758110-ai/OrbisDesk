@@ -202,6 +202,33 @@ El usuario cerró sesión sin querer al tocar triángulo, y pidió una confirmac
 
 ## SteamStub antes de la descarga
 
+**Quitado el 2026-12-11 (PR 295).** Después de elegir dónde instalar, ahora aparece directamente la página de
+instalación (tamaño instalado, descarga, espacio libre, carpeta): no hay paso "CHECKING THE GAME EXECUTABLE FOR
+STEAMSTUB DRM..." ni página "STEAMSTUB DRM" antes de la descarga. SteamStub se lee cuando los archivos ya están en su
+lugar, de los ejecutables que lista Steam y de cada `.exe` de la carpeta del juego
+([juegos conocidos de Big Picture](STEAM_BIG_PICTURE-es.md#juegos-conocidos)): la entrada de Skyrim SE es su
+launcher, y el stub está en `SkyrimSE.exe`, que la revisión antes de la descarga nunca leía. Valve Steam (Online) es el
+modo para esos juegos, así que ya no hacía falta frenar la instalación antes.
+
+Cuando la instalación encuentra SteamStub, su página de resultado es "INSTALLED - STEAMSTUB DRM", con una línea ámbar que
+dice que el modo Direct no puede arrancar el juego y que Online lo arranca con la cuenta con sesión iniciada. Después:
+
+- **Nadie eligió un modo:** Valve Steam (Online) queda como modo del juego ("LAUNCH MODE SET TO VALVE STEAM (ONLINE)"),
+  así Jugar lo arranca sin entrar a Launch mode, y los accesos directos lo siguen. Si el cliente de Steam de Valve
+  todavía no está en la consola, una línea ámbar dice que Jugar ofrece bajarlo una vez (unos 60 MB).
+- **Un modo elegido antes** (Direct, el emulador de la API, ColdClient) se queda, con una línea ámbar que dice que no
+  puede arrancar el juego (ColdClient con compatibilidad SteamStub: experimental) y cómo cambiarlo: Triángulo en la
+  página del juego, Launch mode, Valve Steam (Online).
+- **Online que no puede aplicarse** (sin ejecutable de Windows para arrancar) o un registro de instalación que no se
+  puede leer: una línea ámbar lo dice y el modo queda como está.
+
+La página deja afuera "TO PLAY WITHOUT STEAM: ... STEAM API EMULATOR", que antes traía el `steam_api` de un juego con
+SteamStub: el emulador no pasa SteamStub.
+
+Registro: `PWSTEAM steamstub_install app=… mode=… chosen=0|1 set=0|1`, `online_unavailable=1`, `valve_client=0|1`. La
+instalación ya no registra `PWSTEAM precheck ...`,
+`install from_precheck=1` ni `install prefetched=`. Lo que sigue es el diseño del 2026-11-08, guardado como historia.
+
 En W293, Alice: Madness Returns (8,9 GB) y BioShock se bajaron enteros antes de que la revisión posterior a la instalación encontrara la sección `.bind` de SteamStub. Después el usuario tuvo que desinstalarlos. Ahora una instalación nueva o retomada revisa primero (2026-11-08):
 
 - **Qué se baja:** las llaves y los manifests de los depots, como los baja la instalación, y después sólo los chunks que tienen los encabezados y la tabla de secciones de cada ejecutable listado. Por lo general es el primer chunk, hasta 1 MB por ejecutable. Se revisan como mucho cuatro ejecutables distintos de las entradas de lanzamiento de Steam. No se escribe nada en el disco.

@@ -40,6 +40,14 @@ Wine 11 ya trae sincronización del lado del cliente: los inproc syncs. Cuando e
   - el dispositivo existe salvo que `/data/orbisdesk/inproc-sync.txt` contenga `0`;
   - solo se les da a los clientes del mismo proceso que el server, reconocidos por el pid de Unix en `init_first_thread`.
 
+## Rutas experimentales de reloj y yield en WoW64
+
+Un experimento independiente en WoW64 usa el reloj de la CPU para leer el contador de rendimiento después de
+calibrarlo. Llama al planificador de PS4 directamente para ceder la CPU o dormir cero segundos en modo no alertable.
+Para una prueba controlada, `/data/orbisdesk/wow64-fast-crossings.txt` con `1` y un salto de línea lo activa al
+próximo inicio. Usá el launcher y la DLL de WoW64 del mismo build. Las esperas y liberaciones de objetos siguen por
+las rutas de sincronización de este documento. Falta validar el experimento en PS4 y medir su impacto en FPS.
+
 ## Procesos separados y esperas mixtas
 
 Upstream da por hecho que todos los clientes de un server usan el dispositivo. Las peticiones de eventos, mutex y semáforos del server afirman (assert) que nunca les llega un inproc sync, y el server no puede esperar sobre uno. En la consola, un proceso separado ([pop_wine_child.c](../native/pop_wine_child.c)) es cliente del mismo server. Su memoria no se comparte, así que nunca recibe el dispositivo. Para él, y para cualquier espera que mezcle un objeto sin inproc sync:

@@ -31,7 +31,7 @@ static std::string fixture(unsigned app=70){
   put(root+"/game.exe",std::string(1100000,'A'));put(root+"/empty","");
   put(root+"/sub/settings.ini","saved preferences");put(root+"/sub/.orbisdesk-move-token","ordinary nested file");
   put(root+"/steam_settings/configs.user.ini","emulator settings");fs::create_directories(root+"/empty-directory");
-  put(root+"/.orbisdesk-install.json","{\"format\":2,\"app\":"+std::to_string(app)+",\"language\":\"spanish\",\"bytes\":1100000,\"launches\":[{\"executable\":\"game.exe\",\"arguments\":\"-test 42\",\"working_dir\":\"sub\",\"present\":true,\"pe\":true,\"arch\":\"x86\"}]}");
+  put(root+"/.orbisdesk-install.json","{\"format\":2,\"app\":"+std::to_string(app)+",\"name\":\"Test Game\",\"installdir\":\"Test Game\",\"language\":\"spanish\",\"branch\":\"public\",\"installed_at\":1234,\"bytes\":1100000,\"depots\":[{\"id\":7001,\"manifest\":\"99001\",\"owner\":"+std::to_string(app)+"},{\"id\":7002,\"manifest\":\"99002\",\"owner\":77}],\"launches\":[{\"executable\":\"game.exe\",\"arguments\":\"-test 42\",\"working_dir\":\"sub\",\"present\":true,\"pe\":true,\"arch\":\"x86\"}]}");
   assert(RememberGameStorage(app,volume(0),true));return root;
 }
 static bool links(unsigned app,const std::string& source,const std::string& dest){
@@ -61,6 +61,44 @@ int main(int argc,char**argv){
   assert(get(link).find("E:\\Steam Games\\70\\game.exe")!=std::string::npos);
   MoveProgress back;r=move(dest,volume(0),cancel,back);assert(r.ok&&!r.cleanup_pending&&FindGameRoot(70)==src&&!fs::exists(dest));
   assert(get(link).find("Z:\\orbisdesk\\steam-games\\70\\game.exe")!=std::string::npos);pass("round trip, exact internal root, bytes, metadata, shortcuts and progress");
+
+  setup();src=fixture();
+  InstalledRecord install_record;assert(ReadInstallRecord(src,&install_record));
+  assert(install_record.name=="Test Game"&&install_record.install_dir=="Test Game"&&install_record.branch=="public");
+  assert(install_record.depots.size()==2&&install_record.depots[0].manifest==99001&&install_record.depots[0].owner_app==70&&
+         install_record.depots[1].id==7002&&install_record.depots[1].owner_app==77);
+  const auto client=home+"/steam-client/client";
+  put(client+"/steamapps/libraryfolders.vdf",R"VDF("libraryfolders"
+{
+	"0"
+	{
+		"path"		"Z:\\orbisdesk\\steam-client\\client"
+		"label"		"Keep this library"
+		"contentid"		"0"
+		"totalsize"		"0"
+		"apps"
+		{
+		}
+	}
+}
+)VDF");
+  std::string registration_error;
+  assert(RegisterValveSteamGame(src,client,"Z:\\orbisdesk\\steam-client\\client",&registration_error,nullptr)&&registration_error.empty());
+  const auto alias=in+"/steamapps/common/Test Game";
+  assert(fs::is_symlink(alias)&&fs::read_symlink(alias)==src);
+  const auto manifest=get(in+"/steamapps/appmanifest_70.acf");
+  assert(manifest.find("\"appid\"\t\t\"70\"")!=std::string::npos);
+  assert(manifest.find("\"7001\"")!=std::string::npos&&manifest.find("\"manifest\"\t\t\"99001\"")!=std::string::npos);
+  assert(manifest.find("\"dlcappid\"\t\t\"77\"")!=std::string::npos);
+  assert(RegisterValveSteamGame(src,client,"Z:\\orbisdesk\\steam-client\\client",&registration_error,nullptr));
+  const auto libraries=get(client+"/steamapps/libraryfolders.vdf");
+  assert(libraries.find("Keep this library")!=std::string::npos);
+  assert(libraries.find("Z:\\\\orbisdesk\\\\steam-client\\\\client")!=std::string::npos);
+  assert(libraries.find("Z:\\\\orbisdesk\\\\steam-games")!=std::string::npos);
+  assert(libraries.find("\"70\"")!=std::string::npos);
+  assert(UnregisterValveSteamGame(install_record,src,client));
+  assert(!fs::exists(alias)&&!fs::exists(in+"/steamapps/appmanifest_70.acf"));
+  pass("Valve client registration: existing install is linked, DLC depots recorded, repeat safe, library list preserved");
 
   setup();src=fixture();target=volume(2);MoveProgress partial;
   StorageTestHook([&](const char* stage,const std::string&){if(std::string(stage)=="copied_chunk")cancel=true;});
@@ -195,6 +233,52 @@ int main(int argc,char**argv){
     entry=ChooseLaunchEntry(r.launches,r.checks,root,r.language);
     assert(entry.ok&&!entry.chosen&&!entry.chosen_missing&&entry.image==steams.image);
     pass("chosen executable: Play, shortcut and plan start it; SteamStub, gone, escape and Steam's entry again");
+  }
+  {
+    // installscript.vdf's Registry as a seed: Skyrim SE's own script (HKLM to the 32-bit view, %INSTALLDIR%)
+    const std::string skyrim=
+      "\"InstallScript\"\n{\n\t\"Registry\"\n\t{\n\t\t\"HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Bethesda Softworks\\\\Skyrim Special Edition\\\\\"\n"
+      "\t\t{\n\t\t\t\"string\"\n\t\t\t{\n\t\t\t\t\"Installed Path\"\t\t\"%INSTALLDIR%\\\\\"\n\t\t\t}\n\t\t}\n\t}\n"
+      "\t\"Copy Folders\"\n\t{\n\t\t\"Skyrim Special Edition\"\n\t\t{\n\t\t\t\"SrcFolder 1\"\t\t\"%INSTALLDIR%\\\\Skyrim\"\n"
+      "\t\t\t\"DstFolder 1\"\t\t\"%USER_MYDOCS%\\\\My Games\\\\Skyrim Special Edition\"\n\t\t}\n\t}\n}\n"
+      "\"kvsignatures\"\n{\n\t\"InstallScript\"\t\t\"a59e\"\n}\n";
+    unsigned values=0;
+    const std::string seed=InstallScriptRegistrySeed(skyrim,"Z:\\orbisdesk\\steam-games\\489830",&values);
+    assert(values==1);
+    assert(seed.find("\n[HKLM32\\SOFTWARE\\Bethesda Softworks\\Skyrim Special Edition]\n"
+                     "\"Installed Path\"=string:\"Z:\\\\orbisdesk\\\\steam-games\\\\489830\\\\\"\n")!=std::string::npos);
+    // HKCU, a dword, a value with another token left out, a hive Steam does not write, comments
+    const std::string mixed=
+      "// a comment\n\"InstallScript\" { \"Registry\" { \"HKEY_CURRENT_USER\\\\Software\\\\Example\" {"
+      " \"dword\" { \"Number\" \"0x2a\" \"Bad\" \"x1\" } \"string\" { \"Docs\" \"%USER_MYDOCS%\\\\x\" \"Q\" \"say \\\"hi\\\"\" } }"
+      " \"HKEY_CLASSES_ROOT\\\\x\" { \"string\" { \"a\" \"b\" } } } }";
+    const std::string second=InstallScriptRegistrySeed(mixed,"D:\\g",&values);
+    assert(values==2&&second.find("[HKCU\\Software\\Example]\n\"Number\"=dword:42\n\"Q\"=string:\"say \\\"hi\\\"\"\n")!=std::string::npos);
+    assert(second.find("Docs")==std::string::npos&&second.find("Bad")==std::string::npos&&second.find("x]")==std::string::npos);
+    // nothing to write, malformed
+    assert(InstallScriptRegistrySeed("\"InstallScript\" { }",".",&values).empty()&&!values);
+    assert(InstallScriptRegistrySeed("\"InstallScript\" { \"Registry\" { ",".",&values).empty()&&!values);
+    pass("installscript.vdf Registry as a registry seed");
+  }
+  {
+    // a known game's settings file (Skyrim SE): the game's default, its preset, the listed lines; only when missing
+    assert(MergeIni("[A]\r\nx=1\r\n; c\r\n[B]\r\ny=2\r\n","[b]\nY=3\nz=4\n[C]\nw=5\n")==
+           "[A]\r\nx=1\r\n; c\r\n[B]\r\nY=3\r\nz=4\r\n[C]\r\nw=5\r\n");
+    const std::string work=home+"/known",root=work+"/489830";
+    fs::create_directories(work);const auto cwd=fs::current_path();fs::current_path(work);
+    put(root+"/Skyrim/SkyrimPrefs.ini","[Display]\r\nbFull Screen=0\r\niSize W=1920\r\nfShadowDistance=8000.0000\r\n[Controls]\r\nfMouse=1\r\n");
+    put(root+"/LOW.INI","[Display]\nfShadowDistance=3000\n");
+    const std::string target=work+"/wine-prefix/drive_c/users/orbis/Documents/My Games/Skyrim Special Edition/SkyrimPrefs.ini";
+    assert(!WriteKnownSettings(root,70,note)&&!fs::exists(target));  // not a listed game
+    assert(WriteKnownSettings(root,489830,note));
+    const std::string prefs=get(target);
+    assert(prefs.find("bFull Screen=1\r\n")!=std::string::npos&&prefs.find("bFull Screen=0")==std::string::npos);
+    assert(prefs.find("iSize W=1280\r\n")!=std::string::npos&&prefs.find("iSize H=720\r\n")!=std::string::npos);
+    assert(prefs.find("fShadowDistance=3000\r\n")!=std::string::npos&&prefs.find("[Controls]\r\nfMouse=1\r\n")!=std::string::npos);
+    put(target,"mine");assert(!WriteKnownSettings(root,489830,note)&&get(target)=="mine");  // never over the user's file
+    fs::remove(target);fs::remove(root+"/LOW.INI");assert(!WriteKnownSettings(root,489830,note)&&!fs::exists(target));
+    fs::current_path(cwd);
+    pass("known settings file: default, preset and lines merged, only when missing");
   }
   StorageTestHook({});fs::current_path("/");fs::remove_all(home);std::cout<<"Storage cases passed: "<<cases<<std::endl;
 }
