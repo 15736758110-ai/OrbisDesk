@@ -1,0 +1,13 @@
+diff -ru a/src/steam/backend/cloud_sync.cpp b/src/steam/backend/cloud_sync.cpp
+--- a/src/steam/backend/cloud_sync.cpp
++++ b/src/steam/backend/cloud_sync.cpp
+@@ -1,5 +1,6 @@
+ #include "steam/backend/cloud_sync.h"
+ 
++#include "orbis/orbis_rmdir.h"
+ #include "steam/backend/app_info.h"
+ #include "steam/backend/depot_manifest.h"
+ #include "steam/backend/gzip.h"
+@@ -319 +320 @@
+-    for (auto it = directories.rbegin(); it != directories.rend(); ++it) rmdir(it->c_str());
++    for (auto it = directories.rbegin(); it != directories.rend(); ++it) pw_steam_rmdir(it->c_str());

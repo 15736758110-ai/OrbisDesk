@@ -283,6 +283,9 @@ namespace {
 void DrawFrame(Painter& p, const Frame& frame) {
   p.Background();
   p.TopBar(frame.tab, frame.power_focus, frame.download_name, frame.download_permille, frame.clock, frame.brand);
+  // The center-right slot stays clear of the five tabs and the account/clock area. During a game
+  // download its progress owns this space; the update remains available in Settings.
+  if (!frame.update_banner.empty() && frame.download_permille < 0) p.Chip(1130, 82, frame.update_banner, true);
 }
 
 void More(Painter& p, float x, float y) {
@@ -566,7 +569,7 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
   p.Text(96, 166, 38, kInk, "DOWNLOADS");
   p.Text(98, 216, 16, kDim, view.subtitle);
   p.Wrap(98, 282, 360, 17, 25, kDim,
-         "One download at a time. The desktop and a running game keep working while Steam downloads.", 5);
+         "Add games to the queue. Steam downloads them one at a time while the desktop and a running game keep working.", 5);
   p.Panel(510, 180, 1304, 740);
   int row = 0;
   float y = 222;
@@ -608,10 +611,11 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
     }
     y += 14;
   };
+  section("QUEUED GAMES - SQUARE REMOVES", view.queued);
   section("PAUSED", view.paused);
   section("FINISHED THIS SESSION", view.finished);
-  p.HintBar({{kNoButton, kUpDown, "CHOOSE"}, {kCross, "", "OPEN GAME"},
-             {kSquare, "", view.active ? "PAUSE" : "RESUME"}, {kNoButton, "L1 / R1", "SECTIONS"},
+  p.HintBar({{kNoButton, kUpDown, "CHOOSE"}, {kCross, "", "OPEN / START NEXT"},
+             {kSquare, "", view.active ? "PAUSE / REMOVE" : "REMOVE"}, {kNoButton, "L1 / R1", "SECTIONS"},
              {kNoButton, "OPTIONS", "POWER"}});
 }
 
@@ -681,7 +685,6 @@ void DrawStorage(Painter& p, const StorageView& view) {
 }
 
 // the setting rows Settings shows at once, above the selected row's explanation
-constexpr int kSettingRowsShown = 7;
 
 void DrawSettings(Painter& p, const SettingsView& view) {
   DrawFrame(p, view.frame);
@@ -689,10 +692,12 @@ void DrawSettings(Painter& p, const SettingsView& view) {
   p.TextFit(98, 216, 16, kDim, view.subtitle, 400);
   p.Panel(510, 180, 1304, 740);
   p.Text(590, 222, 24, kAccent, "ORBISDESK & STEAM");
-  // a window of kSettingRowsShown rows around the selected one; the explanation stays below it
+  // The rows scroll inside the panel: at most kVisible of them, with the selected one kept in view, so the
+  // description below them stays inside the panel however many rows Settings has.
+  constexpr int kVisible = 7;
   const int count = static_cast<int>(view.rows.size());
-  const int shown = std::min(count, kSettingRowsShown);
-  const int first = std::max(0, std::min(view.selected - shown / 2, count - shown));
+  const int shown = std::min(count, kVisible);
+  const int first = std::clamp(view.selected - kVisible / 2, 0, std::max(0, count - kVisible));
   float y = 268;
   for (int i = first; i < first + shown; ++i, y += 68) {
     const auto& row = view.rows[static_cast<std::size_t>(i)];
@@ -700,12 +705,13 @@ void DrawSettings(Painter& p, const SettingsView& view) {
     const std::string value = sel && row.choice ? "<  " + row.value + "  >" : row.value;
     p.Row(590, y, 1144, 58, row.label, value, sel ? 1 : 0, row.dim_value ? kDim : kAccent);
   }
-  if (count > shown) {
-    // the scroll bar beside the rows, and which way the rest is
-    const float track = shown * 68.0f - 10, thumb = std::max(40.0f, track * shown / count);
-    const float at = 268 + (track - thumb) * first / (count - shown);
-    sd_round(p.canvas(), 1758, 268, 6, track, 3, 0x1fffffff);
-    sd_round(p.canvas(), 1758, at, 6, thumb, 3, kAccent);
+  if (count > kVisible) {  // a scroll bar beside the rows
+    const float track = static_cast<float>(shown) * 68 - 10;
+    const float thumb = std::max(40.0f, track * static_cast<float>(shown) / static_cast<float>(count));
+    const float at = (track - thumb) * static_cast<float>(first) / static_cast<float>(count - kVisible);
+    sd_round(p.canvas(), 1748, 268, 6, track, 3, Alpha(kDim, 60));
+    sd_round(p.canvas(), 1748, 268 + at, 6, thumb, 3, kAccent);
+    // which way the rest is
     if (first > 0) {
       sd_icon(p.canvas(), SD_ICON_UP, 1640, 224, 20, kDim);
       p.Text(1664, 224, 16, kDim, "MORE");

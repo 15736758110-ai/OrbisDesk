@@ -16,7 +16,8 @@ from it and starts no HID thread:
 The Unix side calls the launcher's pw_wine_pad and pw_wine_set_rumble (native/hw_pad.c) directly:
 the hardware ELF links every Unix library statically, so there is nothing to dlsym. Its call
 tables become pw_xinput_unix_call_funcs and pw_xinput_unix_call_wow64_funcs for
-platform/ps4/pw_wine_unixlibs.c (entry "xinput1_3.so"). One pad: 0471's four are for later.
+platform/ps4/pw_wine_unixlibs.c (entry "xinput1_3.so"). Issue 283: controllers 0-3 are the pads of up to four
+signed-in PS4 users (pw_wine_pad_index), as prospero-win's patch 0471 has four.
 The PE modules (xinput1_1, 1_2, 1_3, 1_4; x86_64 and i386) are compiled with the pinned build's
 own commands (make -n) from the overlay; xinput9_1_0 forwards to xinput1_4 and is staged as built,
 as is the 64-bit hid.dll xinput imports.
@@ -65,12 +66,14 @@ struct xinput_pad_state
     SHORT thumb_rx;
     SHORT thumb_ry;
     BYTE connected;
+    BYTE index;      /* in: XInput's controller, 0-3 (issue 283) */
 };
 
 struct xinput_rumble_params
 {
     UINT32 left;
     UINT32 right;
+    UINT32 index;    /* XInput's controller, 0-3 (issue 283) */
 };
 
 /* W213: kernelbase's guest launch/exit, for the pad's key profiles (native/hw_pad.c) */
@@ -116,8 +119,8 @@ enum xinput_unix_funcs
  * An ELF without the launcher has weak definitions (platform/ps4/pw_wine_unixlibs.c) that report
  * no pad, and xinput then keeps its HID path. */
 extern int pw_wine_pad_available( void );
-extern int pw_wine_pad( struct xinput_pad_state *state );
-extern void pw_wine_set_rumble( UINT32 left, UINT32 right );
+extern int pw_wine_pad_index( unsigned int index, struct xinput_pad_state *state );
+extern void pw_wine_set_rumble_index( unsigned int index, UINT32 left, UINT32 right );
 extern void pw_wine_pad_profile( const char *exe, int load );
 
 static NTSTATUS pad_init( void *args )
@@ -128,8 +131,9 @@ static NTSTATUS pad_init( void *args )
 static NTSTATUS pad_state( void *args )
 {
     struct xinput_pad_state *state = args;
+    unsigned int index = state->index;
 
-    if (!pw_wine_pad( state )) memset( state, 0, sizeof(*state) );
+    if (!pw_wine_pad_index( index, state )) memset( state, 0, sizeof(*state) );
     return STATUS_SUCCESS;
 }
 
@@ -137,7 +141,7 @@ static NTSTATUS pad_rumble( void *args )
 {
     const struct xinput_rumble_params *params = args;
 
-    pw_wine_set_rumble( params->left, params->right );
+    pw_wine_set_rumble_index( params->index, params->left, params->right );
     return STATUS_SUCCESS;
 }
 
@@ -207,7 +211,7 @@ revise('''static XINPUT_STATE current_state[XUSER_MAX_COUNT];
  * launcher; the HID stack this file otherwise uses does not exist there. */
 static unixlib_handle_t console_pad;
 static BOOL console_pad_enabled = TRUE;
-static XINPUT_VIBRATION console_pad_vibration;
+static XINPUT_VIBRATION console_pad_vibration[XUSER_MAX_COUNT];
 
 static BOOL WINAPI find_console_pad(INIT_ONCE *once, void *param, void **context)
 {
@@ -227,7 +231,7 @@ static BOOL WINAPI find_console_pad(INIT_ONCE *once, void *param, void **context
         __wine_unload_unix_lib(module);
         return TRUE;
     }
-    TRACE("controller 0 is the console's pad\\n");
+    TRACE("controllers 0-3 are the console's pads\\n");
     console_pad = handle;
     return TRUE;
 }
@@ -268,7 +272,8 @@ static BOOL console_pad_state(DWORD index, XINPUT_STATE *state)
 {
     struct xinput_pad_state pad = {0};
 
-    if (index || __wine_unix_call(console_pad, unix_pad_state, &pad) || !pad.connected) return FALSE;
+    pad.index = index;
+    if (index >= XUSER_MAX_COUNT || __wine_unix_call(console_pad, unix_pad_state, &pad) || !pad.connected) return FALSE;
     memset(state, 0, sizeof(*state));
     state->dwPacketNumber = pad.packet;
     if (!console_pad_enabled) return TRUE;  /* XInputEnable(FALSE): neutral, still connected */
@@ -283,14 +288,15 @@ static BOOL console_pad_state(DWORD index, XINPUT_STATE *state)
 }
 
 /* xinput_cs must be held */
-static void console_pad_rumble(void)
+static void console_pad_rumble(DWORD index)
 {
     struct xinput_rumble_params params = {0};
 
+    params.index = index;
     if (console_pad_enabled)
     {
-        params.left = console_pad_vibration.wLeftMotorSpeed;
-        params.right = console_pad_vibration.wRightMotorSpeed;
+        params.left = console_pad_vibration[index].wLeftMotorSpeed;
+        params.right = console_pad_vibration[index].wRightMotorSpeed;
     }
     __wine_unix_call(console_pad, unix_pad_rumble, &params);
 }
@@ -303,7 +309,7 @@ revise('''    TRACE("enable %d.\\n", enable);
     {
         EnterCriticalSection(&xinput_cs);
         console_pad_enabled = enable;
-        console_pad_rumble();
+        for (DWORD i = 0; i < XUSER_MAX_COUNT; i++) console_pad_rumble(i);
         LeaveCriticalSection(&xinput_cs);
         return;
     }
@@ -316,10 +322,13 @@ revise('''    TRACE("index %lu, vibration %p.\\n", index, vibration);
     if (has_console_pad())
     {
         if (index >= XUSER_MAX_COUNT) return ERROR_BAD_ARGUMENTS;
-        if (index) return ERROR_DEVICE_NOT_CONNECTED;
+        {
+            XINPUT_STATE state;
+            if (!console_pad_state(index, &state)) return ERROR_DEVICE_NOT_CONNECTED;
+        }
         EnterCriticalSection(&xinput_cs);
-        console_pad_vibration = *vibration;
-        console_pad_rumble();
+        console_pad_vibration[index] = *vibration;
+        console_pad_rumble(index);
         LeaveCriticalSection(&xinput_cs);
         return ERROR_SUCCESS;
     }
@@ -444,7 +453,7 @@ subprocess.run(['objcopy','--localize-hidden',
 manifest={'schema_version':1,'wine_commit':commit,'builder_sha256':sha(__file__),'modules':modules,
           'unix_object':{'path':'xinput-unix.o','sha256':sha(final),
                          'tables':['pw_xinput_unix_call_funcs','pw_xinput_unix_call_wow64_funcs'],
-                         'needs':['pw_wine_pad_available','pw_wine_pad','pw_wine_set_rumble','pw_wine_pad_profile']},
+                         'needs':['pw_wine_pad_available','pw_wine_pad_index','pw_wine_set_rumble_index','pw_wine_pad_profile']},
           'revisions':revisions,'commands':commands+[' '.join(command)]}
 (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
 print(json.dumps({'modules':len(modules),'unix_object':manifest['unix_object']['sha256'][:16],'revisions':len(revisions)}))

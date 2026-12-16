@@ -461,7 +461,9 @@ static int split_cmdline(char *s, char **argv, int max){
 }
 
 /* called before __wine_main with the job's image: current directory and WoW64 CPU */
+static void job_read_desktop(const char *token);   /* 06.29, below */
 static void job_prepare(const char *image){
+    job_read_desktop(job_token);   /* 06.29: the caller's desktop, before ntdll fills the process parameters */
     char unix_image[1024];
     unsigned machine = dos_to_unix(image, unix_image, sizeof(unix_image)) ? pe_machine(unix_image) : 0;
     if(machine == 0x14c){ setenv("WINE_PS4_WOW64_CPU", "wow64native.dll", 1); setenv("PW_NATIVE_SIGNALS", "1", 1); }
@@ -527,24 +529,57 @@ __attribute__((visibility("default"))) int pop_wine_child_run_job(int server_fd,
     return pop_wine_child_run(server_fd, image, log_path);
 }
 
-/* Phase D.3: every program run here belongs on the title's desktop (explorer /desktop=shell in WinSta0). A
- * process started outside the title has no desktop in its startup information, and win32u would then open
- * "Default". ntdll's init_peb (env.c) fills the process parameters, then calls virtual_set_large_address_space
- * and only afterwards copies the parameters for a 32-bit image (build_wow64_parameters): setting
- * ProcessParameters->Desktop here reaches both worlds. Offsets: PEB.ProcessParameters 0x20,
- * RTL_USER_PROCESS_PARAMETERS.Desktop 0xC0 (x86_64). An existing desktop name is left alone. */
+/* Phase D.3: every program run here belongs on the title's desktop. A process started outside the title has no
+ * desktop in its startup information, and win32u would then open "Default". ntdll's init_peb (env.c) fills the
+ * process parameters, then calls virtual_set_large_address_space and only afterwards copies the parameters for a
+ * 32-bit image (build_wow64_parameters): setting ProcessParameters->Desktop here reaches both worlds. Offsets:
+ * PEB.ProcessParameters 0x20, RTL_USER_PROCESS_PARAMETERS.Desktop 0xC0 (x86_64). An existing desktop name is
+ * left alone.
+ * 06.29 (hardware, 06.27 runs 0312-0313: Prince of Persia's launcher from its tile): the desktop is the caller's,
+ * not always "shell". The title's desktop is "shell" on the desktop, "bigpicture" in Big Picture and "Default"
+ * from a tile; foreground and keys are per desktop, so on "shell" the launcher's window never got a key and could
+ * not find the game's window. kernelbase writes the caller's desktop beside the job (tools/build-guest-hw.py,
+ * desktop-<token>); without that file, "shell" as before. */
 extern void *peb;
 extern void __real_virtual_set_large_address_space(void);
-static const uint16_t title_desktop[] = {'W','i','n','S','t','a','0','\\','s','h','e','l','l',0};
+static uint16_t title_desktop[64] = {'W','i','n','S','t','a','0','\\','s','h','e','l','l',0};
+static unsigned title_desktop_len = 13;
+
+/* the job's desktop-<token> file, "WinSta0\name": letters, digits, " _-." and one backslash; removed once read */
+static void job_read_desktop(const char *token){
+    char path[160], text[64];
+    if(!token || !*token || strspn(token, "0123456789") != strlen(token)) return;
+    snprintf(path, sizeof(path), "/data/orbisdesk/process-p014/desktop-%s", token);
+    int fd = open(path, O_RDONLY);
+    if(fd < 0) return;
+    ssize_t got = read(fd, text, sizeof(text) - 1);
+    close(fd);
+    unlink(path);
+    if(got <= 0) return;
+    text[got] = 0;
+    while(got && (text[got - 1] == '\n' || text[got - 1] == '\r')) text[--got] = 0;
+    const char *slash = strchr(text, '\\');
+    int ok = slash && slash != text && slash[1] && !strchr(slash + 1, '\\');
+    for(const char *p = text; ok && *p; p++)
+        ok = (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || strchr(" _-.\\", *p);
+    clog("{\"build\":\"P019\",\"event\":\"job_desktop\",\"ok\":%d,\"bytes\":%d}", ok, (int)got);
+    if(!ok) return;
+    for(ssize_t k = 0; k <= got; k++) title_desktop[k] = (unsigned char)text[k];
+    title_desktop_len = (unsigned)got;
+}
+
 void __wrap_virtual_set_large_address_space(void);
 void __wrap_virtual_set_large_address_space(void){
     char *params = peb ? *(char **)((char *)peb + 0x20) : NULL;
     if(params){
         uint16_t *desktop = (uint16_t *)(params + 0xC0);
         if(!desktop[0]){
-            desktop[0] = 13 * 2; desktop[1] = 14 * 2;
+            char name[64];
+            for(unsigned k = 0; k <= title_desktop_len; k++) name[k] = (char)title_desktop[k];
+            desktop[0] = (uint16_t)(title_desktop_len * 2); desktop[1] = (uint16_t)(title_desktop_len * 2 + 2);
             *(const uint16_t **)(params + 0xC8) = title_desktop;
-            clog("{\"build\":\"P019\",\"event\":\"desktop_set\",\"name\":\"WinSta0\\\\shell\"}");
+            for(char *p = name; *p; p++) if(*p == '\\') *p = '/';   /* JSON-safe */
+            clog("{\"build\":\"P019\",\"event\":\"desktop_set\",\"name\":\"%s\"}", name);
         }
     }
     __real_virtual_set_large_address_space();
