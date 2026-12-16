@@ -233,6 +233,14 @@ replace('process','''    case ProcessWineMakeProcessSystem:
         if (size != sizeof(struct pw_wow64_world_request)) return STATUS_INFO_LENGTH_MISMATCH;
         ret = pw_wow64_world_enable( info );
         break;
+    case (PROCESSINFOCLASS)1101:  /* OrbisDesk 06.95: before a launch, the direct memory decommits kept (virtual.c) */
+    {
+        extern void pw_direct_reclaim_all( void );
+        if (handle != NtCurrentProcess()) return STATUS_INVALID_HANDLE;
+        pw_direct_reclaim_all();
+        ret = STATUS_SUCCESS;
+        break;
+    }
 #endif
 
     case ProcessWineMakeProcessSystem:
