@@ -38,6 +38,7 @@ int __real_posix_memalign(void **p,size_t a,size_t size) {(void)a;*p=malloc(size
 void *__real___mmap(void *a,size_t l,int p,int f,int fd,long o) {(void)a;(void)l;(void)p;(void)f;(void)fd;(void)o;return (void *)-1;}
 int __real___munmap(void *a,size_t l) {(void)a;(void)l;return 0;}
 int sceKernelAllocateDirectMemory(long s,long e,size_t l,size_t a,int t,long *o) {(void)s;(void)e;(void)l;(void)a;(void)t;(void)o;return -1;}
+int sceKernelReserveVirtualRange(void **a,size_t l,int f,size_t al) {(void)a;(void)l;(void)f;(void)al;return -1;}
 int sceKernelMapDirectMemory(void **a,size_t l,int p,int f,long o,size_t al) {(void)a;(void)l;(void)p;(void)f;(void)o;(void)al;return -1;}
 int sceKernelReleaseDirectMemory(long o,size_t l) {(void)o;(void)l;return 0;}
 size_t sceKernelGetDirectMemorySize(void) {return 0;}

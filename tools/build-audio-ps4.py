@@ -382,6 +382,25 @@ static int pw_direct_disabled(void)
     return disabled;
 }
 
+/* run-0071 (PEAK, Unity 6): Level_131 loaded with 256 MB free, then RADV asked nine times for 19 MB of direct memory
+ * and was refused; OrbisDesk's native heap could not get a 32 MB block either, and pipeline creation faulted. The free
+ * memory was in pieces of about 16 KiB. Wine's commits (many small ones once the flexible pool is low) and RADV's
+ * buffers took direct memory from the same place, the lowest free address, so Wine's pages ended up spread between
+ * the GPU's buffers. Wine's commits now look above PW_DIRECT_FLOOR first (the upper two
+ * thirds of direct memory) and take the whole range only when nothing there fits; RADV, the audio sink and the
+ * Steam overlay still search from the bottom, so their buffers find the low third without Wine's pages in it. */
+static int pw_direct_allocate( size_t size, long *offset )
+{
+    long top = (long)sceKernelGetDirectMemorySize();
+    long floor = (top / 3) & ~0x1fffffL;  /* PW_DIRECT_FLOOR, 2 MiB aligned */
+    int rc = sceKernelAllocateDirectMemory( floor, top, size, host_page_size, 0 /* WB_ONION */, offset );
+
+    if (rc) rc = sceKernelAllocateDirectMemory( 0, top, size, host_page_size, 0 /* WB_ONION */, offset );
+    return rc;
+}
+
+static unsigned int pw_direct_quiet;  /* pw_direct_map_pieces: a piece that fails is not logged */
+
 static int pw_direct_map( char *addr, size_t size, int unix_prot )
 {
     static unsigned int logged;
@@ -392,8 +411,7 @@ static int pw_direct_map( char *addr, size_t size, int unix_prot )
     if (pw_direct_disabled()) return -1;  /* W220: the flexible path takes it, unlogged */
 
     if (pw_direct_count == ARRAY_SIZE(pw_directs)) rc = -1;
-    else if (!(rc = sceKernelAllocateDirectMemory( 0, (long)sceKernelGetDirectMemorySize(), size, host_page_size,
-                                                   0 /* WB_ONION */, &offset )))
+    else if (!(rc = pw_direct_allocate( size, &offset )))  /* run-0071: above a third first */
     {
         /* W176: direct memory keeps what was there before, and Windows hands out committed
          * memory zeroed: W175's SuperMarioKart parsed a .x file out of a fresh block and failed
@@ -406,7 +424,7 @@ static int pw_direct_map( char *addr, size_t size, int unix_prot )
     }
     if (rc)
     {
-        if (logged++ < 32)
+        if (!pw_direct_quiet && logged++ < 32)
             ERR( "PWVM direct map %p-%p failed rc=%#x at=%p entries=%u; flexible path\\n",
                  addr, addr + size, rc, at, pw_direct_count );
         return rc;
@@ -471,6 +489,42 @@ __attribute__((visibility("default"))) unsigned long long pw_vm_direct_bytes( un
     return bytes;
 }
 
+/* run-0071: a commit run that does not fit in one piece of direct memory was committed page by page (16 KiB
+ * each, flexible memory first and then direct), which used up the free pieces of every size and left the GPU none
+ * large enough. It is now mapped in the largest pieces that fit, halving down to PW_DIRECT_PIECE_MIN; only the part
+ * no piece of that size covers is left to the page path. Each piece is its own record. Returns 0 when it all fit. */
+#define PW_DIRECT_PIECE_MIN 0x40000u  /* 256 KiB */
+static int pw_direct_map_pieces( char *addr, size_t size, int unix_prot )
+{
+    static unsigned int logged;
+    size_t done = 0, piece = (size / 2) & ~(size_t)host_page_mask;
+    unsigned int pieces = 0;
+    int rc = pw_direct_map( addr, size, unix_prot );
+
+    if (!rc || size <= PW_DIRECT_PIECE_MIN) return rc;
+    if (piece < PW_DIRECT_PIECE_MIN) piece = PW_DIRECT_PIECE_MIN;
+    pw_direct_quiet++;
+    while (done < size)
+    {
+        size_t len = size - done < piece ? size - done : piece;
+
+        if (!(rc = pw_direct_map( addr + done, len, unix_prot )))
+        {
+            done += len;
+            pieces++;
+            continue;  /* the same size again: what fit once may fit twice */
+        }
+        if (piece == PW_DIRECT_PIECE_MIN) break;
+        piece = (piece / 2) & ~(size_t)host_page_mask;
+        if (piece < PW_DIRECT_PIECE_MIN) piece = PW_DIRECT_PIECE_MIN;
+    }
+    pw_direct_quiet--;
+    if (logged++ < 16)
+        ERR( "PWVM direct pieces %p size=%#zx: %u pieces cover %#zx, smallest tried %#zx%s\\n", addr, size, pieces, done,
+             piece, rc ? "; the rest takes the page path" : "" );
+    return rc;
+}
+
 /* OrbisDesk W172: see tools/build-audio-ps4.py. virtual_mutex is held by the caller.
  * A commit of 1 MiB or more takes direct memory (W175, pw_direct_map). Otherwise, and when that
  * fails, each page Wine has as uncommitted is checked: a page counts as backed only when the region
@@ -517,7 +571,7 @@ static void pw_commit_backing( void *base, size_t size, int unix_prot )
             if (open && !run) run = p;
             if (!open && run)
             {
-                if (pw_direct_map( run, p - run, unix_prot )) run_failures++;
+                if (pw_direct_map_pieces( run, p - run, unix_prot )) run_failures++;  /* run-0071 */
                 else runs++;
                 run = NULL;
             }

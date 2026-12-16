@@ -219,7 +219,9 @@ extern size_t sceKernelGetDirectMemorySize(void);
 #define HEAP_DIRECT_PAGE 0x4000u   /* the kernel's page */
 #define HEAP_DIRECT_MAX 4096u
 #define HEAP_MAP_ANONYMOUS 0x1000  /* FreeBSD MAP_ANON, as the SDK passes it */
-static struct heap_direct { uintptr_t base; size_t size; long offset; } heap_directs[HEAP_DIRECT_MAX];
+/* group: the address musl got back, which its munmap passes; a block in pieces (heap_direct_pieces) has one record
+ * per piece, all with the same group */
+static struct heap_direct { uintptr_t base; size_t size; long offset; uintptr_t group; } heap_directs[HEAP_DIRECT_MAX];
 static unsigned heap_direct_count, heap_direct_lines;
 static int heap_direct_lock;
 static uint64_t heap_direct_bytes;
@@ -240,6 +242,65 @@ static void heap_direct_line(size_t size, int error, int rc, uintptr_t ptr, uint
     if (sequence > 16) return;
     const uint64_t values[]={sequence,size,(unsigned)error,(uint32_t)rc,ptr,total,count};
     heap_line("PWHEAP direct v=1", names, values, sizeof(values)/sizeof(values[0]));
+}
+/* PEAK run-0071: musl asked for a 32 MiB heap block to serve a 32 KiB allocation; the flexible pool was empty and
+ * direct memory had 256 MB free, but in pieces, so no single 32 MiB range was there. bad_alloc followed. The CPU does
+ * not need the block in one piece of direct memory: a range of addresses is reserved and pieces are mapped into it,
+ * the largest that fit, halving down to HEAP_PIECE_MIN. munmap of the block releases every piece. The lock is held. */
+#define HEAP_PIECE_MIN 0x40000u  /* 256 KiB */
+extern int sceKernelReserveVirtualRange(void **, size_t, int, size_t);
+static int heap_direct_pieces(size_t size, int prot, void **result)
+{
+    void *range = NULL;
+    unsigned first = heap_direct_count;
+    size_t done = 0, piece = (size / 2) & ~(size_t)(HEAP_DIRECT_PAGE - 1);
+    int rc = sceKernelReserveVirtualRange(&range, size, 0, HEAP_DIRECT_PAGE);
+
+    if (rc)  /* as the map below: past Wine's high reservations */
+    {
+        range = (void *)0x10000000000ULL;
+        rc = sceKernelReserveVirtualRange(&range, size, 0, HEAP_DIRECT_PAGE);
+    }
+    if (rc) return rc;
+    if (piece < HEAP_PIECE_MIN) piece = HEAP_PIECE_MIN;
+    while (done < size)
+    {
+        size_t length = size - done < piece ? size - done : piece;
+        void *at = (char *)range + done;
+        long offset = 0;
+
+        rc = heap_direct_count == HEAP_DIRECT_MAX ? -1 :
+             sceKernelAllocateDirectMemory(0, (long)sceKernelGetDirectMemorySize(), length, HEAP_DIRECT_PAGE,
+                                           0 /* WB_ONION */, &offset);
+        if (!rc)
+        {
+            rc = sceKernelMapDirectMemory(&at, length, prot, 0x10 /* MAP_FIXED */, offset, HEAP_DIRECT_PAGE);
+            if (!rc && at != (char *)range + done) rc = -2;
+            if (rc) sceKernelReleaseDirectMemory(offset, length);
+        }
+        if (!rc)
+        {
+            heap_directs[heap_direct_count++] =
+                (struct heap_direct){(uintptr_t)range + done, length, offset, (uintptr_t)range};
+            done += length;
+            continue;
+        }
+        if (piece == HEAP_PIECE_MIN || heap_direct_count == HEAP_DIRECT_MAX) break;
+        piece = (piece / 2) & ~(size_t)(HEAP_DIRECT_PAGE - 1);
+        if (piece < HEAP_PIECE_MIN) piece = HEAP_PIECE_MIN;
+    }
+    if (rc)  /* not all of it: give the pieces and the range back */
+    {
+        __real___munmap(range, size);
+        while (heap_direct_count > first)
+        {
+            struct heap_direct *d = &heap_directs[--heap_direct_count];
+            sceKernelReleaseDirectMemory(d->offset, d->size);
+        }
+        return rc;
+    }
+    *result = range;
+    return 0;
 }
 void *__wrap___mmap(void *addr, size_t len, int prot, int flags, int fd, long off)
 {
@@ -269,12 +330,11 @@ void *__wrap___mmap(void *addr, size_t len, int prot, int flags, int fd, long of
             rc = sceKernelMapDirectMemory(&at, size, prot, 0, offset, HEAP_DIRECT_PAGE);
         }
         if (rc) sceKernelReleaseDirectMemory(offset, size);
+        if (!rc) heap_directs[heap_direct_count++] = (struct heap_direct){(uintptr_t)at, size, offset, (uintptr_t)at};
     }
-    if (!rc)
-    {
-        heap_directs[heap_direct_count++] = (struct heap_direct){(uintptr_t)at, size, offset};
-        heap_direct_bytes += size;
-    }
+    if (rc && size >= 2 * HEAP_PIECE_MIN && heap_direct_count < HEAP_DIRECT_MAX)
+        rc = heap_direct_pieces(size, prot, &at);  /* run-0071: no single range that large */
+    if (!rc) heap_direct_bytes += size;
     uint64_t total = heap_direct_bytes;
     unsigned count = heap_direct_count;
     heap_direct_leave();
@@ -290,24 +350,31 @@ void *__wrap___mmap(void *addr, size_t len, int prot, int flags, int fd, long of
 }
 int __wrap___munmap(void *addr, size_t len)
 {
-    struct heap_direct found = {0, 0, 0};
+    size_t total = 0;
+    int result = 0;
 
     if (__atomic_load_n(&heap_direct_count, __ATOMIC_RELAXED))
     {
+        unsigned i = 0;
+
         heap_direct_enter();
-        for (unsigned i = 0; i < heap_direct_count; i++)
-            if (heap_directs[i].base == (uintptr_t)addr)
-            {
-                found = heap_directs[i];
-                heap_directs[i] = heap_directs[--heap_direct_count];
-                heap_direct_bytes -= found.size;
-                break;
-            }
+        for (i = 0; i < heap_direct_count; i++)
+            if (heap_directs[i].group == (uintptr_t)addr) total += heap_directs[i].size;
+        if (total)
+        {
+            result = __real___munmap(addr, total);  /* the whole block, the range of its pieces included */
+            for (i = 0; i < heap_direct_count;)
+                if (heap_directs[i].group == (uintptr_t)addr)
+                {
+                    sceKernelReleaseDirectMemory(heap_directs[i].offset, heap_directs[i].size);
+                    heap_directs[i] = heap_directs[--heap_direct_count];
+                }
+                else i++;
+            heap_direct_bytes -= total;
+        }
         heap_direct_leave();
     }
-    if (!found.base) return __real___munmap(addr, len);
-    int result = __real___munmap(addr, found.size);
-    sceKernelReleaseDirectMemory(found.offset, found.size);
+    if (!total) return __real___munmap(addr, len);
     return result;
 }
 
