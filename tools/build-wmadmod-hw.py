@@ -12,17 +12,17 @@ Foundation (the MFT) goes through it too.
 
 Inputs:
   - FFmpeg 9.1 (tools/ffmpeg.lock.json, checked by sha256; --fetch downloads it to .deps/downloads/ffmpeg-9.1),
-    configured LGPL-only with just the wmav1, wmav2, wmapro, wmalossless and xma2 decoders, no assembly and no
+    configured LGPL-only with the wmav1, wmav2, wmapro, wmalossless, xma2, wmv1, wmv2, wmv3 and vc1 decoders, no assembly and no
     external libraries, built as DLLs with the "-pw" build suffix (avcodec-pw-63.dll, avutil-pw-61.dll) so that a
     game's own FFmpeg DLLs are never taken for these, or these for them.
-  - native/wmadmod/pw_wma_ffmpeg.c (the decoding core, FFmpeg's headers only) and native/wmadmod/wma_decoder.c
-    (Wine's winegstreamer/wma_decoder.c with libavcodec in place of wg_transform, Wine's headers only).
+  - native/wmadmod/pw_wma_ffmpeg.c and native/wmadmod/wma_decoder.c for WMA DMOs/MFTs; native/wmadmod/pw_wmv_ffmpeg.c
+    and native/wmadmod/wmv_decoder.c for the WMV Media Foundation transform, using FFmpeg and Wine headers.
   - Wine's dlls/wmadmod/wmadmod.c from the pinned source (checked by sha256) with its class factory calling
     pw_create_wma_decoder; wmadmod_r.res and the import libraries come from the host tree, linked with the
     recipe of its Makefile (make -n dlls/wmadmod/all) less winegstreamer and plus avcodec/avutil.
 Output: out/wmadmod-hw/{i386-windows,x86_64-windows}/{wmadmod.dll,avcodec-pw-63.dll,avutil-pw-61.dll} and
 manifest.json. tools/build-wine-hardware.py stages wmadmod.dll in system32/syswow64 and the builtin folders,
-and the FFmpeg DLLs in system32/syswow64.
+and the FFmpeg DLLs in system32/syswow64. It seeds the WMV MFT and COM registration into both prefix registry views.
 """
 import argparse,hashlib,json,os,pathlib,shutil,subprocess,tarfile,time,urllib.request
 ROOT=pathlib.Path(__file__).resolve().parents[1]
@@ -32,7 +32,7 @@ work=ROOT/'build/wmadmod-hw';out=ROOT/'out/wmadmod-hw'
 ARCHES={'i386-windows':('i686-w64-mingw32','x86'),'x86_64-windows':('x86_64-w64-mingw32','x86_64')}
 # Keep the checkout and $HOME out of __FILE__ strings and debug info.
 PREFIX_MAP=['-ffile-prefix-map=%s=.'%ROOT,'-ffile-prefix-map=%s=vk-h0'%(pathlib.Path.home()/'vk-h0')]
-DECODERS='wmav1,wmav2,wmapro,wmalossless,xma2'
+DECODERS='wmav1,wmav2,wmapro,wmalossless,xma2,wmv1,wmv2,wmv3,vc1'
 PINNED={'dlls/wmadmod/wmadmod.c':'49a6bb9187959cb89575815b4cbaa233bd2786b076273a98a16e738d788af338',
         'dlls/wmadmod/wmadmod.spec':'e3ec5d7dbf43c2a0370d4a991bdd8992d2fa0e7e6832ea821022dd420cca2dca',
         # the file native/wmadmod/wma_decoder.c is derived from
@@ -86,7 +86,7 @@ def main():
     extract(archive,work/'src')
     ffmpeg_source=work/'src'/('ffmpeg-'+lock['version'])
 
-    # wmadmod.c: its class factory makes OrbisDesk's decoder (wma_decoder.c) instead of winegstreamer's
+    # wmadmod.c: its class factories make OrbisDesk's FFmpeg-backed WMA and WMV MFTs.
     text=(SOURCE/'dlls/wmadmod/wmadmod.c').read_text()
     for old,new in (('extern HRESULT WINAPI winegstreamer_create_wma_decoder(IUnknown *outer, REFIID riid, void **out);',
                      'extern HRESULT WINAPI pw_create_wma_decoder(IUnknown *outer, REFIID riid, void **out);'),
@@ -94,6 +94,80 @@ def main():
                      '    return pw_create_wma_decoder(outer, riid, out);')):
         if text.count(old)!=1:raise SystemExit('wmadmod.c: context found %d times: %s'%(text.count(old),old[:60]))
         text=text.replace(old,new)
+    anchor='#include "wmcodecdsp.h"\n'
+    if text.count(anchor)!=1:raise SystemExit('wmadmod.c: WM codec include anchor changed')
+    text=text.replace(anchor,anchor+'#include "pw_wmv_mft.h"\n')
+    anchor='static IClassFactory wma_decoder_factory = {&wma_decoder_factory_vtbl};\n'
+    factory='\n'.join([
+        'extern HRESULT WINAPI pw_create_wmv_decoder(IUnknown *outer, REFIID riid, void **out);',
+        '',
+        'static HRESULT WINAPI wmv_decoder_factory_CreateInstance(IClassFactory *iface, IUnknown *outer,',
+        '        REFIID riid, void **out)',
+        '{',
+        '    return pw_create_wmv_decoder(outer, riid, out);',
+        '}',
+        '',
+        'static const IClassFactoryVtbl wmv_decoder_factory_vtbl =',
+        '{',
+        '    class_factory_QueryInterface,',
+        '    class_factory_AddRef,',
+        '    class_factory_Release,',
+        '    wmv_decoder_factory_CreateInstance,',
+        '    class_factory_LockServer,',
+        '};',
+        '',
+        'static IClassFactory wmv_decoder_factory = {&wmv_decoder_factory_vtbl};',
+        ''])
+    if text.count(anchor)!=1:raise SystemExit('wmadmod.c: WMA factory anchor changed')
+    text=text.replace(anchor,anchor+factory)
+    anchor='''    if (IsEqualGUID(clsid, &CLSID_WMADecMediaObject))
+        return IClassFactory_QueryInterface(&wma_decoder_factory, riid, out);
+'''
+    if text.count(anchor)!=1:raise SystemExit('wmadmod.c: class-object dispatch anchor changed')
+    text=text.replace(anchor,anchor+'''    if (IsEqualGUID(clsid, &CLSID_PW_WMVDecoderMFT))
+        return IClassFactory_QueryInterface(&wmv_decoder_factory, riid, out);
+''')
+    anchor='''    MFT_REGISTER_TYPE_INFO wma_decoder_mft_outputs[] =
+    {
+        {MFMediaType_Audio, MFAudioFormat_PCM},
+        {MFMediaType_Audio, MFAudioFormat_Float},
+    };
+'''
+    video_types='''    MFT_REGISTER_TYPE_INFO wmv_decoder_mft_inputs[] =
+    {
+        {MFMediaType_Video, MFVideoFormat_WMV1},
+        {MFMediaType_Video, MFVideoFormat_WMV2},
+        {MFMediaType_Video, MFVideoFormat_WMV3},
+        {MFMediaType_Video, MFVideoFormat_WVC1},
+    };
+    MFT_REGISTER_TYPE_INFO wmv_decoder_mft_outputs[] =
+    {
+        {MFMediaType_Video, MFVideoFormat_IYUV},
+        {MFMediaType_Video, MFVideoFormat_I420},
+    };
+'''
+    if text.count(anchor)!=1:raise SystemExit('wmadmod.c: WMA type registration anchor changed')
+    text=text.replace(anchor,anchor+video_types)
+    anchor='''    if (FAILED(hr = MFTRegister(CLSID_WMADecMediaObject, MFT_CATEGORY_AUDIO_DECODER,
+            (WCHAR *)L"WMAudio Decoder MFT", MFT_ENUM_FLAG_SYNCMFT,
+            ARRAY_SIZE(wma_decoder_mft_inputs), wma_decoder_mft_inputs,
+            ARRAY_SIZE(wma_decoder_mft_outputs), wma_decoder_mft_outputs, NULL)))
+        return hr;
+'''
+    if text.count(anchor)!=1:raise SystemExit('wmadmod.c: WMA MFT registration anchor changed')
+    text=text.replace(anchor,anchor+'''    if (FAILED(hr = MFTRegister(CLSID_PW_WMVDecoderMFT, MFT_CATEGORY_VIDEO_DECODER,
+            (WCHAR *)L"OrbisDesk WMV Video Decoder MFT", MFT_ENUM_FLAG_SYNCMFT,
+            ARRAY_SIZE(wmv_decoder_mft_inputs), wmv_decoder_mft_inputs,
+            ARRAY_SIZE(wmv_decoder_mft_outputs), wmv_decoder_mft_outputs, NULL)))
+        return hr;
+''')
+    anchor='''    if (FAILED(hr = MFTUnregister(CLSID_WMADecMediaObject)))
+        return hr;
+'''
+    if text.count(anchor)!=1:raise SystemExit('wmadmod.c: WMA MFT unregister anchor changed')
+    text=text.replace(anchor,anchor+'''    if (FAILED(hr = MFTUnregister(CLSID_PW_WMVDecoderMFT)))
+        return hr;
+''')
     wmadmod_c=work/'wmadmod.c';wmadmod_c.write_text(text)
 
     src='../../source'
@@ -127,10 +201,14 @@ def main():
         glue=objdir/'pw_wma_ffmpeg.o'
         run([triple+'-gcc','-c','-o',glue,NATIVE/'pw_wma_ffmpeg.c','-I'+str(ffbuild),'-I'+str(ffmpeg_source),
              '-Wall','-Wextra','-O2','-g',*PREFIX_MAP],BUILD,log)
-        objects=[glue]
-        for path in (NATIVE/'wma_decoder.c',wmadmod_c):
+        video_glue=objdir/'pw_wmv_ffmpeg.o'
+        run([triple+'-gcc','-c','-o',video_glue,NATIVE/'pw_wmv_ffmpeg.c','-I'+str(ffbuild),'-I'+str(ffmpeg_source),
+             '-Wall','-Wextra','-O2','-g',*PREFIX_MAP],BUILD,log)
+        objects=[glue,video_glue]
+        for path in (NATIVE/'wma_decoder.c',NATIVE/'wmv_decoder.c',wmadmod_c):
             obj=objdir/path.name.replace('.c','.o');objects.append(obj)
-            run([triple+'-gcc','-c','-o',obj,path,*wine_flags,*arch_flags[arch],*tail],BUILD,log)
+            extra_includes=['-I'+str(ffbuild),'-I'+str(ffmpeg_source)] if path.name == 'wmv_decoder.c' else []
+            run([triple+'-gcc','-c','-o',obj,path,*wine_flags,*extra_includes,*arch_flags[arch],*tail],BUILD,log)
         resource=BUILD/'dlls/wmadmod'/arch/'wmadmod_r.res'
         libs=[BUILD/p.format(arch) for p in ('dlls/combase/{}/libcombase.a','dlls/mfplat/{}/libmfplat.a',
               'dlls/msdmo/{}/libmsdmo.a','libs/mfuuid/{}/libmfuuid.a','libs/dmoguids/{}/libdmoguids.a',
@@ -155,8 +233,8 @@ def main():
               'ffmpeg':{**lock,'decoders':DECODERS.split(','),'build_suffix':'-pw'},
               'sources':PINNED,'native':{p.name:sha(p) for p in sorted(NATIVE.iterdir())},
               'overlays':{'wmadmod.c':sha(wmadmod_c)},
-              'source_change':'the WMA decoder object (DMO, MFT) decodes with libavcodec (native/wmadmod) instead '
-                              'of winegstreamer; XMA2 input is accepted too',
+              'source_change':'WMA and WMV1/2/3/VC-1 decoder MFTs and the WMA DMO decode with libavcodec '
+                              '(native/wmadmod) instead of winegstreamer; XMA2 input is accepted too',
               'modules':modules}
     (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n');print(json.dumps(modules,indent=2))
 

@@ -24,7 +24,7 @@ La barra de pestañas tiene Home, Library, Downloads, Storage y Settings, la des
 | Página del juego | Portada, estado, una fila de botones y los datos de la instalación | Izquierda/derecha eligen un botón; siguen los atajos de antes: cuadrado idioma, triángulo emulador de Steam API, R1 mover, OPTIONS desinstalar |
 | Lugar de instalación | Las unidades con su espacio libre y el que queda tras instalar | X instala ahí, cuadrado la hace predeterminada |
 | Mover | Destino, confirmación, las cinco etapas con su progreso, el resultado | Círculo detiene el traslado; el original se queda |
-| Downloads | La descarga en curso, las instalaciones en pausa, lo que terminó en esta sesión | Cuadrado pausa o reanuda |
+| Downloads | La descarga en curso, juegos en cola, instalaciones en pausa y lo que terminó en esta sesión | Cuadrado pausa o elimina, cruz arranca un juego en cola si no hay nada descargando |
 | Storage | El uso de cada unidad (juegos de Steam, otros archivos, libre) y sus juegos | Cuadrado hace predeterminada la unidad, triángulo vuelve a medir |
 | Settings | Modo de arranque, lugar de instalación, idioma de Steam, salir o reiniciar, cuenta | Izquierda/derecha cambian un valor |
 | Apagado | Exit to desktop (o Back to the desktop), Close OrbisDesk, Cancel | Un juego todavía abierto pregunta antes de cerrarse, con Return to the game preseleccionado |
@@ -33,7 +33,7 @@ Las páginas que el cliente ya tenía (inicio de sesión con su código QR, el p
 
 ## Descargas en segundo plano
 
-En el cliente, el plan de la instalación y su confirmación siguen como antes; una vez confirmada, la descarga corre en un hilo propio mientras todas las pantallas siguen usables, y su página de resultado aparece al terminar. Sigue habiendo una descarga a la vez: instalar, verificar o cambiar el idioma se rechaza mientras otro juego descarga, porque compartirían la conexión CM. Salir del cliente, cerrar sesión o cambiar de modo pausa la descarga tras preguntar; lo descargado se queda y la siguiente instalación lo reanuda.
+En el cliente, el plan de la instalación y su confirmación siguen como antes; una vez confirmada, la descarga corre en un hilo propio mientras todas las pantallas siguen usables. La conexión CM compartida de Steam sigue procesando una sola descarga activa, y la descarga activa la ocupa mientras corre. Por eso **Add to queue** solo pide el destino mientras otro juego descarga: un juego instalado o en pausa conserva su carpeta, uno nuevo va a la unidad predeterminada o al selector, y una página muestra su tamaño, el espacio libre y la carpeta antes de que X lo agregue. Sus depots se eligen cuando le toca el turno, con la conexión libre. Sin ninguna descarga en curso, Add to queue muestra antes las páginas completas de plan, destino y espacio. El id de la app y las elecciones se guardan en `queued-installs.txt` y `queued-install-options.txt`. Downloads muestra los juegos en cola en orden; cuadrado elimina uno, y cruz lo arranca ya cuando no hay nada descargando. Cuando una descarga termina sola, el siguiente juego en cola arranca sin esperar el Back de la página de resultado; pausar una descarga deja la cola esperando. Un juego en cola que no puede arrancar (sin depots de Windows, la unidad guardada ya no está, un traslado por terminar, una verificación fallida) sale de la cola con una línea en FINISHED THIS SESSION, y el resto sigue. Salir del cliente, cerrar sesión o cambiar de modo pausa la descarga activa tras preguntar; lo descargado se queda y la siguiente instalación lo reanuda.
 
 ## Jugar
 
@@ -97,6 +97,45 @@ Desde el 2026-11-29 la página de un juego de Steam instalado tiene un botón EX
 
 La elección se escribe en `.orbisdesk-launch-exe.txt` en la carpeta del juego, relativa al juego (`program=`, `folder=`, `arguments=`; `.` es la carpeta del propio juego; cualquier cosa con `..` se rechaza al leer y al escribir), así se mueve con el juego y sigue después de reinicios, actualizaciones de la biblioteca y Verify; desinstalar la borra con la carpeta. `ChooseLaunchEntry` la lee primero, así que Jugar, el plan de arranque (`steam-open --play`, `steam://run`), el ini del loader de la emulación completa y los accesos directos del Escritorio y de Inicio arrancan el exe elegido, en el modo de arranque que tenga el juego; guardar reescribe el plan y los accesos directos. Si el exe elegido es una de las entradas de Steam, la comprobación de SteamStub de esa entrada sigue valiendo; un registro con SteamStub ya no bloquea Jugar cuando el exe elegido es otro. Si el archivo elegido desaparece, Jugar arranca la entrada de Steam y la página lo dice. La línea STARTS de la página marca "your choice". Registro: `PWSTEAM launch_exe open chosen=…`, `launch_exe set app=… chosen=… saved=…`, `launch_exe shortcuts desktop=… start=… launcher=… failed=…`, `launch_plan app=… state=… coldclient=… chosen=… saved=…` (el `.plan` lleva `chosen=0|1`), `play entry app=… chosen=… chosen_missing=… coldclient=…`.
 
+### Juegos conocidos
+
+Algunos juegos necesitan un valor por defecto que sus datos de Steam no dicen. `native/steam/steam_known_games.h` guarda
+tres listas cortas, por AppID de Steam, cada entrada con la corrida en la consola que mostró que hace falta. Una elección
+del usuario siempre les gana.
+
+- **Modo de arranque.** El modo recomendado del juego y con el que arranca mientras nadie eligió uno con Triángulo, sea
+  cual sea el modo vigente, cuando puede aplicarse. Se aplica como el valor por defecto de 05.85 de arriba (Jugar y la
+  tile del Home de PS4; registro `PWSTEAM launch_mode default`).
+- **Ejecutable.** Una instalación nueva lo escribe como el ejecutable elegido del juego (`.orbisdesk-launch-exe.txt`)
+  cuando nadie eligió uno y el archivo está en la carpeta del juego. EXECUTABLE lo muestra como la elección, y USE
+  STEAM'S vuelve a la entrada de Steam para siempre. La página de resultado de la instalación lo nombra, con la entrada
+  de Steam al lado. Registro: `PWSTEAM install known_executable app=… present=… written=…`.
+- **Archivo de configuración.** Se escribe bajo Documents del usuario de Wine cuando no está, al instalar y antes de
+  cada Jugar (Big Picture, una tile, un acceso directo o `steam://run`): el archivo por defecto del propio juego, después
+  un preset de calidad que trae, después unas líneas de la lista, cada clave reemplazando a la anterior. Es lo que
+  escribe el propio launcher del juego; un juego arrancado sin su launcher escribe sus propios valores por defecto
+  (Skyrim SE: 1920x1080, en ventana, 06.10). Un archivo que ya está nunca se cambia. Registro:
+  `PWSTEAM known_settings app=… base=… preset=… written=…`.
+
+Hoy las listas tienen un juego, The Elder Scrolls V: Skyrim Special Edition (489830): Online (el steamclient de
+ColdClient no puede darle al juego el ticket firmado de Valve, salida 51), `SkyrimSE.exe` (la entrada de Steam,
+`SkyrimSELauncher.exe`, no tiene relocaciones y reinicia el título solo, llevándose el host del cliente de Online), y
+`Skyrim/SkyrimPrefs.ini` con `Low.ini` a 1280x720, pantalla completa sin bordes, como
+`My Games/Skyrim Special Edition/SkyrimPrefs.ini`.
+
+Una instalación nueva también lee los archivos del propio juego para hacer lo que Steam hace al instalar:
+
+- SteamStub en un `.exe` de la carpeta del juego que no es una de las entradas de Steam marca el registro como SteamStub
+  (Skyrim SE: la entrada es el launcher, `SkyrimSE.exe` tiene el stub), así Online no le pone `SteamAppId`. Registro:
+  `PWSTEAM install steamstub folder_exes=…`.
+- La sección "Registry" de `installscript.vdf` pasa a ser la [semilla de registro](STEAM_REGISTRY_SEEDS-es.md) del
+  juego, y sus "Copy Folders" (`%INSTALLDIR%` a `%USER_MYDOCS%`) se copian a Documents del usuario de Wine sin
+  reemplazar ningún archivo. Registros: `PWSTEAM install installscript registry values=… seed=… armed=…`,
+  `PWSTEAM install installscript copy_folders=… copied=… kept=… failed=…`.
+
+Esto, y el ejecutable, corren una vez, en una instalación en una carpeta sin un registro de instalación anterior; una
+actualización o un Verify no lo cambian.
+
 ## Cambio de modo
 
 | Archivo | Lo escribe | Lo lee |
@@ -143,7 +182,7 @@ El registro solo tiene cuentas y resultados: `PWSTEAM nonsteam found shortcuts=�
 
 ## Elecciones guardadas
 
-En `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id y hora del último Jugar), `install-location.txt` (el id de la unidad predeterminada; vacío significa preguntar siempre) y `art/`. El idioma de Steam sigue en `steam-language.txt`. Los registros nunca tienen nombres de juegos ni el nombre de la cuenta; el nombre de la cuenta solo se dibuja en la pestaña Settings.
+En `/data/orbisdesk/steam/`: `favorites.txt` (app ids), `played.txt` (app id y hora del último Jugar), `install-location.txt` (el id de la unidad predeterminada; vacío significa preguntar siempre), `queued-installs.txt` (cola de instalaciones de Big Picture, en orden), `queued-install-options.txt` (unidad, idioma y elecciones de cada juego en cola) y `art/`. El idioma de Steam sigue en `steam-language.txt`. Los registros nunca tienen nombres de juegos ni el nombre de la cuenta; el nombre de la cuenta solo se dibuja en la pestaña Settings.
 
 ## Dibujo
 

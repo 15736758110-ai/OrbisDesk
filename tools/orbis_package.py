@@ -2,6 +2,10 @@
 """Small package helper using the existing OpenOrbis SDK and installed .NET."""
 import os,pathlib,shutil,subprocess,re
 
+# param.sfo ATTRIBUTE bit 23: the title supports PS4 Pro (Neo) mode. A Pro starts it in Neo mode (full GPU,
+# Neo clocks); a base PS4 ignores the bit. shadPS4 reads the same bit (src/common/elf_info.h, support_neo_mode).
+SFO_ATTRIBUTE_NEO=0x00800000
+
 def write_gp4(path,content_id,files,directories,timestamp):
     """The gp4 create-gp4 writes, for any number of files: paths are XML-escaped (spaces, &, quotes) and
     listed in the file, not on a command line. files: [(target path in the package, source path relative
@@ -33,8 +37,9 @@ def write_gp4(path,content_id,files,directories,timestamp):
         '\t</files>','\t<rootdir>',*dirs(tree,2),'\t</rootdir>','</psproject>','']
     pathlib.Path(path).write_text('\n'.join(text),encoding='utf-8')
 
-def package_app(root,app,out,title,title_id,content_id,version='01.00',filename=None,extra=None,icon=None):
-    """extra: {target path in the package: source file} for files kept outside app/ (the embedded runtime).
+def package_app(root,app,out,title,title_id,content_id,version='01.00',filename=None,extra=None,icon=None,attribute=0):
+    """attribute: the param.sfo ATTRIBUTE bits (SFO_ATTRIBUTE_NEO for PS4 Pro mode).
+    extra: {target path in the package: source file} for files kept outside app/ (the embedded runtime).
     icon: the icon0.png to use instead of the app icon of tools/make-app-icon.py (PS4 Home-screen tiles)."""
     sdk=root/'.deps/sdk/OpenOrbis/PS4Toolchain';env=dict(os.environ,OO_PS4_TOOLCHAIN=str(sdk))
     app.mkdir(parents=True,exist_ok=True);out.mkdir(parents=True,exist_ok=True)
@@ -45,7 +50,7 @@ def package_app(root,app,out,title,title_id,content_id,version='01.00',filename=
     tool=sdk/'bin/linux/PkgTool.Core';sys=app/'sce_sys';sys.mkdir(exist_ok=True);sfo=sys/'param.sfo'
     pkg_command=['dotnet','--roll-forward','Major',sdk/'bin/windows/PkgTool.Core.dll'] if shutil.which('dotnet') else [tool]
     run([*pkg_command,'sfo_new',sfo])
-    fields={'APP_TYPE':(1,'Integer',4),'APP_VER':(version,'Utf8',8),'ATTRIBUTE':(0,'Integer',4),
+    fields={'APP_TYPE':(1,'Integer',4),'APP_VER':(version,'Utf8',8),'ATTRIBUTE':(attribute,'Integer',4),
         'CATEGORY':('gd','Utf8',4),'CONTENT_ID':(content_id,'Utf8',48),'DOWNLOAD_DATA_SIZE':(0,'Integer',4),
         'SYSTEM_VER':(0,'Integer',4),'TITLE':(title,'Utf8',128),'TITLE_ID':(title_id,'Utf8',12),'VERSION':(version,'Utf8',8)}
     for name,(value,kind,size) in fields.items():run([*pkg_command,'sfo_setentry',sfo,name,'--type',kind,'--maxsize',size,'--value',value])

@@ -32,6 +32,9 @@ extern const void *pw_dwrite_unix_call_funcs[],*pw_dwrite_unix_call_wow64_funcs[
  * STATUS_NOT_SUPPORTED: no printers), tools/build-unixlibs-ps4.py. Without it __wine_init_unix_call failed and
  * winspool's DllMain still called enum_printers with handle 0: a NULL+8 read in __wine_unix_call_dispatcher */
 extern const void *pw_winspool_unix_call_funcs[],*pw_winspool_unix_call_wow64_funcs[];
+/* DMC HD Collection's WMV files: Wine's ASF source reader delegates container parsing to
+ * this FFmpeg-backed Unix side (tools/build-unixlibs-ps4.py). */
+extern const void *pw_winedmo_unix_call_funcs[],*pw_winedmo_unix_call_wow64_funcs[];
 /* W178 (phase 7): xinput's Unix side, the console's pad as controller 0 (tools/build-xinput-hw.py) */
 extern const void *pw_xinput_unix_call_funcs[],*pw_xinput_unix_call_wow64_funcs[];
 /* alpha-1 (run-0165): "pwguest", kernelbase's calls at a guest's end that reach win32u's Unix side: the Vulkan
@@ -51,6 +54,16 @@ __attribute__((weak)) int pw_wine_pad(void *state)
 __attribute__((weak)) void pw_wine_set_rumble(unsigned int left,unsigned int right)
 {
     (void)left;(void)right;
+}
+/* issue 283: xinput's controllers 0-3 (native/hw_pad.c) */
+__attribute__((weak)) int pw_wine_pad_index(unsigned int index,void *state)
+{
+    (void)index;(void)state;
+    return 0;
+}
+__attribute__((weak)) void pw_wine_set_rumble_index(unsigned int index,unsigned int left,unsigned int right)
+{
+    (void)index;(void)left;(void)right;
 }
 /* W213: guest key profiles (native/hw_pad.c); no pad, no profile */
 __attribute__((weak)) void pw_wine_pad_profile(const char *exe,int load)
@@ -107,6 +120,7 @@ int pw_wine_static_unixlib(const char *path,int wow,const void **funcs,PwUnixLib
         {"crypt32.so",pw_crypt32_unix_call_funcs,pw_crypt32_unix_call_wow64_funcs,NULL},
         {"dwrite.so",pw_dwrite_unix_call_funcs,pw_dwrite_unix_call_wow64_funcs,NULL},
         {"winspool.so",pw_winspool_unix_call_funcs,pw_winspool_unix_call_wow64_funcs,NULL},
+        {"winedmo.so",pw_winedmo_unix_call_funcs,pw_winedmo_unix_call_wow64_funcs,NULL},
         {"winebus.so",pw_winebus_unix_call_funcs,NULL,NULL},
         {"pwguest.so",pw_guest_unix_call_funcs,pw_guest_unix_call_wow64_funcs,NULL}};
     const char *base=path?strrchr(path,'/'):NULL;

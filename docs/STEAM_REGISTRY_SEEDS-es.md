@@ -17,6 +17,12 @@ ejecutable seleccionado; OrbisDesk lo prepara al pulsar Jugar. Por ejemplo, un j
 `D:\orbisdesk\Import\Sierra\Half-Life\registry.seed`. Mantenga este archivo visible para las herramientas de
 transferencia.
 
+Una instalación de Steam sin semilla propia escribe una a partir de la sección "Registry" del `installscript.vdf` del
+juego, los valores que Steam escribe al instalarlo: las claves de `HKEY_LOCAL_MACHINE` van a `HKLM32` (Steam es un
+programa de 32 bits), las de `HKEY_CURRENT_USER` a `HKCU`, y `%INSTALLDIR%` pasa a ser la carpeta del juego como la ve
+Windows. Se escriben valores `string` y `dword`; un valor con otro token `%...%` queda afuera. El `Installed Path` de
+Skyrim Special Edition entra así. Esa semilla queda preparada (`pending`) como una puesta a mano.
+
 ## Formato
 
 La semilla es texto UTF-8. Cada sección selecciona una rama y una clave del registro. Cada línea siguiente escribe un
