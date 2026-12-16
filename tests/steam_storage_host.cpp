@@ -235,6 +235,23 @@ int main(int argc,char**argv){
     pass("chosen executable: Play, shortcut and plan start it; SteamStub, gone, escape and Steam's entry again");
   }
   {
+    // a game listed with known arguments (steam_known_games.h: Black Mesa's -oldgameui, 06.64 run 0437)
+    setup();auto root=fixture(362890);InstalledRecord r;assert(ReadInstallRecord(root,&r));
+    auto entry=ChooseLaunchEntry(r.launches,r.checks,root,r.language);
+    assert(entry.ok&&!entry.chosen&&entry.arguments=="-test 42 -oldgameui");
+    auto has=r.launches;has.at(0).arguments="-oldgameui -steam";  // Steam's entry has it already: not twice
+    entry=ChooseLaunchEntry(has,r.checks,root,r.language);
+    assert(entry.ok&&entry.arguments=="-oldgameui -steam");
+    LaunchOverride chosen;chosen.set=true;chosen.program="game.exe";chosen.arguments="-steam";  // the user's choice wins
+    assert(WriteLaunchOverride(root,chosen));
+    entry=ChooseLaunchEntry(r.launches,r.checks,root,r.language);
+    assert(entry.ok&&entry.chosen&&entry.arguments=="-steam");
+    auto other=fixture(75);InstalledRecord o;assert(ReadInstallRecord(other,&o));  // a game not listed: Steam's alone
+    entry=ChooseLaunchEntry(o.launches,o.checks,other,o.language);
+    assert(entry.ok&&entry.arguments=="-test 42");
+    pass("known arguments: added to Steam's entry once, not to a chosen executable or an unlisted game");
+  }
+  {
     // installscript.vdf's Registry as a seed: Skyrim SE's own script (HKLM to the 32-bit view, %INSTALLDIR%)
     const std::string skyrim=
       "\"InstallScript\"\n{\n\t\"Registry\"\n\t{\n\t\t\"HKEY_LOCAL_MACHINE\\\\SOFTWARE\\\\Bethesda Softworks\\\\Skyrim Special Edition\\\\\"\n"
