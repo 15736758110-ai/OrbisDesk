@@ -885,6 +885,31 @@ void NonSteamRedists() {
   CHECK(orbisdesk::MicrosoftVcChosen(choices, 0x80000001u) && orbisdesk::MicrosoftVcChosen(choices, 0x80000002u));
   CHECK(orbisdesk::SetMicrosoftVc(choices, 0x80000001u, false));
   CHECK(!orbisdesk::MicrosoftVcChosen(choices, 0x80000001u) && orbisdesk::MicrosoftVcChosen(choices, 0x80000002u));
+
+  // a Visual C++ "done" stands only while Microsoft's runtime DLL is in the prefix
+  const std::string windows = base + "/windows";
+  fs::create_directories(windows + "/system32");
+  fs::create_directories(windows + "/syswow64");
+  const auto put = [](const std::string& path, const char* text) {
+    FILE* f = std::fopen(path.c_str(), "wb");
+    CHECK(f);
+    std::fputs(text, f);
+    std::fclose(f);
+  };
+  put(windows + "/system32/vcruntime140.dll", "MZ....Wine builtin DLL....");  // Wine's x64
+  put(windows + "/syswow64/vcruntime140.dll", "MZ....This program cannot be run in DOS mode");  // Microsoft's x86
+  std::optional<og::RedistDone> done = og::RedistDone{};
+  done->results["MSVC2015_x64"] = {"ok", 0};
+  done->results["MSVC2015"] = {"ok", 0};
+  done->results["MSVC2013_x64"] = {"ok", 0};  // msvcr120.dll missing
+  done->results["PHYSX"] = {"ok", 0};
+  CHECK(orbisdesk::ForgetUninstalledMsvc(&done, windows) == 2);
+  CHECK(done->results.size() == 2 && done->results.count("MSVC2015") && done->results.count("PHYSX"));
+  put(windows + "/system32/vcruntime140.dll", "MZ....This program cannot be run in DOS mode");
+  done->results["MSVC2015_x64"] = {"ok", 0};
+  CHECK(orbisdesk::ForgetUninstalledMsvc(&done, windows) == 0 && done->results.size() == 3);
+  std::optional<og::RedistDone> no_done;
+  CHECK(orbisdesk::ForgetUninstalledMsvc(&no_done, windows) == 0);
 }
 
 }  // namespace

@@ -1863,6 +1863,13 @@ constexpr char kNonSteamRedistDir[] = DATA_DIR "/nonsteam-redist";
 // the player's own Visual C++ installers (vc_redist.x64.exe...), for a game that chose Microsoft's and ships none
 constexpr char kSharedRedistDir[] = "/data/orbisdesk/redist";
 std::string NonSteamRedistDir(const Game& game) { return std::string(kNonSteamRedistDir) + "/" + std::to_string(game.ns.id); }
+// The game's results, without a Visual C++ "done" whose runtime the prefix still lacks (ForgetUninstalledMsvc).
+std::optional<orbisdesk::gog::RedistDone> NonSteamRedistDone(const Game& game) {
+  auto done = orbisdesk::gog::ReadRedistDone(NonSteamRedistDir(game));
+  if (const auto forgotten = orbisdesk::ForgetUninstalledMsvc(&done, orbisdesk::WindowsToUnix("C:\\windows")))
+    note("PWSTEAM nonsteam redist forgotten=%zu reason=runtime-missing", forgotten);
+  return done;
+}
 // The game's own installers, then (when it chose Microsoft's Visual C++) the shared folder's it lacks.
 std::vector<orbisdesk::gog::RedistStep> NonSteamRedists(const Game& game) {
   const bool microsoft_vc = orbisdesk::MicrosoftVcChosen(NONSTEAM_MICROSOFT_VC, game.ns.id);
@@ -1905,11 +1912,11 @@ NonSteamSeedRoute PrepareNonSteamRegistrySeed(const Game& game, orbisdesk::Launc
   const bool microsoft_vc = orbisdesk::MicrosoftVcChosen(NONSTEAM_MICROSOFT_VC, game.ns.id);
   const auto steps = orbisdesk::PlanNonSteamRedists(game.ns.program, microsoft_vc, &game_root);
   const std::string redist_dir = NonSteamRedistDir(game);
-  auto pending = og::PendingRedists(steps, og::ReadRedistDone(redist_dir), orbisdesk::RegistrySeedPrefixId());
+  const auto done = NonSteamRedistDone(game);
+  auto pending = og::PendingRedists(steps, done, orbisdesk::RegistrySeedPrefixId());
   // `pending` gets the shared folder's below
   for (const auto& step : steps)
     note("PWSTEAM nonsteam redist id=%s action=%s", step.id.c_str(), step.run ? "run" : ("skip reason=" + step.reason).c_str());
-  const auto done = og::ReadRedistDone(redist_dir);
   // a game that chose Microsoft's Visual C++ and ships none of its own: the shared folder's
   const auto shared = microsoft_vc ? orbisdesk::SharedMsvcRedists(kSharedRedistDir, steps) : std::vector<og::RedistStep>{};
   for (const auto& step : shared) note("PWSTEAM nonsteam redist id=%s action=run shared=1", step.id.c_str());

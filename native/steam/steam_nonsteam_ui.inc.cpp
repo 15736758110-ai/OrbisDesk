@@ -838,7 +838,7 @@ bp::GameView NonSteamView(Shell& shell, const Game& game, std::vector<NonSteamAc
   // the installers in the game's folder: run once at the next start, or not needed in OrbisDesk's Wine
   if (!info.offline) {
     const std::string redist = orbisdesk::gog::RedistSummary(
-        NonSteamRedistSteps(game), orbisdesk::gog::ReadRedistDone(NonSteamRedistDir(game)), orbisdesk::RegistrySeedPrefixId());
+        NonSteamRedistSteps(game), NonSteamRedistDone(game), orbisdesk::RegistrySeedPrefixId());
     if (!redist.empty()) view.facts.push_back({"REDISTRIBUTABLES", redist});
   }
 #endif

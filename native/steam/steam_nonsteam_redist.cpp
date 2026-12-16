@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <map>
 #include <set>
+#include <utility>
 
 namespace orbisdesk {
 namespace {
@@ -278,6 +279,40 @@ bool SetMicrosoftVc(const std::string& path, std::uint32_t id, bool on) {
   std::string text;
   for (const auto value : ids) text += std::to_string(value) + "\n";
   return WriteSynced(path, text);
+}
+
+std::size_t ForgetUninstalledMsvc(std::optional<gog::RedistDone>* done, const std::string& windows_dir) {
+  if (!done || !*done || windows_dir.empty()) return 0;
+  static const std::pair<const char*, const char*> kRuntimes[] = {
+      {"MSVC2010", "msvcr100.dll"}, {"MSVC2012", "msvcr110.dll"}, {"MSVC2013", "msvcr120.dll"}, {"MSVC2015", "vcruntime140.dll"}};
+  // Wine's DLLs say so in their DOS stub
+  const auto wines = [](const std::string& path) {
+    const int fd = open(path.c_str(), O_RDONLY);
+    if (fd < 0) return true;  // missing: not installed either
+    char head[1024];
+    const ssize_t got = read(fd, head, sizeof(head));
+    close(fd);
+    if (got <= 0) return true;
+    const std::string text(head, static_cast<std::size_t>(got));
+    return text.find("Wine builtin DLL") != std::string::npos || text.find("Wine placeholder DLL") != std::string::npos;
+  };
+  std::size_t forgotten = 0;
+  auto& results = (*done)->results;
+  for (auto it = results.begin(); it != results.end();) {
+    const std::string& id = it->first;
+    const bool x64 = id.size() > 4 && id.compare(id.size() - 4, 4, "_x64") == 0;
+    const std::string base = x64 ? id.substr(0, id.size() - 4) : id;
+    const char* dll = nullptr;
+    for (const auto& runtime : kRuntimes)
+      if (base == runtime.first) dll = runtime.second;
+    if (dll && wines(windows_dir + (x64 ? "/system32/" : "/syswow64/") + dll)) {
+      it = results.erase(it);
+      ++forgotten;
+    } else {
+      ++it;
+    }
+  }
+  return forgotten;
 }
 
 }  // namespace orbisdesk

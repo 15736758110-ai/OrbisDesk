@@ -17,6 +17,7 @@
 // package already there answers "already" at once. Logs carry IDs, counts and codes, never a path or a name.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -46,6 +47,12 @@ bool HasModernMsvc(const std::vector<gog::RedistStep>& steps);
 // Microsoft's vc_redist.x64.exe there for games that ship none), for a game that chose Microsoft's Visual C++: the
 // IDs `game_steps` don't have, newest per ID, programs relative to `shared_dir`, all to run.
 std::vector<gog::RedistStep> SharedMsvcRedists(const std::string& shared_dir, const std::vector<gog::RedistStep>& game_steps);
+
+// An installer can end with 0 and install nothing (Microsoft's Visual C++ bundle did, when Wine told the 32-bit
+// bundle it ran on 32-bit Windows). Forgets the "done" results of Visual C++ 2010-2022 IDs whose runtime DLL in the
+// prefix is missing or still Wine's own (msvcr100/110/120.dll, vcruntime140.dll; system32 for _x64, else syswow64),
+// so the next Play runs them again. `windows_dir`: the prefix's C:\windows as a console path. Returns how many.
+std::size_t ForgetUninstalledMsvc(std::optional<gog::RedistDone>* done, const std::string& windows_dir);
 
 // The page's per-game choice, kept in `path` as one id per line (0600).
 bool MicrosoftVcChosen(const std::string& path, std::uint32_t id);
