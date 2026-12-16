@@ -247,6 +247,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [RUNTIME_SIZE.md](RUNTIME_SIZE.md) — Runtime size
 - [SCALING.md](SCALING.md) — Scaling (experimental)
 - [SEAMONKEY_DESCRIPTORS.md](SEAMONKEY_DESCRIPTORS.md) — SeaMonkey and the title's file descriptors
+- [FILE_PARKING.md](FILE_PARKING.md) — File parking: games with many open files (prospero-win 0871-1021)
 - [SEAMONKEY_FILE_LOCKS.md](SEAMONKEY_FILE_LOCKS.md) — SeaMonkey, SQLite and byte-range file locks
 - [SEAMONKEY_FLEXIBLE_MEMORY.md](SEAMONKEY_FLEXIBLE_MEMORY.md) — SeaMonkey and the flexible memory pool
 - [SEAMONKEY_GPU.md](SEAMONKEY_GPU.md) — SeaMonkey GPU compositing

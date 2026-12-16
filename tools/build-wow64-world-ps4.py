@@ -76,7 +76,10 @@ def replace(unit,old,new):
     texts[unit]=texts[unit].replace(old,new,1)
 
 # unix_private.h: per-thread is_wow64(), the machine of 32-bit threads and the new entry points.
-header=(SOURCE/'dlls/ntdll/unix/unix_private.h').read_text()
+# 06.92: from the overlay's copy when a patch changed it (prospero 1021 declares server_put_unix_fd there)
+HEADER_BASE=next(path for path in (ROOT/'.deps/wine/ps4-overlay/dlls/ntdll/unix/unix_private.h',
+                                   SOURCE/'dlls/ntdll/unix/unix_private.h') if path.is_file())
+header=HEADER_BASE.read_text()
 def header_replace(old,new):
     global header
     if header.count(old)!=1:raise SystemExit('unix_private.h context changed: '+old[:70])
@@ -1072,6 +1075,6 @@ for unit,(source,replaced) in sorted(units.items()):
 report={'wine_commit':base['wine_commit'],'header_sha256':sha(include/'unix_private.h'),
         'fd_pressure_sources':{'tools/wine_fd_pressure.py':sha(ROOT/'tools/wine_fd_pressure.py')},
         'quiescence_sources':{name:sha(ROOT/name) for name in ('tools/wine_guest_quiesce.py','platform/ps4/pw_thread_quiesce.h')},
-        'original_header_sha256':sha(SOURCE/'dlls/ntdll/unix/unix_private.h'),'inputs':inputs,'replaces':objects,
+        'original_header_sha256':sha(HEADER_BASE),'inputs':inputs,'replaces':objects,
         'sources':{unit:sha(work/(unit+'.c')) for unit in units},'builder_sha256':sha(pathlib.Path(__file__))}
 (work/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({'replaces':len(objects)}))
