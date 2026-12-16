@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "scope": "FFmpeg for wmadmod.dll's WMA decoders (tools/build-wmadmod-hw.py, issue #226) and Wine's PS4 winedmo ASF demuxer (tools/build-winedmo-ps4.py, DMC HD Collection). Kept out of product-assets.lock.json so that it does not change the prebuilt block keys; the source tarball is also listed in third-party-sources.lock.json for the release.",
+  "scope": "FFmpeg for wmadmod.dll's WMA decoders (tools/build-wmadmod-hw.py, issue #226) and Wine's PS4 winedmo ASF/WMV and MP4/H.264 demux/decode path (tools/build-winedmo-ps4.py). Kept out of product-assets.lock.json so that it does not change the prebuilt block keys; the source tarball is also listed in third-party-sources.lock.json for the release.",
   "ffmpeg": {
     "version": "9.1",
     "url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",

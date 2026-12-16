@@ -208,15 +208,21 @@ int main(int argc,char **argv){
  assert(wine_known && wine_mode==4 && wine_preset_count==3 && wine_preset==2 && !strcmp(wine_presets[2],"custom"));
  assert(dll_count==2 && !strcmp(dll_rows[0].name,"ddraw") && !dll_rows[0].saved[0] && !strcmp(dll_rows[1].saved,"builtin"));
  {char v[96];lang=LANG_EN;dll_summary(v,sizeof(v),400);assert(!strcmp(v,"CUSTOM"));}  /* nothing native */
- /* SYSTEM: EXECUTION MODE, DLL OVERRIDES, SNAP TO DIALOG BUTTON, SHARE SETTINGS, then LANGUAGE at the foot; EXIT alone. 05.86: STEAM BIG
-  * PICTURE only in STEAM */
- assert(section_items[SEC_SYSTEM][0]==IT_EXECMODE && section_items[SEC_SYSTEM][1]==IT_DLLPRESET);
- assert(section_items[SEC_SYSTEM][2]==IT_SNAP && section_items[SEC_SYSTEM][3]==IT_SHARE && section_items[SEC_SYSTEM][4]==IT_LANG &&
-        section_items[SEC_SYSTEM][5]<0);  /* #215: SNAP TO DIALOG BUTTON */
+ /* SYSTEM: EXECUTION MODE, DLL OVERRIDES, SNAP TO DIALOG BUTTON, PS4 PRO MODE, SHARE SETTINGS, then LANGUAGE at the foot; EXIT
+  * alone. 05.86: STEAM BIG PICTURE only in STEAM */
+ assert(section_items[SEC_SYSTEM][0]==IT_EXECMODE && section_items[SEC_SYSTEM][1]==IT_CPUPROFILE && section_items[SEC_SYSTEM][2]==IT_DLLPRESET);
+ assert(section_items[SEC_SYSTEM][3]==IT_SNAP && section_items[SEC_SYSTEM][4]==IT_NEO && section_items[SEC_SYSTEM][5]==IT_SHARE &&
+        section_items[SEC_SYSTEM][6]==IT_LANG && section_count(SEC_SYSTEM)==7);  /* #215, #354, #314 */
+ /* #354: PS4 PRO MODE is locked off until the launcher reports a Pro in Neo mode: X does not change it */
+ assert(pw_neo_pro==-1 && !NEO_USABLE);
+ view=VIEW_PANEL;focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=4;neo_off=0;
+ panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(!neo_off);
+ pw_neo_pro=1;pw_neo_active=1;panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(neo_off);  /* a Pro in Neo mode: off */
+ panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(!neo_off);pw_neo_pro=pw_neo_active=-1;
  assert(section_items[SEC_EXIT][0]==IT_EXIT && section_items[SEC_EXIT][1]<0);
  for(int sec=0;sec<SECTIONS;sec++) for(int i=0;i<SECTION_ITEMS;i++) assert(sec==SEC_STEAM || section_items[sec][i]!=IT_STEAM);
  /* X on DLL OVERRIDES opens its screen and reads the program again */
- view=VIEW_PANEL;focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=1;
+ view=VIEW_PANEL;focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=2;
  panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(view==VIEW_DLLS && wine_request==WINE_GET && !wine_known);
  dlls_input(0,NAV_DOWN);assert(!dll_cursor);  /* nothing moves before the answer */
  pw_hw_overlay_wine_poll(req,sizeof(req));assert(!strcmp(req,"get MDK.exe\tD:\\Games\\MDK\\MDK.exe"));
@@ -237,7 +243,7 @@ int main(int argc,char **argv){
  dlls_input(0,NAV_RIGHT);assert(!strcmp(dll_rows[1].chosen,"native,builtin"));  /* arrows do nothing there */
  dlls_input(0,NAV_DOWN);assert(!dll_cursor);  /* past + ADD DLL: the preset again */
  if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
-  for(int l=0;l<LANGS;l++){lang=l;dll_cursor=2;draw_dlls(&ps);ppm(l==LANG_EN?"dlls-en.ppm":"dlls-es.ppm",&ps);}
+  for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"dlls-%s.ppm",lang_words[l]);lang=l;dll_cursor=2;draw_dlls(&ps);ppm(f,&ps);}
   lang=LANG_EN;dll_cursor=0;free(px);}
  /* X saves the whole list; the answer brings SYSTEM back with the mode the worker left */
  dlls_input(ORBIS_PAD_BUTTON_CROSS,0);assert(wine_request==WINE_SAVE);
@@ -259,7 +265,7 @@ int main(int argc,char **argv){
  pw_hw_overlay_wine_result("mode 13 2 ddraw 0 MDK.exe\twine,ddraw\tddraw=native;dinput=");
  assert(wine_mode==2 && !wine_request);  /* refused */
  /* 05.82: a program with only WINE DEFAULTS and no DLL rows has nothing to change: no arrows, O: BACK alone */
- view=VIEW_PANEL;focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=1;
+ view=VIEW_PANEL;focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=2;
  panel_input(ORBIS_PAD_BUTTON_CROSS,0);pw_hw_overlay_wine_poll(req,sizeof(req));
  pw_hw_overlay_wine_result("get 0 0 wine 0 MDK.exe\twine\t\tdinput8,xinput1_3");
  assert(view==VIEW_DLLS && !dll_count && dll_offered()==1 && dll_preset_now()==0 && dll_suggest_count==2);
@@ -285,7 +291,7 @@ int main(int argc,char **argv){
         !strcmp(dll_entries[3],"xinput1_4"));
  dll_add_input(0,NAV_RIGHT);assert(dll_add_row==4);dll_add_input(0,NAV_LEFT);assert(dll_add_row==0);  /* pages */
  if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
-  for(int l=0;l<LANGS;l++){lang=l;draw_dlls(&ps);draw_dll_add(&ps);ppm(l==LANG_EN?"dll-add-en.ppm":"dll-add-es.ppm",&ps);}
+  for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"dll-add-%s.ppm",lang_words[l]);lang=l;draw_dlls(&ps);draw_dll_add(&ps);ppm(f,&ps);}
   lang=LANG_EN;free(px);}
  dll_add_input(0,NAV_DOWN);dll_add_input(0,NAV_DOWN);dll_add_input(ORBIS_PAD_BUTTON_CROSS,0);
  assert(view==VIEW_DLLS && dll_count==1 && !strcmp(dll_rows[0].name,"xinput1_3") && !strcmp(dll_rows[0].chosen,"native,builtin"));
@@ -306,7 +312,7 @@ int main(int argc,char **argv){
  {const char *k[]={"D","I","N","P","U","T",".","D","L","L"};for(int i=0;i<10;i++) dll_name_key(0,k[i]);}
  assert(!strcmp(dll_name,"dinput.dll"));
  if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
-  for(int l=0;l<LANGS;l++){lang=l;draw_dlls(&ps);draw_keyboard(&ps);ppm(l==LANG_EN?"dll-name-en.ppm":"dll-name-es.ppm",&ps);}
+  for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"dll-name-%s.ppm",lang_words[l]);lang=l;draw_dlls(&ps);draw_keyboard(&ps);ppm(f,&ps);}
   lang=LANG_EN;free(px);}
  dll_name_key(VK_RETURN,"");assert(view==VIEW_DLLS && dll_count==2 && !strcmp(dll_rows[1].name,"dinput") && dll_cursor==2);
  if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
@@ -337,7 +343,7 @@ int main(int argc,char **argv){
   assert(dll_preset_now()==1 && !strcmp(dll_rows[0].chosen,"native,builtin") && !dll_rows[1].chosen[0]);
   assert(dll_mode_wanted()==3 && dll_dirty() && !dll_to_separate());  /* exclusive, which honors dxgi */
   if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
-   for(int l=0;l<LANGS;l++){lang=l;draw_dlls(&ps);ppm(l==LANG_EN?"dlls-known-en.ppm":"dlls-known-es.ppm",&ps);}
+   for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"dlls-known-%s.ppm",lang_words[l]);lang=l;draw_dlls(&ps);ppm(f,&ps);}
    lang=LANG_EN;free(px);}
   dlls_input(0,NAV_RIGHT);assert(dll_preset_now()==2 && dll_mode_wanted()<0);
   dlls_input(0,NAV_RIGHT);assert(dll_preset_now()==3 && dll_mode_wanted()==4);  /* MDK's: the same DLLs, translator */
@@ -348,7 +354,7 @@ int main(int argc,char **argv){
   assert(view==VIEW_DLL_PRESET && dll_pick_rows()==5 && dll_pick_row==2 && dll_pick_preset(0)==1 && dll_pick_preset(1)==3);
   assert(dll_pick_preset(2)==0 && dll_pick_preset(3)==2 && dll_pick_preset(4)<0 && !wine_request);
   if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
-   for(int l=0;l<LANGS;l++){lang=l;draw_dlls(&ps);draw_dll_pick(&ps);ppm(l==LANG_EN?"dll-pick-en.ppm":"dll-pick-es.ppm",&ps);}
+   for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"dll-pick-%s.ppm",lang_words[l]);lang=l;draw_dlls(&ps);draw_dll_pick(&ps);ppm(f,&ps);}
    lang=LANG_EN;free(px);}
   dll_pick_input(0,NAV_DOWN);dll_pick_input(ORBIS_PAD_BUTTON_CIRCLE,0);assert(view==VIEW_DLLS && dll_preset_now()==0);
   dlls_input(ORBIS_PAD_BUTTON_CROSS,0);dll_pick_input(0,NAV_UP);dll_pick_input(0,NAV_UP);
@@ -391,8 +397,8 @@ int main(int argc,char **argv){
  panel_input(0,NAV_RIGHT);assert(steam_mode_choice==4);  /* COLDCLIENT + STEAMSTUB: not for this game, skipped */
  panel_input(0,NAV_RIGHT);assert(steam_mode_choice==4);
  if(argc>1){enum {PW=1280,PH=720};uint32_t *px=calloc(PW*PH,sizeof(*px));struct surface ps={px,PW,PW,PH};
-  for(int l=0;l<LANGS;l++){lang=l;for(int i=0;i<PW*PH;i++)px[i]=0xff303640;draw_panel(&ps,0,0);
-   ppm(l==LANG_EN?"panel-steam-en.ppm":"panel-steam-es.ppm",&ps);}
+  for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"panel-steam-%s.ppm",lang_words[l]);lang=l;for(int i=0;i<PW*PH;i++)px[i]=0xff303640;draw_panel(&ps,0,0);
+   ppm(f,&ps);}
   lang=LANG_EN;free(px);}
  panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(steam_mode_next==4 && toast_until_us);
  assert(pw_hw_steam_mode_take(570)<0 && pw_hw_steam_mode_take(33230)==4 && pw_hw_steam_mode_take(33230)<0);
@@ -444,11 +450,18 @@ int main(int argc,char **argv){
  reset_choices();
  fps_choice=2;fps_choose();framegen_toggle();type_choice=TYPE_X360;pad_choose();profile_store(IT_SWAPBUTTONS,1);
  mkdir(PADMAP_DIR,0777);FILE *keys=fopen(PADMAP_DIR "/MDK.exe.ini","w");fputs("cross = space\n",keys);fclose(keys);
- /* SYSTEM's fifth item opens the screen and asks the registry worker once */
+ /* SYSTEM's sixth item opens the screen and asks the registry worker once */
  enum {W=1280,H=720};uint32_t *pixels=calloc(W*H,sizeof(*pixels));struct surface s={pixels,W,W,H};
- focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=3;assert(section_items[SEC_SYSTEM][3]==IT_SHARE);
- if(argc>1)for(int l=0;l<LANGS;l++){lang=l;for(int i=0;i<W*H;i++)pixels[i]=0xff303640;draw_panel(&s,0,0);ppm(l==LANG_EN?"panel-system-en.ppm":"panel-system-es.ppm",&s);}
- lang=LANG_EN;
+ focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=5;assert(section_items[SEC_SYSTEM][5]==IT_SHARE);
+ if(argc>1)for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"panel-system-%s.ppm",lang_words[l]);lang=l;for(int i=0;i<W*H;i++)pixels[i]=0xff303640;draw_panel(&s,0,0);ppm(f,&s);}
+ /* LANGUAGE at SYSTEM's foot: the slider's codes, one per language, and the pending language's full name */
+ assert(section_items[SEC_SYSTEM][6]==IT_LANG);
+ {const char *names[8]={0};choice_names(IT_LANG,names);
+  for(int l=0;l<LANGS;l++){char code[3]={(char)(lang_words[l][0]-32),(char)(lang_words[l][1]-32),0};
+   assert(!strcmp(names[l],code) && !strcmp(choice_value(IT_LANG,l),lang_names[l]));}}
+ if(argc>1)for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"panel-lang-%s.ppm",lang_words[l]);lang=l;lang_choice=l;item=6;
+  for(int i=0;i<W*H;i++)pixels[i]=0xff303640;draw_panel(&s,0,0);ppm(f,&s);}
+ lang=lang_choice=LANG_EN;item=5;
  panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(view==VIEW_SHARE && share_state==SHARE_WAITING);
  pw_hw_overlay_share_poll(req,sizeof(req));assert(!strcmp(req,"get MDK.exe"));
  pw_hw_overlay_share_poll(req,sizeof(req));assert(!strcmp(req,"-"));
@@ -461,7 +474,7 @@ int main(int argc,char **argv){
  assert(strstr(text,"Swap A/B and X/Y: on\r\n") && strstr(text,"Key mapping: custom\r\n") && strstr(text,"Renderer: default\r\n"));
  assert(strstr(text,"OrbisDesk version: 05.73 ALPHA-2\r\n") && strstr(text,share_snippet) && strstr(text,share_url));
  dump_qr("qr-answered.txt");
- if(argc>1){lang=LANG_EN;draw_share(&s);ppm("share-en.ppm",&s);lang=LANG_ES;draw_share(&s);ppm("share-es.ppm",&s);lang=LANG_EN;}
+ if(argc>1){for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"share-%s.ppm",lang_words[l]);lang=l;draw_share(&s);ppm(f,&s);}lang=LANG_EN;}
  /* X reads again; without an answer the screen still shows the overlay's own settings */
  share_input(ORBIS_PAD_BUTTON_CROSS);assert(share_state==SHARE_WAITING);
  now_us+=RENDER_ANSWER_US-1;assert(!share_expire(now_us));now_us+=1;assert(share_expire(now_us));

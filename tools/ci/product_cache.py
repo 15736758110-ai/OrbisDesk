@@ -35,6 +35,8 @@ WINE_RECIPE_INPUTS = ('tools/build-wine.py', 'tools/build-host-wine-closure.py',
                       'tools/stage-mshtml-hw.py', 'tools/stage-dshow-i386.py', 'tools/build.py',
                       'patches/wine/0005-quartz-mp3-without-gstreamer.patch',
                       'patches/wine/0006-msvproc-reject-undersized-video-buffers.patch',
+                      'patches/wine/0007-mfsrcsnk-preserve-demuxer-sample-time.patch',
+                      'patches/wine/0008-mfreadwrite-synthesize-missing-sample-time.patch',
                       'tools/wine_source_patches.py',
                       'tools/verify_artifacts.py', 'tools/prepare-host-prefix.py', 'tools/package-wine-prefix.py',
                       'tools/wine_prefix.py')

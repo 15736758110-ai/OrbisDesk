@@ -381,6 +381,7 @@ static uint32_t stick_keys_down,profile_buttons,profile_sticks,profile_sticks_na
 enum {PROFILE_MOUSE_LEFT=0x100,PROFILE_MOUSE_RIGHT,PROFILE_MOUSE_MIDDLE,PROFILE_WHEEL_UP,PROFILE_WHEEL_DOWN,PROFILE_TARGETS};
 static uint8_t profile_held[PROFILE_TARGETS];
 static char profile_name[96];  /* W213: the program whose profile is active */
+static int profile_caps_toggled;  /* CAPS presses the active profile sent, odd or even */
 /* W248: "rstick = mouse": the right stick as relative mouse motion, also in game mode */
 enum {RSTICK_SPEED=900};
 static int rstick_mouse,rstick_speed=RSTICK_SPEED,rstick_deadzone=DEADZONE;
@@ -397,7 +398,16 @@ static int profile_key(uint32_t vk,int down)
 {
     if(vk>=PROFILE_TARGETS) return 0;
     if(down? profile_held[vk]++ : (!profile_held[vk] || --profile_held[vk])) return 0;
+    if(vk==VK_CAPITAL && down) profile_caps_toggled^=1;
     profile_send(vk,down);return 1;
+}
+/* A game's map that pressed CAPS an odd number of times leaves Caps Lock on in Wine's key state, so the desktop typed
+ * in capitals after Duke Nukem 3D's autorun. When the game's profile goes, one more press puts it back. */
+static void profile_restore_caps(void)
+{
+    if(!profile_caps_toggled) return;
+    profile_caps_toggled=0;profile_send(VK_CAPITAL,1);profile_send(VK_CAPITAL,0);
+    fprintf(stderr,"PWPAD profile caps lock restored\n");
 }
 static const struct {const char *name;uint32_t button,stick;} profile_sources[]={
     {"cross",ORBIS_PAD_BUTTON_CROSS,0},{"circle",ORBIS_PAD_BUTTON_CIRCLE,0},{"square",ORBIS_PAD_BUTTON_SQUARE,0},
@@ -414,10 +424,18 @@ static uint32_t profile_vk(const char *name)
         {"up",VK_UP},{"down",VK_DOWN},{"left",VK_LEFT},{"right",VK_RIGHT},{"space",VK_SPACE},{"enter",VK_RETURN},
         {"escape",VK_ESCAPE},{"tab",VK_TAB},{"backspace",VK_BACK},{"shift",VK_SHIFT},{"ctrl",VK_CONTROL},
         {"alt",VK_MENU},{"home",0x24},{"end",0x23},{"pageup",0x21},{"pagedown",0x22},{"insert",0x2d},{"delete",0x2e},
+        /* punctuation, US layout, the codes the USB keyboard sends (hid_to_vk); Duke Nukem 3D's ,.[];'` */
+        {"grave",0xc0},{"minus",0xbd},{"equals",0xbb},{"bracket_left",0xdb},{"bracket_right",0xdd},{"backslash",0xdc},
+        {"semicolon",0xba},{"quote",0xde},{"comma",0xbc},{"period",0xbe},{"slash",0xbf},{"capslock",0x14},
+        /* one side's modifier (Duke Nukem 3D's LCtrl/RCtrl); ctrl, shift and alt are either */
+        {"lctrl",0xa2},{"rctrl",0xa3},{"lshift",0xa0},{"rshift",0xa1},{"lalt",0xa4},{"ralt",0xa5},
         /* 04.36: mouse buttons and wheel notches (profile_send) */
         {"mouse_left",PROFILE_MOUSE_LEFT},{"mouse_right",PROFILE_MOUSE_RIGHT},{"mouse_middle",PROFILE_MOUSE_MIDDLE},
         {"wheel_up",PROFILE_WHEEL_UP},{"wheel_down",PROFILE_WHEEL_DOWN}};
+    static const char punctuation[]="`-=[]\\;',./";
+    static const uint8_t punctuation_vk[]={0xc0,0xbd,0xbb,0xdb,0xdd,0xdc,0xba,0xde,0xbc,0xbe,0xbf};
     for(unsigned i=0;i<sizeof(keys)/sizeof(keys[0]);i++) if(!strcasecmp(name,keys[i].name)) return keys[i].vk;
+    if(strlen(name)==1 && strchr(punctuation,name[0])) return punctuation_vk[strchr(punctuation,name[0])-punctuation];
     if(strlen(name)==1 && ((name[0]|0x20)>='a' && (name[0]|0x20)<='z')) return (uint32_t)((name[0]|0x20)-'a'+'A');
     if(strlen(name)==1 && name[0]>='0' && name[0]<='9') return (uint32_t)name[0];
     if((name[0]=='f' || name[0]=='F') && atoi(name+1)>=1 && atoi(name+1)<=12) return 0x6f+(uint32_t)atoi(name+1);
@@ -664,10 +682,10 @@ static void profile_apply_request(uint32_t *previous)
         FILE *ini=fopen(file,"r");
         if(!ini) {fprintf(stderr,"PWPAD guest profile=%s none, keeps %s\n",name,profile_name[0]?profile_name:"-");return;}
         fclose(ini);
-        profile_reset(previous);
+        profile_reset(previous);profile_restore_caps();
         pw_hw_pad_profile(name);
     } else if(kind==2 && profile_name[0] && !strcasecmp(name,profile_name)) {
-        profile_reset(previous);
+        profile_reset(previous);profile_restore_caps();
         fprintf(stderr,"PWPAD guest profile=%s cleared\n",name);
     } else if(kind==3) {  /* 04.36 */
         snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",name);

@@ -3,8 +3,8 @@
 """W303 (W001 kept in reports/wine-hardware-w001/release-w001): real Wine boot objects, automatic PE32 launch, file logs and packaged host UI."""
 import argparse,hashlib,json,os,pathlib,shutil,struct,subprocess,sys,tarfile
 from wine_prefix import validate_package
-from wine_fonts import stage_fonts
-from orbis_package import package_app
+from wine_fonts import stage_fonts,stage_liberation_serif
+from orbis_package import package_app,SFO_ATTRIBUTE_NEO
 from orbis_self import set_exec_type
 from project_brand import normalize_marker
 # W217: the eboot is linked here and made ET_SCE_EXEC, which the kernel loads at its link
@@ -13,6 +13,10 @@ from project_brand import normalize_marker
 EBOOT_BASE=0x1100000000
 ROOT=pathlib.Path(__file__).resolve().parents[1];sdk=ROOT/'.deps/sdk/OpenOrbis/PS4Toolchain'
 parser=argparse.ArgumentParser()
+# #354: the param.sfo Neo bit is on by default: a PS4 Pro runs the title in Neo mode and the overlay's PS4 PRO MODE
+# picks 4 or 2 shader engines; a base PS4 has no Neo mode (docs/PS4_PRO_NEO.md). --no-neo builds without the bit.
+parser.add_argument('--no-neo',dest='neo',action='store_false',
+                    help='leave the param.sfo PS4 Pro (Neo) bit off: a Pro runs the title in base mode')
 parser.add_argument('--app-version',default='04.02',help='SFO and boot-selector version (NN.NN)')
 parser.add_argument('--runtime-outside-package',action='store_true',
                     help='development builds only: a package without the runtime (upload it with upload-hardware.py)')
@@ -140,6 +144,10 @@ for stage in ('vert','frag'):
 # with FLAT instructions (hw_sink_gpu.c pipeline_init)
 run([vk/'host-tools/bin/glslang','-V','--target-env','vulkan1.1','-DPOOL_ONLY','--vn','screen_frag_pool',
      '-o',shader_dir/'screen_frag_pool.h',sink_gpu_dir/'screen.frag'])
+# ESCALADO: and with the overlay's filters for image layers (bilinear, FSR1 EASU, EASU with RCAS), a pipeline of its own
+# that hw_sink_gpu.c checks for FLAT apart, so nearest keeps the shader above
+run([vk/'host-tools/bin/glslang','-V','--target-env','vulkan1.1','-DFILTERS','--vn','screen_frag_filter',
+     '-o',shader_dir/'screen_frag_filter.h',sink_gpu_dir/'screen.frag'])
 # Frame generation (docs/FRAME_GENERATION.md): its compute passes, precompiled like the sink's shaders (no GLSL
 # compiler at run time); hw_sink_gpu.c includes framegen.inc.c, which includes these headers
 for fg_pass in ('capture','coarse','fine','blend'):
@@ -431,6 +439,8 @@ shutil.copyfile(ROOT/'out/wowprospero-ps4/x86_64-windows/wowprospero.dll',prefix
 # wowprospero.dll as fallback (tools/build-wow64native-ps4.py); this wow64.dll replaces the one above.
 native_cpu=json.loads((ROOT/'out/wow64native-ps4/manifest.json').read_text())
 if native_cpu['builder_sha256']!=sha(ROOT/'tools/build-wow64native-ps4.py'):raise SystemExit('wow64native differs from its builder')
+if native_cpu['qpc_source_sha256']!=sha(ROOT/'platform/ps4/pw_wow64_qpc.inc.c'):
+    raise SystemExit('WoW64 fast crossings source changed after staging the CPU provider')
 for e in native_cpu['modules'].values():
     source=ROOT/'out/wow64native-ps4'/e['path'];copy_verified(source,data/'wine/lib/wine/x86_64-windows'/source.name,e['sha256'])
 shutil.copyfile(ROOT/'out/wow64native-ps4/x86_64-windows/wow64native.dll',prefix/'drive_c/windows/system32/wow64native.dll')
@@ -473,6 +483,31 @@ for key,e in dxvk['files'].items():
     # to create swap chains for DXVK devices in explorer's process; 05.90: x32 too, for the 32-bit
     # guests of explorer's 32-bit world (Far Cry 3 DX11), whose builtin i386 dxgi is the hardware one
     if key in ('x64/dxgi.dll','x32/dxgi.dll'):copy_verified(ROOT/'out/dxvk'/e['path'],folder/'dxvk_dxgi.dll',e['sha256'])
+dxvk_alternate_root=ROOT/'out/dxvk-alternate'
+dxvk_alternate=json.loads((dxvk_alternate_root/'manifest.json').read_text())
+dxvk_alternate_pin=json.loads((ROOT/'product-assets.lock.json').read_text())['downloads']['dxvk-alternate']
+if (dxvk_alternate['builder_sha256']!=sha(ROOT/'tools/stage-dxvk-alternate.py') or
+        dxvk_alternate['version']!='3.1.1' or dxvk_alternate['archive_sha256']!=dxvk_alternate_pin['sha256'] or
+        {k.replace('dxvk_dxgi.dll','dxgi.dll') for k in dxvk_alternate['files']}!=set(dxvk['files'])):  # its dxgi is dxvk_dxgi.dll
+    raise SystemExit('Alternate DXVK manifest differs from its pinned recipe')
+for key,entry in dxvk_alternate['files'].items():
+    arch,name=key.split('/')
+    folder=prefix/'drive_c/windows'/('system32' if arch=='x64' else 'syswow64')/'orbis-dxvk-3.1.1'
+    folder.mkdir(parents=True,exist_ok=True)
+    copy_verified(dxvk_alternate_root/key,folder/name,entry['sha256'])
+# W303 06.36: dxvk-gplasync 2.7.1-1 and 3.1.1-1 (tools/stage-dxvk-async.py), per-game choices beside 3.1.1
+dxvk_async=json.loads((ROOT/'out/dxvk-async/manifest.json').read_text())
+dxvk_async_pins=json.loads((ROOT/'product-assets.lock.json').read_text())['downloads']
+if (dxvk_async['builder_sha256']!=sha(ROOT/'tools/stage-dxvk-async.py') or
+        {v:b['archive_sha256'] for v,b in dxvk_async['versions'].items()}!=
+        {v+'-async':dxvk_async_pins['dxvk-async-'+v]['sha256'] for v in ('2.7.1','3.1.1')}):
+    raise SystemExit('dxvk-async differs from its stager or its pins')
+for version,block in dxvk_async['versions'].items():
+    for key,entry in block['files'].items():
+        arch,name=key.split('/')
+        folder=prefix/'drive_c/windows'/('system32' if arch=='x64' else 'syswow64')/('orbis-dxvk-'+version)
+        folder.mkdir(parents=True,exist_ok=True)
+        copy_verified(ROOT/'out/dxvk-async'/version/key,folder/name,entry['sha256'])
 # alpha-4: vkd3d-proton (tools/stage-vkd3d-proton.py) as the native d3d12/d3d12core of 64-bit programs, chosen by
 # user.reg DllOverrides below: Direct3D 12 for every program, not only those that carry their own copy (VF3 recomp).
 # Its swap chains go through DXVK's dxgi (tools/build-dxgi-hw.py); x86 is not staged (the stager says why).
@@ -566,6 +601,10 @@ for e in gui['modules'].values():
 for name in ('gui-window64.exe','gui-text64.exe'):
     copy_verified(ROOT/gui['targets'][name]['path'],prefix/'drive_c/orbis'/name,gui['targets'][name]['sha256'])
 stage_fonts(ROOT,ROOT/'out/wine-gui',gui['fonts'],prefix)
+# 2026-12-14: Times New Roman's metric twin, Liberation Serif 2.1.5 (tools/wine_fonts.py stage_liberation_serif;
+# GOG Diablo's menus). Pinned in product-assets.lock.json; SIL OFL 1.1, its LICENSE to Fonts\licenses.
+liberation_spec=json.loads((ROOT/'product-assets.lock.json').read_text())['downloads']['liberation-fonts']
+liberation_fonts=stage_liberation_serif(ROOT/liberation_spec['path'],liberation_spec['sha256'],prefix)
 # W116: the same window fixture as a PE32 (i386), the first 32-bit GUI program under WoW64
 # (wowprospero) on hardware; opened from the desktop it relaunches the title (kernelbase).
 gui32=work/'gui-window32.exe'
@@ -1226,11 +1265,11 @@ text=text[:overrides]+'"dxgi"="native,builtin"\n'+text[overrides:]
 # its default list (pulse, alsa, oss, coreaudio) has none that exists here.
 if '[Software\\\\Wine\\\\Drivers]' in text:raise SystemExit('user.reg: unexpected Drivers key')
 text+='\n[Software\\\\Wine\\\\Drivers] 1793390636\n#time=1dd68a9cb52bf36\n"Audio"="ps4"\n'
-# DMC HD Collection (05.54): the PS4 runtime ships the FFmpeg-backed winedmo ASF reader, not Wine's
-# GStreamer byte-stream handler. A fresh prefix must therefore route ASF files to winedmo even when
-# no per-title setting exists; otherwise MFCreateSourceReaderFromURL selects an unavailable GStreamer
-# handler and DMC dereferences a null source reader. Existing prefixes receive this build-owned key
-# through upload-hardware.py's normal user.reg merge.
+# The PS4 runtime ships FFmpeg-backed winedmo readers for ASF/WMV and MP4/H.264, not Wine's
+# GStreamer byte-stream handler. A fresh prefix must therefore route these formats to winedmo even
+# when no per-title setting exists; otherwise MFCreateSourceReaderFromURL selects an unavailable
+# GStreamer handler. Existing prefixes receive this build-owned key through upload-hardware.py's
+# normal user.reg merge.
 if '[Software\\\\Wine\\\\MediaFoundation]' in text:
     raise SystemExit('user.reg: unexpected MediaFoundation key')
 text+='\n[Software\\\\Wine\\\\MediaFoundation] 1793390636\n#time=1dd68a9cb52bf36\n"DisableGstByteStreamHandler"=dword:00000001\n'
@@ -1791,8 +1830,9 @@ if home_manifest.is_file():
     home_tiles['generator_files']=forwarders['generator_files']
 elif args.home_forwarder=='build':
     raise SystemExit('--home-forwarder build: tools/build-home-forwarder.py left no out/home-forwarder/manifest.json')
-pkg=package_app(ROOT,app,out,'OrbisDesk','ORBW00002',content,version=args.app_version,filename='OrbisDesk.pkg',extra=embedded)
-manifest={'build':'W303','app_version':args.app_version,'title_id':'ORBW00002','package':str(pkg.relative_to(ROOT)),'package_sha256':sha(pkg),
+pkg=package_app(ROOT,app,out,'OrbisDesk','ORBW00002',content,version=args.app_version,filename='OrbisDesk.pkg',extra=embedded,
+                attribute=SFO_ATTRIBUTE_NEO if args.neo else 0)  # #354: PS4 Pro Neo mode unless --no-neo
+manifest={'build':'W303','app_version':args.app_version,'sfo_neo':args.neo,'title_id':'ORBW00002','package':str(pkg.relative_to(ROOT)),'package_sha256':sha(pkg),
     'package_bytes':pkg.stat().st_size,'eboot_sha256':sha(app/'eboot.bin'),'base_wine_elf_sha256':base['bootstrap_sha256'],
     'wine_commit':wine_commit,'prefix_package':verified,'hardware_status':'pending','Wine_booted':False,
     'runtime_root':str(data.relative_to(ROOT)),

@@ -86,6 +86,9 @@ for path,expected in (STB,STBTT,STBIW,CACERT,*((QRDIR/n,h) for n,h in QRCODEGEN.
 deps=ROOT/'build/steam-deps-ps4/prefix';curl_src=ROOT/'build/steam-deps-ps4/src/curl-8.22.0'
 if not (deps/'lib/libmbedtls.a').is_file() or not curl_src.is_dir():
     raise SystemExit('run tools/build-steam-deps.py --target ps4 first')
+# curl is compiled again below from this source: a tree extracted before the blocked-send patch would damage uploads
+if b'send_blocked_queued' not in (curl_src/'lib/vtls/mbedtls.c').read_bytes():
+    raise SystemExit('%s has no curl-mbedtls-blocked-send.patch: run tools/build-steam-deps.py --target ps4 again'%curl_src)
 if not (VK/'sysroot/include/c++/v1/__config').is_file():raise SystemExit('no ~/vk-h0/sysroot libc++ headers')
 work=ROOT/'build/steam-hosted';shutil.rmtree(work,ignore_errors=True);work.mkdir(parents=True)
 env=dict(os.environ,OO_PS4_TOOLCHAIN=str(SDK))

@@ -56,12 +56,14 @@ extern int pw_sink_gpu_free(void *pixels);
 extern int pw_sink_gpu_images(void);
 extern int pw_sink_gpu_draw_layers(unsigned buffer,const struct pw_wine_layer *layers,unsigned count,unsigned width,
                                    unsigned height,int left,int top,int scale_w,int scale_h,int cursor_x,int cursor_y);
+extern void pw_sink_gpu_set_filter(int mode);  /* ESCALADO: native/hw_sink_gpu/hw_sink_gpu.c */
 static struct pw_wine_layer layers[MAX_LAYERS];
 static unsigned layer_count,layer_width,layer_height;
 static int dump_wanted; /* dump the next drawn output buffer (layers have no desktop buffer to dump) */
 static int layers_stale;/* a layer was freed since the last stack: wait for the next one */
 extern void *pw_sink_gpu_screen(unsigned width,unsigned height);
 extern int pw_sink_gpu_buffers(int video,unsigned width,unsigned height,uint32_t **pixels,unsigned *pitch);
+extern int pw_sink_gpu_scanout(unsigned buffer);  /* #354: Neo mode, the output-size buffer */
 extern int pw_sink_gpu_draw(unsigned buffer,unsigned stride,int left,int top,int scale_w,int scale_h,int cursor_x,int cursor_y);
 static const void *gpu_screen;
 static unsigned gpu_width,gpu_height;
@@ -180,6 +182,7 @@ static const char *const arrow[]={
 static volatile int pointer_hidden;
 extern int pw_hw_cursor_mode(void);  /* native/hw_overlay.c: 0 game, 1 always, 2 hidden */
 extern int pw_hw_overlay_stretch(void);  /* W266: native/hw_overlay.c, 1 to fill the output */
+extern int pw_hw_overlay_scaler(void);   /* ESCALADO: native/hw_overlay.c, the filter for image layers (0 nearest) */
 extern int pw_hw_busy_frame(void);  /* W293: native/hw_overlay.c, 0-7 while a program starts, -1 otherwise */
 static int pointer_off(void)
 {
@@ -1070,6 +1073,7 @@ static int show(void)
         int ox=-1000,oy=-1000;
 #ifdef PW_SINK_EXTERNAL_INPUT
         cursor_origin(left,top,scale_w,scale_h,&ox,&oy);
+        pw_sink_gpu_set_filter(pw_hw_overlay_scaler());  /* ESCALADO for the program in front */
 #endif
         unsigned buffer=(unsigned)(flips%OUT_BUFFERS);
         const struct pw_wine_layer *stack=layers;
@@ -1122,6 +1126,13 @@ flip:;
 #endif
 #ifdef PW_SINK_EXTERNAL_INPUT
     ft_poll();  /* stage 1 */
+#endif
+#ifdef PW_SINK_GPU
+    if(gpu) {  /* #354: in Neo mode the shown buffer is the output's size (hw_sink_gpu.c pw_sink_gpu_scanout) */
+        static int scanout_failures;
+        if(pw_sink_gpu_scanout((unsigned)(flips%OUT_BUFFERS)) && scanout_failures++<8)
+            fprintf(stderr,"PWSINK neo_scanout_failed flip=%llu\n",(unsigned long long)flips);
+    }
 #endif
     int rc=sceVideoOutSubmitFlip(handle,(int32_t)(flips%OUT_BUFFERS),FLIP_VSYNC,(int64_t)flips);
     if(rc) fprintf(stderr,"PWBOOT video_out_flip_failed rc=%x\n",rc);
