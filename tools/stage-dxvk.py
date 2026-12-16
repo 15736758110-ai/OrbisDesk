@@ -19,6 +19,8 @@ SHA256='d85ce7c79f57ecd765aaa1b9e7007cb875e6fde9f6d331df799bce73d513ce87'
 SOURCE=ROOT/'.deps/dxvk/source'
 SOURCE_COMMIT='c3dd74be6baec53786d4e064a572185b70347a17'
 TQ_PATCH=ROOT/'patches/dxvk/67dba69-tq-fullscreen.patch'
+VIDEO_PATCH=ROOT/'patches/dxvk/d3d11-video-device-without-sharing.patch'
+VIDEO_MARKER=b'D3D11InternalCreateDevice: D3D11_CREATE_DEVICE_VIDEO_SUPPORT refused: no shared resources'
 DLLS=('d3d8.dll','d3d9.dll','d3d10core.dll','d3d11.dll','dxgi.dll')
 # W197 (W195: no MangoHud on DXVK): DXVK 2.7.1 takes vkGetInstanceProcAddr from the first of
 # "winevulkan.dll" and "vulkan-1.dll" that loads (src/vulkan/vulkan_loader.cpp, a fixed list), so
@@ -111,6 +113,55 @@ def build_tq_dxgi():
     if 'winpthread' in imports.lower():
         raise SystemExit('Rebuilt DXVK x86 dxgi.dll unexpectedly imports winpthread')
     return dll
+def build_video_d3d11():
+    """Build x64 D3D11 with VIDEO_PATCH: no video-decoding device without shared resources.
+
+    Hollow Knight's videos were black (W303 run-0375): Unity's video player creates a second device with
+    D3D11_CREATE_DEVICE_VIDEO_SUPPORT and opens its frames on the first through IDXGIResource::GetSharedHandle,
+    which the console's RADV cannot back (no VK_KHR_external_memory_win32): 906 null handles, one per frame.
+    Refused that device, Unity decodes on the CPU and uploads the frames itself."""
+    if subprocess.check_output(['git','-C',str(SOURCE),'rev-parse','HEAD'],text=True).strip()!=SOURCE_COMMIT:
+        raise SystemExit('DXVK source is not the pinned 2.7.1 revision')
+    meson=pathlib.Path.home()/'vk-h0/mesa-venv/bin/meson'
+    glslang=pathlib.Path.home()/'vk-h0/host-tools/bin/glslangValidator'
+    if not meson.is_file() or not glslang.is_file():
+        raise SystemExit('DXVK build tools are missing from the restored graphics block')
+    work=ROOT/'build/dxvk-video';source=work/'source';build=work/'build.w64';prefix=work/'install'
+    if work.exists():shutil.rmtree(work)
+    source.mkdir(parents=True)
+    shutil.copytree(SOURCE,source,dirs_exist_ok=True,ignore=shutil.ignore_patterns('.git'))
+    patch_dir=source.relative_to(ROOT).as_posix()  # see build_tq_dxgi
+    subprocess.run(['git','apply','--check','--directory',patch_dir,str(VIDEO_PATCH)],cwd=ROOT,check=True)
+    subprocess.run(['git','apply','--directory',patch_dir,str(VIDEO_PATCH)],cwd=ROOT,check=True)
+    if VIDEO_MARKER not in (source/'src/d3d11/d3d11_main.cpp').read_bytes():
+        raise SystemExit('D3D11 video device patch was not applied')
+    # the posix-thread-model C++ frontend, as for the x86 DXGI (std::cv_status)
+    cross_file=source/'build-win64-video.txt'
+    cross_text=(source/'build-win64.txt').read_text()
+    win64_cpp="cpp = 'x86_64-w64-mingw32-g++'"
+    if cross_text.count(win64_cpp)!=1:
+        raise SystemExit('DXVK win64 cross file does not contain the expected C++ compiler')
+    cross_file.write_text(cross_text.replace(win64_cpp,"cpp = 'x86_64-w64-mingw32-g++-posix'"))
+    env=dict(__import__('os').environ)
+    env['PATH']=str(glslang.parent)+':'+env.get('PATH','')
+    env['CXXFLAGS']=(env.get('CXXFLAGS','')+' -I'+str(source/'include/native/directx')).strip()
+    # D3D11 needs the DXGI module to build; only d3d11.dll is taken, beside the release's dxgi.dll
+    subprocess.run([str(meson),'setup',str(build),str(source),'--cross-file',str(cross_file),
+                    '--buildtype=release','--prefix',str(prefix),'--wrap-mode=nodownload',
+                    '-Denable_dxgi=true','-Denable_d3d11=true','-Denable_d3d8=false','-Denable_d3d9=false',
+                    '-Denable_d3d10=false'],check=True,env=env)
+    subprocess.run([str(meson),'compile','-C',str(build)],check=True,env=env)
+    subprocess.run([str(meson),'install','-C',str(build)],check=True,env=env)
+    dll=prefix/'bin/d3d11.dll'
+    if not dll.is_file():raise SystemExit('DXVK did not install its x64 d3d11.dll')
+    # GCC builds this message from 8-byte immediates in the code, not one string: look for those, in order
+    data=dll.read_bytes();pieces=[VIDEO_MARKER[i:i+8] for i in range(0,len(VIDEO_MARKER)-7,8)]
+    if VIDEO_MARKER not in data and not all(piece in data for piece in pieces):
+        raise SystemExit('Rebuilt DXVK x64 d3d11.dll lacks the video device patch')
+    imports=subprocess.check_output(['x86_64-w64-mingw32-objdump','-p',str(dll)],text=True)
+    if 'winpthread' in imports.lower():
+        raise SystemExit('Rebuilt DXVK x64 d3d11.dll unexpectedly imports winpthread')
+    return dll
 if sha(ARCHIVE)!=SHA256:raise SystemExit('DXVK archive differs from the pinned release')
 files={}
 with tarfile.open(ARCHIVE) as archive:
@@ -140,6 +191,13 @@ with tarfile.open(ARCHIVE) as archive:
     files['x32/dxgi.dll'].update({'sha256':sha(target),'rebuilt_source_commit':SOURCE_COMMIT,
                                   'patched':'Vulkan loader: vulkan-1.dll, then winevulkan.dll (W247)',
                                   'source_patch':'DXVK 67dba691: windowed swapchain for an invalid fullscreen mode'})
+    # 64-bit D3D11 rebuilt with VIDEO_PATCH (build_video_d3d11), with the same loader names as the release's
+    data=build_video_d3d11().read_bytes()
+    if data.count(LOADER[0])!=1 or data.count(b'winevulkan.dll')!=1:
+        raise SystemExit('DXVK loader names not found once in the rebuilt x64/d3d11.dll')
+    target=out/'x64/d3d11.dll';target.write_bytes(data.replace(*LOADER))
+    files['x64/d3d11.dll'].update({'sha256':sha(target),'rebuilt_source_commit':SOURCE_COMMIT,
+                                   'source_patch':'no D3D11_CREATE_DEVICE_VIDEO_SUPPORT device without shared resources'})
 manifest={'schema_version':1,'version':VERSION,'source':'https://github.com/doitsujin/dxvk/releases/tag/v'+VERSION,
           'archive_sha256':SHA256,'license':'zlib','files':files,'builder_sha256':sha(pathlib.Path(__file__))}
 (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')

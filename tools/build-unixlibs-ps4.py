@@ -9,6 +9,7 @@ W092 on hardware: ws2_32.dll's initialisation failed ("failed to load .../ws2_32
 loading not supported"), so every module importing it failed to load with
 ERROR_DLL_INIT_FAILED: iphlpapi, and through it MangoHud's layer."""
 import hashlib,json,pathlib,shlex,subprocess
+import shutil
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 # Keep the checkout and $HOME out of __FILE__ strings and debug info.
 PREFIX_MAP='-ffile-prefix-map=%s=. -ffile-prefix-map=%s=vk-h0'%(ROOT,pathlib.Path.home()/'vk-h0')
@@ -32,6 +33,9 @@ LIBS={# Phase 8: ws2_32 with getaddrinfo and the other resolver calls answered b
       # initialise, so neither Wine Gecko's nor Pale Moon's xul.dll loaded (both import it through
       # wintrust). platform/ps4/pw_crypt32_unix.c holds the tables, with PWCRYPT traces.
       'crypt32':['dlls/crypt32/unixlib',('dlls/crypt32/unixlib','platform/ps4/pw_crypt32_unix.c')],
+      # DMC HD Collection (05.41/05.45): Wine's ASF source reader delegates ASF/WMV demuxing
+      # through winedmo. Build that Unix side into the Orbis ELF with the pinned FFmpeg demuxer.
+      'winedmo':['dlls/winedmo/unixlib','dlls/winedmo/unix_demuxer','dlls/winedmo/unix_media_type'],
       # MangoJuice (docs/MANGOJUICE.md): dwrite's Unix side, its FreeType calls answered by the
       # FreeType win32u links into the boot ELF (platform/ps4/pw_dwrite_unix.c). MSYS2's harfbuzz
       # imports DWrite.dll; without it GTK could not load (run-0060).
@@ -53,6 +57,9 @@ DEFINES={'ws2_32':['-DHAVE_GETADDRINFO=1','-Dgetaddrinfo=pw_ws2_getaddrinfo','-D
          # the ps4-unix configure found no FreeType; Wine's dlopen path, unchanged, reaches the static one
          'dwrite':['-DHAVE_FT2BUILD_H=1','-DSONAME_LIBFREETYPE="static-orbis-freetype"','-Ddlopen=pw_dwrite_dlopen',
                    '-Ddlsym=pw_dwrite_dlsym','-Ddlclose=pw_dwrite_dlclose',*FREETYPE_INCLUDE]}
+DEFINES['winedmo']=['-DHAVE_FFMPEG=1','-DHAVE_LIBAVCODEC_BSF_H=1',
+                    '-I'+str(ROOT/'build/winedmo-ps4/build'),
+                    '-I'+str(ROOT/'build/winedmo-ps4/src/ffmpeg-9.1')]
 work.mkdir(parents=True,exist_ok=True)
 # 05.58: crypt32's root certificates. Wine reads CA bundles at fixed Unix paths (CRYPT_knownLocations), none of
 # which exists on the console, so its root store kept only the Microsoft roots built into rootstore.c. The Valve
@@ -72,6 +79,17 @@ def sha(path):return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 commit=subprocess.check_output(['git','-C',str(SOURCE),'rev-parse','HEAD'],text=True).strip()
 if commit!=json.loads((ROOT/'sources.lock.json').read_text())['sources']['wine']['commit']:
     raise SystemExit('Wine source is not the pinned revision')
+# DMC HD Collection and Hollow Knight: keep these PS4-only software decoders in the Unixlib source
+# override so the cached host Wine block stays valid. Apply the combined patch to a fresh pinned copy.
+_winedmo_patch=ROOT/'patches/wine-ps4/0001-wmv-h264-decode-in-winedmo.patch'
+_winedmo_overlay=work/'winedmo-overlay'
+if _winedmo_overlay.exists():shutil.rmtree(_winedmo_overlay)
+_winedmo_source=_winedmo_overlay/'dlls/winedmo/unix_demuxer.c'
+_winedmo_source.parent.mkdir(parents=True)
+shutil.copyfile(SOURCE/'dlls/winedmo/unix_demuxer.c',_winedmo_source)
+subprocess.run(['git','apply','--check',str(_winedmo_patch)],cwd=_winedmo_overlay,check=True)
+subprocess.run(['git','apply',str(_winedmo_patch)],cwd=_winedmo_overlay,check=True)
+LIBS['winedmo'][1]=('dlls/winedmo/unix_demuxer',str(_winedmo_source.relative_to(ROOT)))
 makefile=(UNIX/'Makefile').read_text().splitlines()
 def recipe(target):
     index=next((i for i,line in enumerate(makefile) if line.startswith(target+': ') and i+1<len(makefile)
@@ -84,6 +102,7 @@ def recipe(target):
         index+=1
     return ' '.join(parts).replace('$(CC)',str(UNIX/'orbis-cc')).replace('$(CFLAGS)','-g -O2 '+PREFIX_MAP)
 report={'schema_version':1,'wine_commit':commit,'results':[],'libraries':{}}
+report['winedmo_ps4_patch_sha256']=sha(_winedmo_patch)
 for lib,units in LIBS.items():
     objects=[]
     for unit in units:
@@ -104,7 +123,17 @@ for lib,units in LIBS.items():
         if not run.returncode:objects.append(output)
     if len(objects)!=len(units):continue
     combined=work/(lib+'-combined.o');final=work/(lib+'.o')
-    subprocess.run(['ld.lld','-r','-o',str(combined),*map(str,objects)],check=True)
+    extra=[]
+    if lib=='winedmo':
+        ffmpeg_manifest=json.loads((ROOT/'out/winedmo-ps4/manifest.json').read_text())
+        if ffmpeg_manifest['builder_sha256']!=sha(ROOT/'tools/build-winedmo-ps4.py'):
+            raise SystemExit('winedmo FFmpeg artifacts differ from their builder')
+        for entry in ffmpeg_manifest['archives'].values():
+            archive=ROOT/entry['path']
+            if sha(archive)!=entry['sha256']:
+                raise SystemExit('winedmo FFmpeg archive changed after its build')
+            extra.append(str(archive))
+    subprocess.run(['ld.lld','-r','-o',str(combined),*map(str,objects),*extra],check=True)
     subprocess.run(['objcopy','--localize-hidden',
                     '--redefine-sym','__wine_unix_call_funcs=pw_%s_unix_call_funcs'%lib,
                     '--redefine-sym','__wine_unix_call_wow64_funcs=pw_%s_unix_call_wow64_funcs'%lib,

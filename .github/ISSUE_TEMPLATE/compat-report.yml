@@ -65,7 +65,7 @@ body:
     id: orbisdesk_release
     attributes:
       label: OrbisDesk release
-      placeholder: ALPHA-2
+      placeholder: BETA-2
   - type: dropdown
     id: console_model
     attributes:

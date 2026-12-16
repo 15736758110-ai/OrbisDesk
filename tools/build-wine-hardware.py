@@ -3,8 +3,8 @@
 """W303 (W001 kept in reports/wine-hardware-w001/release-w001): real Wine boot objects, automatic PE32 launch, file logs and packaged host UI."""
 import argparse,hashlib,json,os,pathlib,shutil,struct,subprocess,sys,tarfile
 from wine_prefix import validate_package
-from wine_fonts import stage_fonts
-from orbis_package import package_app
+from wine_fonts import stage_fonts,stage_liberation_serif
+from orbis_package import package_app,SFO_ATTRIBUTE_NEO
 from orbis_self import set_exec_type
 from project_brand import normalize_marker
 # W217: the eboot is linked here and made ET_SCE_EXEC, which the kernel loads at its link
@@ -13,6 +13,10 @@ from project_brand import normalize_marker
 EBOOT_BASE=0x1100000000
 ROOT=pathlib.Path(__file__).resolve().parents[1];sdk=ROOT/'.deps/sdk/OpenOrbis/PS4Toolchain'
 parser=argparse.ArgumentParser()
+# #354: the param.sfo Neo bit is on by default: a PS4 Pro runs the title in Neo mode and the overlay's PS4 PRO MODE
+# picks 4 or 2 shader engines; a base PS4 has no Neo mode (docs/PS4_PRO_NEO.md). --no-neo builds without the bit.
+parser.add_argument('--no-neo',dest='neo',action='store_false',
+                    help='leave the param.sfo PS4 Pro (Neo) bit off: a Pro runs the title in base mode')
 parser.add_argument('--app-version',default='04.02',help='SFO and boot-selector version (NN.NN)')
 parser.add_argument('--runtime-outside-package',action='store_true',
                     help='development builds only: a package without the runtime (upload it with upload-hardware.py)')
@@ -136,6 +140,10 @@ for stage in ('vert','frag'):
 # with FLAT instructions (hw_sink_gpu.c pipeline_init)
 run([vk/'host-tools/bin/glslang','-V','--target-env','vulkan1.1','-DPOOL_ONLY','--vn','screen_frag_pool',
      '-o',shader_dir/'screen_frag_pool.h',sink_gpu_dir/'screen.frag'])
+# ESCALADO: and with the overlay's filters for image layers (bilinear, FSR1 EASU, EASU with RCAS), a pipeline of its own
+# that hw_sink_gpu.c checks for FLAT apart, so nearest keeps the shader above
+run([vk/'host-tools/bin/glslang','-V','--target-env','vulkan1.1','-DFILTERS','--vn','screen_frag_filter',
+     '-o',shader_dir/'screen_frag_filter.h',sink_gpu_dir/'screen.frag'])
 # Frame generation (docs/FRAME_GENERATION.md): its compute passes, precompiled like the sink's shaders (no GLSL
 # compiler at run time); hw_sink_gpu.c includes framegen.inc.c, which includes these headers
 for fg_pass in ('capture','coarse','fine','blend'):
@@ -417,6 +425,8 @@ shutil.copyfile(ROOT/'out/wowprospero-ps4/x86_64-windows/wowprospero.dll',prefix
 # wowprospero.dll as fallback (tools/build-wow64native-ps4.py); this wow64.dll replaces the one above.
 native_cpu=json.loads((ROOT/'out/wow64native-ps4/manifest.json').read_text())
 if native_cpu['builder_sha256']!=sha(ROOT/'tools/build-wow64native-ps4.py'):raise SystemExit('wow64native differs from its builder')
+if native_cpu['qpc_source_sha256']!=sha(ROOT/'platform/ps4/pw_wow64_qpc.inc.c'):
+    raise SystemExit('WoW64 fast crossings source changed after staging the CPU provider')
 for e in native_cpu['modules'].values():
     source=ROOT/'out/wow64native-ps4'/e['path'];copy_verified(source,data/'wine/lib/wine/x86_64-windows'/source.name,e['sha256'])
 shutil.copyfile(ROOT/'out/wow64native-ps4/x86_64-windows/wow64native.dll',prefix/'drive_c/windows/system32/wow64native.dll')
@@ -459,6 +469,31 @@ for key,e in dxvk['files'].items():
     # to create swap chains for DXVK devices in explorer's process; 05.90: x32 too, for the 32-bit
     # guests of explorer's 32-bit world (Far Cry 3 DX11), whose builtin i386 dxgi is the hardware one
     if key in ('x64/dxgi.dll','x32/dxgi.dll'):copy_verified(ROOT/'out/dxvk'/e['path'],folder/'dxvk_dxgi.dll',e['sha256'])
+dxvk_alternate_root=ROOT/'out/dxvk-alternate'
+dxvk_alternate=json.loads((dxvk_alternate_root/'manifest.json').read_text())
+dxvk_alternate_pin=json.loads((ROOT/'product-assets.lock.json').read_text())['downloads']['dxvk-alternate']
+if (dxvk_alternate['builder_sha256']!=sha(ROOT/'tools/stage-dxvk-alternate.py') or
+        dxvk_alternate['version']!='3.1.1' or dxvk_alternate['archive_sha256']!=dxvk_alternate_pin['sha256'] or
+        {k.replace('dxvk_dxgi.dll','dxgi.dll') for k in dxvk_alternate['files']}!=set(dxvk['files'])):  # its dxgi is dxvk_dxgi.dll
+    raise SystemExit('Alternate DXVK manifest differs from its pinned recipe')
+for key,entry in dxvk_alternate['files'].items():
+    arch,name=key.split('/')
+    folder=prefix/'drive_c/windows'/('system32' if arch=='x64' else 'syswow64')/'orbis-dxvk-3.1.1'
+    folder.mkdir(parents=True,exist_ok=True)
+    copy_verified(dxvk_alternate_root/key,folder/name,entry['sha256'])
+# W303 06.36: dxvk-gplasync 2.7.1-1 and 3.1.1-1 (tools/stage-dxvk-async.py), per-game choices beside 3.1.1
+dxvk_async=json.loads((ROOT/'out/dxvk-async/manifest.json').read_text())
+dxvk_async_pins=json.loads((ROOT/'product-assets.lock.json').read_text())['downloads']
+if (dxvk_async['builder_sha256']!=sha(ROOT/'tools/stage-dxvk-async.py') or
+        {v:b['archive_sha256'] for v,b in dxvk_async['versions'].items()}!=
+        {v+'-async':dxvk_async_pins['dxvk-async-'+v]['sha256'] for v in ('2.7.1','3.1.1')}):
+    raise SystemExit('dxvk-async differs from its stager or its pins')
+for version,block in dxvk_async['versions'].items():
+    for key,entry in block['files'].items():
+        arch,name=key.split('/')
+        folder=prefix/'drive_c/windows'/('system32' if arch=='x64' else 'syswow64')/('orbis-dxvk-'+version)
+        folder.mkdir(parents=True,exist_ok=True)
+        copy_verified(ROOT/'out/dxvk-async'/version/key,folder/name,entry['sha256'])
 # alpha-4: vkd3d-proton (tools/stage-vkd3d-proton.py) as the native d3d12/d3d12core of 64-bit programs, chosen by
 # user.reg DllOverrides below: Direct3D 12 for every program, not only those that carry their own copy (VF3 recomp).
 # Its swap chains go through DXVK's dxgi (tools/build-dxgi-hw.py); x86 is not staged (the stager says why).
@@ -552,6 +587,10 @@ for e in gui['modules'].values():
 for name in ('gui-window64.exe','gui-text64.exe'):
     copy_verified(ROOT/gui['targets'][name]['path'],prefix/'drive_c/orbis'/name,gui['targets'][name]['sha256'])
 stage_fonts(ROOT,ROOT/'out/wine-gui',gui['fonts'],prefix)
+# 2026-12-14: Times New Roman's metric twin, Liberation Serif 2.1.5 (tools/wine_fonts.py stage_liberation_serif;
+# GOG Diablo's menus). Pinned in product-assets.lock.json; SIL OFL 1.1, its LICENSE to Fonts\licenses.
+liberation_spec=json.loads((ROOT/'product-assets.lock.json').read_text())['downloads']['liberation-fonts']
+liberation_fonts=stage_liberation_serif(ROOT/liberation_spec['path'],liberation_spec['sha256'],prefix)
 # W116: the same window fixture as a PE32 (i386), the first 32-bit GUI program under WoW64
 # (wowprospero) on hardware; opened from the desktop it relaunches the title (kernelbase).
 gui32=work/'gui-window32.exe'
@@ -812,6 +851,17 @@ for proof in ('out/explorer-hw/manifest.json','out/wfm/manifest.json'):
 for target in (data/'wine/lib/wine/x86_64-windows/explorer.exe',prefix/'drive_c/windows/explorer.exe',
                prefix/'drive_c/windows/system32/explorer.exe'):
     copy_verified(ROOT/'out/explorer-hw'/explorer['path'],target,explorer['sha256'])
+# Issue #289: the hardware shell32 Run dialog resolves a command line into its executable and
+# arguments; the generated overlay changes only dialogs.c from the pinned Wine build.
+shell32_build=json.loads((ROOT/'out/shell32-hw/manifest.json').read_text())
+if shell32_build.get('builder_sha256')!=sha(ROOT/'tools/build-shell32-hw.py'):
+    raise SystemExit('shell32 differs from its builder')
+if shell32_build.get('wine_commit')!=wine_commit:
+    raise SystemExit('shell32 was built from a different Wine revision')
+shell32=shell32_build['shell32']
+for target in (data/'wine/lib/wine/x86_64-windows/shell32.dll',
+               prefix/'drive_c/windows/system32/shell32.dll'):
+    copy_verified(ROOT/'out/shell32-hw'/shell32['path'],target,shell32['sha256'])
 # W058: WFM, the Winlator File Manager (tools/build-wfm.py), in system32 (alpha-1: without libcdio.dll).
 wfm_files=json.loads((ROOT/'out/wfm/manifest.json').read_text())['files']
 if 'libcdio.dll' in wfm_files:raise SystemExit('out/wfm still has libcdio.dll: rerun tools/build-wfm.py (alpha-1 licences)')
@@ -875,7 +925,7 @@ for name,e in guest32['modules'].items():
 # W303: every unpatched module this builder takes from the host tree (here and below), made first: a cleaned
 # host tree (one rebuild with -ffile-prefix-map) only has what the closure and the stagers built
 HOST_TREE_MODULES=[f'dlls/{stem}/x86_64-windows/{stem}.dll' for stem in
-                   ('winevulkan','vulkan-1','winhttp','jsproxy','avrt','dxgi','d3dcompiler_47','dwmapi','wined3d')]
+                   ('winevulkan','vulkan-1','winhttp','jsproxy','avrt','dxgi','d3dcompiler_47','dwmapi','wined3d','shell32')]
 HOST_TREE_MODULES+=[f'dlls/{stem}/i386-windows/{stem}.dll' for stem in ('d3dcompiler_47','dwmapi')]
 require_host_targets(HOST_TREE_MODULES)
 vulkan_files={}
@@ -1030,6 +1080,50 @@ for view in ('Software\\\\Classes\\\\CLSID','Software\\\\Classes\\\\Wow6432Node\
         system_text+=('\n['+key+'] 1793390636\n#time=1dd68a9cb52bf36\n@='+json.dumps(description)+'\n'
                       '\n['+key+'\\\\InprocServer32] 1793390636\n#time=1dd68a9cb52bf36\n'
                       '@="C:\\\\windows\\\\system32\\\\'+dll+'"\n"ThreadingModel"="Both"\n')
+# W304 (DMC2's 05.57 WMV3 intro reached the menu, then failed loading): its Source Reader asks
+# MFTEnumEx for WMV3 -> IYUV. The sealed prefix has no WMV video decoder, so Wine falls through
+# to a video processor and passes a compressed packet to the decoded-frame path (14 KB supplied
+# for a 1280x720 IYUV frame; run-0167). tools/build-wmadmod-hw.py adds an FFmpeg-backed WMV MFT
+# to the staged wmadmod.dll. Seed both MFT enumeration metadata and COM activation here because
+# existing prefixes do not run the new DLL's DllRegisterServer. Binary type-info values are
+# pairs of GUIDs (major type, subtype), in the native MFT_REGISTER_TYPE_INFO layout.
+WMV_MFT_CLSID='{7C39CE62-12A5-4EC0-938C-B59D3A407F21}'
+VIDEO_DECODER_CATEGORY='{D6C02D4B-6833-45B4-971A-05A4B04BAB91}'
+# Wine's mfplat registry code uses guid_to_string(), which writes GUID subkey names without braces.
+# COM's CLSID\{guid} registration still needs braces; only the Media Foundation keys use bare GUIDs.
+WMV_MFT_GUID=WMV_MFT_CLSID[1:-1].lower()
+VIDEO_DECODER_CATEGORY_GUID=VIDEO_DECODER_CATEGORY[1:-1].lower()
+video_guid=bytes.fromhex('7669647300001000800000aa00389b71') # MFMediaType_Video
+def video_subtype(fourcc):
+    return struct.pack('<IHH8B',int.from_bytes(fourcc.encode('ascii'),'little'),0,0x10,
+                       0x80,0x00,0x00,0xaa,0x00,0x38,0x9b,0x71)
+def type_blob(subtypes):
+    return ','.join('%02x'%byte for subtype in subtypes for byte in video_guid+video_subtype(subtype))
+input_types=type_blob(('WMV1','WMV2','WMV3','WVC1'))
+output_types=type_blob(('IYUV','I420'))
+def add_reg_block(key,values=()):
+    global system_text
+    marker='['+key+']'
+    if marker in system_text:
+        block=system_text.split(marker,1)[1].split('\n[',1)[0]
+        if any(value not in block for value in values):
+            raise SystemExit('system.reg has an incomplete/conflicting WMV MFT key: '+key)
+        return
+    system_text+='\n'+marker+' 1793390636\n#time=1dd68a9cb52bf36\n'+'\n'.join(values)+'\n'
+for view in ('Software\\\\Classes','Software\\\\Classes\\\\Wow6432Node'):
+    clsid_key=view+'\\\\CLSID\\\\'+WMV_MFT_CLSID
+    add_reg_block(clsid_key,('@="OrbisDesk WMV Video Decoder MFT"',))
+    add_reg_block(clsid_key+'\\\\InprocServer32',('@="C:\\\\windows\\\\system32\\\\wmadmod.dll"',
+                                                     '"ThreadingModel"="Both"'))
+    transform_key=view+'\\\\MediaFoundation\\\\Transforms\\\\'+WMV_MFT_GUID
+    add_reg_block(transform_key,('@="OrbisDesk WMV Video Decoder MFT"',
+                                 '"InputTypes"=hex:'+input_types,
+                                 '"OutputTypes"=hex:'+output_types,
+                                 '"MFTFlags"=dword:00000001'))
+    category_key=(view+'\\\\MediaFoundation\\\\Transforms\\\\Categories\\\\'+
+                  VIDEO_DECODER_CATEGORY_GUID+'\\\\'+WMV_MFT_GUID)
+    # The registry merge only copies sections containing values; MFTEnumEx only enumerates this key's subkeys.
+    add_reg_block(category_key,('@="OrbisDesk WMV Video Decoder MFT"',))
 # W138: DirectMusic's classes for 32-bit programs (the i386 DLLs staged above), taken from the
 # pinned Wine source's .idl files: SuperMarioKart.exe plays its MIDI music through
 # CLSID_DirectMusicPerformance, which was not registered (W137).
@@ -1156,6 +1250,14 @@ text=text[:overrides]+'"dxgi"="native,builtin"\n'+text[overrides:]
 # its default list (pulse, alsa, oss, coreaudio) has none that exists here.
 if '[Software\\\\Wine\\\\Drivers]' in text:raise SystemExit('user.reg: unexpected Drivers key')
 text+='\n[Software\\\\Wine\\\\Drivers] 1793390636\n#time=1dd68a9cb52bf36\n"Audio"="ps4"\n'
+# The PS4 runtime ships FFmpeg-backed winedmo readers for ASF/WMV and MP4/H.264, not Wine's
+# GStreamer byte-stream handler. A fresh prefix must therefore route these formats to winedmo even
+# when no per-title setting exists; otherwise MFCreateSourceReaderFromURL selects an unavailable
+# GStreamer handler. Existing prefixes receive this build-owned key through upload-hardware.py's
+# normal user.reg merge.
+if '[Software\\\\Wine\\\\MediaFoundation]' in text:
+    raise SystemExit('user.reg: unexpected MediaFoundation key')
+text+='\n[Software\\\\Wine\\\\MediaFoundation] 1793390636\n#time=1dd68a9cb52bf36\n"DisableGstByteStreamHandler"=dword:00000001\n'
 # W207 (phase 9): no AppDefaults\palemoon.exe. Pale Moon runs as a guest of explorer, without
 # restarting the title (the user's choice, W205; W183-W204 relaunched it with OrbisRunsAlone="Y").
 # A guest runs under explorer.exe's AppDefaults, so palemoon.exe's DllOverrides (W184) never applied.
@@ -1660,10 +1762,32 @@ install_text+=''.join(install_line('P',p) for p in CONSOLE_OWNED_FILES)
 install_text+=''.join(install_line('V',v) for v in vcrt_files)
 install_text+=''.join(install_line('D',d) for d in runtime_directories)
 install_text+=''.join(install_line('F','%s %d %s'%(e['sha256'],e['bytes'],path)) for path,e in runtime_files.items())
+# The package carries the runtime as one file, runtime.pack, holding each distinct content once (an L line: its
+# SHA-256 and offset), not as 3,800 files: the package's file system rounds every file up to a 64 KB block (about
+# 170 MB over the runtime's small files), and about 110 MB are the same bytes under a second name (Wine Mono's
+# 4.5 and gac assemblies, the VC++ fallback copies, the .nls tables, the dxvk_ DLLs). The launcher copies each
+# file out of the pack by its range and checks its SHA-256 (native/hw_install.h). The registry files stay files
+# of their own: the launcher merges each one from the package in place (hw_install_user_reg, and the system.reg
+# merge that keeps installed programs' keys, hw_install_system_reg), never through the copy.
+PACK_IN_PLACE={'wine-prefix/user.reg','wine-prefix/system.reg'}
+for path in PACK_IN_PLACE:
+    if path not in runtime_files:raise SystemExit('runtime file the launcher reads in place is missing: '+path)
+runtime_pack=work/'runtime.pack';packed_at={};pack_bytes=0
+if not args.runtime_outside_package:
+    with runtime_pack.open('wb') as pack:
+        for path,e in runtime_files.items():
+            if path in PACK_IN_PLACE or e['sha256'] in packed_at:continue
+            body=(data/path).read_bytes()
+            if hashlib.sha256(body).hexdigest()!=e['sha256']:raise SystemExit('runtime file changed while packing: '+path)
+            packed_at[e['sha256']]=pack_bytes;pack.write(body);pack_bytes+=len(body)
+install_text+=''.join(install_line('L','%s %d'%(digest,offset)) for digest,offset in packed_at.items())
 install_text+=''.join(install_line('O',o) for o in obsolete_files)
 install_txt=work/'install.txt';install_txt.write_bytes(install_text.encode('utf-8'))
 embedded={} if args.runtime_outside_package else {
-    **{'runtime/'+path:data/path for path in runtime_files},'runtime/install.json':install_json,'runtime/install.txt':install_txt}
+    'runtime/runtime.pack':runtime_pack,**{'runtime/'+path:data/path for path in sorted(PACK_IN_PLACE)},
+    'runtime/install.json':install_json,'runtime/install.txt':install_txt}
+print(json.dumps({'runtime_pack_mb':round(pack_bytes/2**20,1),'runtime_pack_contents':len(packed_at),
+                  'runtime_files':len(runtime_files),'duplicate_mb':round((install['bytes']-pack_bytes)/2**20,1)}))
 # alpha-1: nothing of the build PC in what ships. Its checkout and home paths (compilers' __FILE__ and debug
 # strings: -ffile-prefix-map in the builders) and its user's profile, in the runtime and the ELF.
 identity_hits=[]
@@ -1691,8 +1815,9 @@ if home_manifest.is_file():
     home_tiles['generator_files']=forwarders['generator_files']
 elif args.home_forwarder=='build':
     raise SystemExit('--home-forwarder build: tools/build-home-forwarder.py left no out/home-forwarder/manifest.json')
-pkg=package_app(ROOT,app,out,'OrbisDesk','ORBW00002',content,version=args.app_version,filename='OrbisDesk.pkg',extra=embedded)
-manifest={'build':'W303','app_version':args.app_version,'title_id':'ORBW00002','package':str(pkg.relative_to(ROOT)),'package_sha256':sha(pkg),
+pkg=package_app(ROOT,app,out,'OrbisDesk','ORBW00002',content,version=args.app_version,filename='OrbisDesk.pkg',extra=embedded,
+                attribute=SFO_ATTRIBUTE_NEO if args.neo else 0)  # #354: PS4 Pro Neo mode unless --no-neo
+manifest={'build':'W303','app_version':args.app_version,'sfo_neo':args.neo,'title_id':'ORBW00002','package':str(pkg.relative_to(ROOT)),'package_sha256':sha(pkg),
     'package_bytes':pkg.stat().st_size,'eboot_sha256':sha(app/'eboot.bin'),'base_wine_elf_sha256':base['bootstrap_sha256'],
     'wine_commit':wine_commit,'prefix_package':verified,'hardware_status':'pending','Wine_booted':False,
     'runtime_root':str(data.relative_to(ROOT)),
@@ -1713,7 +1838,8 @@ manifest['user_reg_reset']=user_reg_reset
 manifest['vcrt_fallback']={'doc':'docs/VCRUNTIME_FALLBACK.md','files':vcrt_files,'copies':VCRT_FALLBACK_DIR,
     'list':VCRT_FALLBACK_LIST,'list_sha256':runtime_files[VCRT_FALLBACK_LIST]['sha256'],
     'rule':'a prefix copy that is not a Wine builtin is kept; a missing one is restored from the copies on every start'}
-manifest['runtime_embedded']={'embedded':not args.runtime_outside_package,'install_json':'runtime/install.json','install_json_sha256':sha(install_json),'files':len(runtime_files),'bytes':install['bytes']}
+manifest['runtime_embedded']={'embedded':not args.runtime_outside_package,'install_json':'runtime/install.json','install_json_sha256':sha(install_json),'files':len(runtime_files),'bytes':install['bytes'],
+    'pack':{'path':'runtime/runtime.pack','bytes':pack_bytes,'contents':len(packed_at),'in_place':sorted(PACK_IN_PLACE)}}
 manifest['performance_diagnostics']={'enabled':args.performance_diagnostics,
     'empty_submit':'asynchronous GFX flush CS, original CPU fallback for other queues or explicit control',
     'cpu_control_file':'/data/orbisdesk/perf-empty-submit-cpu.txt',
@@ -1725,6 +1851,8 @@ manifest['performance_diagnostics']={'enabled':args.performance_diagnostics,
 manifest['source_hashes']['native/wine_vk_runtime.c']=sha(ROOT/'native/wine_vk_runtime.c')
 for source in ('platform/ps4/pw_overlay_profiles.h','native/hw_overlay_profiles.inc.c','native/hw_overlay_profiles_draw.inc.c','native/hw_pad_remap.h'):
     manifest['source_hashes'][source]=sha(ROOT/source)
+manifest['shell32_build']=shell32_build
+manifest['source_hashes']['tools/build-shell32-hw.py']=sha(ROOT/'tools/build-shell32-hw.py')
 manifest['overlay_profiles']={'selector':True,'offline_editing':True,'history_entries':128,
     'saved_preference_slots':64,'internal_executables_filtered':True,'file_browser':False,
     'renderer_application':'next executable start','runtime_settings':'apply only for current runtime owner',

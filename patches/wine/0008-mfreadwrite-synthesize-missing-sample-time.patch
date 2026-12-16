@@ -1,0 +1,159 @@
+From: plastikman <1246023+plastikman@users.noreply.github.com>
+Subject: [PATCH] mfreadwrite: synthesize missing decoded sample timestamps
+
+Some transforms return decoded samples without carrying the input timestamp
+forward. The source reader queues those samples without a sample-time attribute,
+which makes Unity's WindowsVideoMedia reject the media stream. Preserve valid
+timestamps; synthesize missing video timestamps from the sample duration or
+negotiated frame rate, and missing audio timestamps from the sample duration or
+the negotiated PCM sample rate and block alignment. A stream without timestamp
+history (after a seek) resumes at the seek position. A sample's own zero or
+negative duration is replaced by the computed one.
+
+--- a/dlls/mfreadwrite/reader.c
++++ b/dlls/mfreadwrite/reader.c
+@@ -98,6 +98,9 @@
+     unsigned int requests;
+     unsigned int responses;
+     LONGLONG last_sample_ts;
++    BOOL has_last_sample_ts;
++    LONGLONG last_sample_duration;
++    LONGLONG seek_ts; /* the last seek's position: where a stream with no timestamp history resumes */
+     struct source_reader *reader;
+ };
+ 
+@@ -484,17 +487,107 @@
+     source_reader_response_ready(reader, response);
+ 
+     stream->last_sample_ts = timestamp;
++    stream->has_last_sample_ts = !!response->sample;
++    stream->last_sample_duration = 0;
++    if (response->sample)
++        IMFSample_GetSampleDuration(response->sample, &stream->last_sample_duration);
+ 
+     return S_OK;
+ }
+ 
++static LONGLONG source_reader_get_video_sample_duration(struct media_stream *stream, IMFSample *sample)
++{
++    UINT64 frame_rate;
++    UINT32 numerator, denominator;
++    LONGLONG duration;
++
++    if (SUCCEEDED(IMFSample_GetSampleDuration(sample, &duration)) && duration > 0)
++        return duration;
++
++    if (stream->current && SUCCEEDED(IMFMediaType_GetUINT64(stream->current, &MF_MT_FRAME_RATE, &frame_rate)))
++    {
++        numerator = frame_rate >> 32;
++        denominator = frame_rate;
++        if (numerator && denominator)
++            return (10000000LL * denominator) / numerator;
++    }
++
++    /* The source-reader output type may omit its frame rate. Most game video
++     * uses 30 fps; this fallback is only used when both sample duration and
++     * negotiated rate are absent. */
++    return 333333;
++}
++
++static LONGLONG source_reader_get_audio_sample_duration(struct media_stream *stream, IMFSample *sample)
++{
++    UINT32 sample_rate, block_align;
++    DWORD sample_size;
++    LONGLONG duration;
++
++    if (SUCCEEDED(IMFSample_GetSampleDuration(sample, &duration)) && duration > 0)
++        return duration;
++
++    if (!stream->current
++            || FAILED(IMFMediaType_GetUINT32(stream->current, &MF_MT_AUDIO_SAMPLES_PER_SECOND, &sample_rate))
++            || FAILED(IMFMediaType_GetUINT32(stream->current, &MF_MT_AUDIO_BLOCK_ALIGNMENT, &block_align))
++            || !sample_rate || !block_align
++            || FAILED(IMFSample_GetTotalLength(sample, &sample_size)))
++        return 0;
++
++    return ((LONGLONG)(sample_size / block_align) * 10000000LL) / sample_rate;
++}
++
+ static HRESULT source_reader_queue_sample(struct source_reader *reader, struct media_stream *stream,
+         UINT flags, IMFSample *sample)
+ {
+     LONGLONG timestamp = 0;
++    GUID major_type;
++    static LONG missing_sample_timestamps;
+ 
+     if (FAILED(IMFSample_GetSampleTime(sample, &timestamp)))
+-        WARN("Sample time wasn't set.\n");
++    {
++        if (stream->current && SUCCEEDED(IMFMediaType_GetMajorType(stream->current, &major_type))
++                && IsEqualGUID(&major_type, &MFMediaType_Video))
++        {
++            LONGLONG duration = source_reader_get_video_sample_duration(stream, sample), reported;
++            timestamp = stream->has_last_sample_ts ? stream->last_sample_ts + duration : stream->seek_ts;
++            if (SUCCEEDED(IMFSample_SetSampleTime(sample, timestamp)))
++            {
++                if (FAILED(IMFSample_GetSampleDuration(sample, &reported)) || reported <= 0)
++                    IMFSample_SetSampleDuration(sample, duration);
++                if (InterlockedIncrement(&missing_sample_timestamps) <= 8)
++                    WARN("Video sample time missing on stream %u; synthesized timestamp %I64d, duration %I64d.\n",
++                            stream->index, timestamp, duration);
++            }
++            else if (InterlockedIncrement(&missing_sample_timestamps) <= 8)
++                WARN("Failed to set synthesized video timestamp on stream %u.\n", stream->index);
++        }
++        else if (stream->current && SUCCEEDED(IMFMediaType_GetMajorType(stream->current, &major_type))
++                && IsEqualGUID(&major_type, &MFMediaType_Audio))
++        {
++            LONGLONG duration = source_reader_get_audio_sample_duration(stream, sample);
++            if (duration > 0)
++            {
++                LONGLONG step = stream->last_sample_duration > 0 ? stream->last_sample_duration : duration;
++                LONGLONG reported;
++                timestamp = stream->has_last_sample_ts ? stream->last_sample_ts + step : stream->seek_ts;
++                if (SUCCEEDED(IMFSample_SetSampleTime(sample, timestamp)))
++                {
++                    if (FAILED(IMFSample_GetSampleDuration(sample, &reported)) || reported <= 0)
++                        IMFSample_SetSampleDuration(sample, duration);
++                    if (InterlockedIncrement(&missing_sample_timestamps) <= 8)
++                        WARN("Audio sample time missing on stream %u; synthesized timestamp %I64d, duration %I64d.\n",
++                                stream->index, timestamp, duration);
++                }
++                else if (InterlockedIncrement(&missing_sample_timestamps) <= 8)
++                    WARN("Failed to set synthesized audio timestamp on stream %u.\n", stream->index);
++            }
++            else if (InterlockedIncrement(&missing_sample_timestamps) <= 8)
++                WARN("Audio sample time and duration missing on stream %u.\n", stream->index);
++        }
++        else if (InterlockedIncrement(&missing_sample_timestamps) <= 8)
++            WARN("Sample time wasn't set on unsupported stream %u.\n", stream->index);
++    }
+ 
+     return source_reader_queue_response(reader, stream, S_OK, flags, timestamp, sample);
+ }
+@@ -1811,6 +1904,8 @@
+         for (i = 0; i < reader->stream_count; ++i)
+         {
+             reader->streams[i].last_sample_ts = 0;
++            reader->streams[i].has_last_sample_ts = FALSE;
++            reader->streams[i].last_sample_duration = 0;
+         }
+     }
+ 
+@@ -2417,9 +2512,16 @@
+ 
+     if (SUCCEEDED(hr))
+     {
++        LONGLONG seek_ts = 0;
++
++        if (IsEqualGUID(format, &GUID_NULL) && position && position->vt == VT_I8 && position->hVal.QuadPart > 0)
++            seek_ts = position->hVal.QuadPart;
+         for (i = 0; i < reader->stream_count; ++i)
+         {
+             reader->streams[i].last_sample_ts = 0;
++            reader->streams[i].has_last_sample_ts = FALSE;
++            reader->streams[i].last_sample_duration = 0;
++            reader->streams[i].seek_ts = seek_ts;
+         }
+ 
+         if (reader->async_callback)

@@ -45,7 +45,7 @@ En el Wine del host, `RenderFile` tuvo éxito con el mismo video, el video se de
 
 Evidencia: `reports/wine-hardware-w303/physical/20261117T171642Z/` (local, no está en Git).
 
-- El primer arranque de 04.15 todavía se caía. La consola fusiona las claves nuevas del `system.reg` de la build en el prefijo solo una vez por ID de build (marcador `/data/orbisdesk/w303/system-reg-merged.txt`). Esa fusión ya se había hecho para W303 con una versión anterior, así que el registro del separador no estaba. Tras borrar ese marcador, el siguiente arranque fusionó 110 claves (`system_reg_merge … added=110 … rc=0x00000000`).
+- El primer arranque de 04.15 todavía se caía. La consola fusiona las claves nuevas del `system.reg` de la build en el prefijo solo una vez por ID de build (marcador `/data/orbisdesk/w303/system-reg-merged.txt`). Esa fusión ya se había hecho para W303 con una versión anterior, así que el registro del separador no estaba. Tras borrar ese marcador, el siguiente arranque fusionó 110 claves (`system_reg_merge … added=110 … rc=0x00000000`). Las versiones posteriores nombran el marcador por versión de la app (`system-reg-merged-<versión>.txt`), así que cada versión nueva fusiona sus claves sin borrar nada.
 - En ese arranque:
   - `PWAVI open size=103433e streams=2 indexed=1`: se analizaron los dos flujos, video `BLZ0` y audio MP3 (etiqueta de formato `0x55`).
   - Los dos flujos entregaron muestras (`first_sample hr=0`). La introducción se reprodujo con imagen y sonido hasta que se detuvo: 2137 muestras de video y 1723 de audio, unos 89 s de los 135 s del video. La ventana del video se presentó a unos 24 fotogramas por segundo, la velocidad del video.

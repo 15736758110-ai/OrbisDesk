@@ -27,6 +27,7 @@ code = r'''
 #include "steam_ui.h"
 #include "steam_bp.h"
 #include "pw_steamstub_profile.h"
+#include "steam_known_games.h"
 namespace fs=std::filesystem;
 static std::string game_root;
 static std::string failure;
@@ -49,7 +50,7 @@ static bool WriteText(const std::string& p,const std::string& s,int) {
 }
 namespace orbisdesk {
 struct Check {bool present=true,pe=true,steamstub=true;std::string arch="x86";};
-struct InstalledRecord {bool steamstub=true,steam_api=true;int format=2;std::vector<std::string> steam_api_paths={"steam_api.dll"};
+struct InstalledRecord {uint32_t app=0;bool steamstub=true,steam_api=true;int format=2;std::vector<std::string> steam_api_paths={"steam_api.dll"};
  std::vector<Check> checks={{}};std::vector<int> launches;std::string language="english",arch="x86";};
 struct LaunchEntry {bool ok=true;size_t index=0;std::string image,directory,arguments,skipped;bool chosen=false,chosen_missing=false;};
 struct InstallResult {bool ok;std::vector<int> launches;std::vector<Check> checks;};
@@ -95,10 +96,19 @@ extern "C" int steam_ui_show(const char*,const char*){return 0;}
 static bool RefreshLaunchPlan(uint32_t){++refreshed;return true;}
 static bool CloudRouted(uint32_t){return false;}  // steam_bigpicture_state.inc.cpp: no Steam Cloud game here
 static void RemoveLegacySteamDll(const std::string&){}  // the Online steam.dll copy (ProvideLegacySteamDll) has its own check
+#define WARN_LINE "\x03"  // steam_client.cpp
+static std::string valve_folder;  // steam_bigpicture.inc.cpp kValveClientFolder
+#define kValveClientFolder valve_folder.c_str()
+static std::string Upper(std::string s){for(auto& c:s)c=static_cast<char>(toupper(static_cast<unsigned char>(c)));return s;}
+namespace orbisdesk {
+static InstalledRecord installed_record;  // what the install just wrote (SteamStubInstallLines reads it)
+static bool record_readable=true;
+static bool ReadInstallRecord(const std::string&,InstalledRecord* r){if(!record_readable)return false;*r=installed_record;return true;}
+}
 ''' + part('struct ColdClientState {','// a second launcher') + part('bool ColdClientFilesReady(',"// The loader's ini")
 code += part("// The loader's ini",'// ---- each installed game')
 code += part('struct LaunchPlan {','bool RefreshLaunchPlan(')
-code += part('enum class NonSteamSeedRoute {','bool PlayGame(')
+code += part('enum class NonSteamSeedRoute {','#include "steam_layouts.inc.cpp"')
 code += part('enum LaunchMode {','bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);')
 code += part('std::string LaunchModeText(', '// Triangle on an installed')
 code += 'bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record, int selected);\n'  # 05.84
@@ -202,6 +212,39 @@ int main(int argc,char** argv){
   pad={STEAM_UI_UP,STEAM_UI_CROSS};assert(LaunchModeMenu(game,page,api)&&CurrentLaunchMode(fresh)==kModeDirect);
   assert(!fs::exists(kLaunchPlanDir+"/19680.next"));  /* 05.87: Triangle's choice drops the overlay's older one */
   assert(UserChoseLaunchMode(fresh)&&DefaultLaunchMode(fresh,api)==-1);  /* Direct chosen by hand stays */
+  game_root=kept;}
+ {/* a known game (steam_known_games.h, Skyrim SE): its mode is recommended and goes in, from any unchosen mode */
+  std::string fresh=std::string(argv[1])+"/known";fs::create_directories(fresh);std::string kept=game_root;game_root=fresh;
+  orbisdesk::InstalledRecord skyrim;skyrim.app=489830;skyrim.steamstub=false;for(auto& check:skyrim.checks)check.steamstub=false;
+  assert(RecommendedLaunchMode(skyrim)==kModeOnline&&DefaultLaunchMode(fresh,skyrim)==kModeOnline);
+  assert(ApplyLaunchMode(game,skyrim,kModeApi)&&CurrentLaunchMode(fresh)==kModeApi);
+  assert(!UserChoseLaunchMode(fresh)||DefaultLaunchMode(fresh,skyrim)==-1);
+  if(!UserChoseLaunchMode(fresh))assert(DefaultLaunchMode(fresh,skyrim)==kModeOnline);
+  assert(ApplyLaunchMode(game,skyrim,kModeOnline)&&CurrentLaunchMode(fresh)==kModeOnline&&DefaultLaunchMode(fresh,skyrim)==-1);
+  orbisdesk::InstalledRecord other=skyrim;other.app=12345;assert(RecommendedLaunchMode(other)==kModeApi);
+  game_root=kept;}
+ {/* PR 295: SteamStub found by the install. Nobody chose a mode: Online goes in; a mode chosen before stays */
+  const auto has=[](const std::string& s,const char* x){return s.find(x)!=std::string::npos;};
+  std::string fresh=std::string(argv[1])+"/stub";fs::create_directories(fresh);std::string kept=game_root;game_root=fresh;
+  valve_folder=std::string(argv[1])+"/valve";
+  orbisdesk::installed_record=orbisdesk::InstalledRecord{};orbisdesk::emulated=false;
+  std::string page=SteamStubInstallLines(game,fresh);
+  assert(has(page,"STEAMSTUB DRM")&&has(page,"LAUNCH MODE SET TO VALVE STEAM (ONLINE)")&&CurrentLaunchMode(fresh)==kModeOnline);
+  assert(has(page,"VALVE'S STEAM CLIENT IS NOT ON THE CONSOLE YET"));
+  page=SteamStubInstallLines(game,fresh);  /* a verify later: Online stays, nothing set again */
+  assert(has(page,"LAUNCH MODE: VALVE STEAM (ONLINE). PLAY STARTS IT.")&&!has(page,"SET TO"));
+  /* chosen by hand before: kept, with how to change it */
+  assert(ApplyLaunchMode(game,orbisdesk::installed_record,kModeDirect)&&UserChoseLaunchMode(fresh));
+  page=SteamStubInstallLines(game,fresh);
+  assert(has(page,"YOUR CHOICE, KEPT")&&has(page,"CANNOT START THIS GAME")&&CurrentLaunchMode(fresh)==kModeDirect);
+  fs::remove(fresh+"/"+kLaunchModeFile);fs::create_directories(valve_folder);  /* client there: no client line */
+  std::ofstream(valve_folder+"/steamclient64.dll")<<"x";std::ofstream(valve_folder+"/steamclient.dll")<<"x";
+  page=SteamStubInstallLines(game,fresh);
+  assert(has(page,"SET TO VALVE STEAM (ONLINE)")&&!has(page,"NOT ON THE CONSOLE"));
+  fs::remove(fresh+"/"+kLaunchModeFile);orbisdesk::record_readable=false;  /* no record: nothing changed */
+  page=SteamStubInstallLines(game,fresh);
+  assert(has(page,"WAS NOT CHANGED")&&CurrentLaunchMode(fresh)==kModeDirect);
+  orbisdesk::record_readable=true;
   game_root=kept;}
  assert(!fs::exists(std::string(argv[1])+"/two/game.exe"+PW_STEAMSTUB_SUFFIX));
  puts("PASS actual launch modes: old ColdClient unchanged, Online Steam mode and its online launch plan, protected DLL restore failure, opt-in, Play and plan, disable, failures/rollback, missing payload, EXE unchanged");

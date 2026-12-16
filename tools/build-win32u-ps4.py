@@ -2663,6 +2663,51 @@ revise('dlls/win32u/sysparams.c','''    static SIZE default_sizes[] =
         { 320,  240}, { 400,  300}, { 512,  384}, { 640,  480}, { 800,  600}, {1024,  768}, {1152,  864}, {1280,  720},
         {1280,  960}, {1280, 1024}, {1366,  768}, {1600,  900}, {1920, 1080},
     };''','The display mode sizes offered (W265).')
+# RESOLUCION (overlay; 06.39 run-0045: 960x540 refused, DISP_CHANGE_BADMODE): 960x540 is accepted, set as the
+# 1280x720 mode at that size, without being offered. 06.40 offered it, and the list is sorted by size: every larger
+# mode moved one place, and GTA IV, which keeps its mode by place, started at 1152x864 instead of 1280x720 (06.42
+# run-0054). The list stays W265's.
+revise('dlls/win32u/sysparams.c','''    if ((source_mode = find_display_mode( source->modes, full_mode )) && source_mode != full_mode)
+    {
+        POINTL position = full_mode->dmPosition;
+        *full_mode = *source_mode;
+        full_mode->dmFields |= DM_POSITION;
+        full_mode->dmPosition = position;
+    }
+
+    return source_mode != NULL;
+}''','''    source_mode = find_display_mode( source->modes, full_mode );
+#ifdef __ORBIS__
+    if (!source_mode && full_mode->dmPelsWidth == 960 && full_mode->dmPelsHeight == 540)
+    {
+        /* OrbisDesk RESOLUCION: 960x540, not in the list (games that keep a mode by its place keep their mode) */
+        DEVMODEW wide = *full_mode;
+        const DEVMODEW *base;
+
+        wide.dmPelsWidth = 1280;
+        wide.dmPelsHeight = 720;
+        if ((base = find_display_mode( source->modes, &wide )))
+        {
+            POINTL position = full_mode->dmPosition;
+            *full_mode = *base;
+            full_mode->dmPelsWidth = 960;
+            full_mode->dmPelsHeight = 540;
+            full_mode->dmFields |= DM_POSITION;
+            full_mode->dmPosition = position;
+            return TRUE;
+        }
+    }
+#endif
+    if (source_mode && source_mode != full_mode)
+    {
+        POINTL position = full_mode->dmPosition;
+        *full_mode = *source_mode;
+        full_mode->dmFields |= DM_POSITION;
+        full_mode->dmPosition = position;
+    }
+
+    return source_mode != NULL;
+}''','RESOLUCION sets 960x540 without offering it in the mode list.')
 revise('dlls/win32u/sysparams.c','''static DEVMODEW *get_virtual_modes( const DEVMODEW *initial, const DEVMODEW *maximum,
                                     const DEVMODEW *host_modes, UINT host_modes_count, UINT32 *modes_count )
 {
@@ -3703,6 +3748,50 @@ revise('dlls/win32u/ps5drv.c','''                if (image.left <= window->clien
                     image.right >= window->client.right && image.bottom >= window->client.bottom)
                     SetRectEmpty( &image );  /* it fills its window: no bars */''',
        'A window kept at the desktop size under a larger mode has its image as the view (home tiles, 05.30).')
+# 06.28 (run-0314, NFSMW from its tile with its settings reset: FirstTime=1, g_RacingResolution=0): the game set
+# 640x480, smaller than the desktop. Without explorer Wine emulates it as it does 1280x960 (05.30): the monitor rect
+# takes the mode, the window covers the screen, and its client is already Wine's pillarbox, (160,0)-(1120,720). W248
+# finds the window (it covers the 640x480 monitor rect) and makes the mode the view; the image fills its client, so
+# the block above took it as "no bars" and drew the (160,0)-(1120,720) layer inside a 640x480 view, scaled twice:
+# shifted right, cut at the right and bottom, and ESTIRAR could not help. From explorer (PLAY, Big Picture) the
+# window is at the mode, D.6 takes it, and this block is skipped. A client that Wine centred inside the screen with
+# bars around it (the same margin on both sides) while a mode other than the desktop's is set is that emulated mode,
+# whichever rule found the window, smaller or larger: its image is the view, as for desktop_full. A window's own
+# frame (a caption, a border) is not centred, so a framed window keeps its client as before.
+revise('dlls/win32u/ps5drv.c','''                const struct ps5_window *window = &windows[full];
+
+                image = window->vk_rect;
+''','''                const struct ps5_window *window = &windows[full];
+                extern UINT pw_mode_set_width, pw_mode_set_height;
+                BOOL scaled_mode;
+
+                image = window->vk_rect;
+                /* 06.28: a client Wine centred inside the screen under a mode other than the desktop's */
+                scaled_mode = pw_mode_set_width && pw_mode_set_height &&
+                    (pw_mode_set_width != screen_width || pw_mode_set_height != screen_height) &&
+                    window->client.left >= 0 && window->client.top >= 0 &&
+                    window->client.left + window->client.right == (INT)screen_width &&
+                    window->client.top + window->client.bottom == (INT)screen_height &&
+                    (window->client.left > 0 || window->client.top > 0);
+''','A client Wine centred inside the screen under another mode has its image as the view (home tiles, 06.28).')
+revise('dlls/win32u/ps5drv.c','''                if (!desktop_full &&  /* 05.30: Wine's scaled mode puts the bars outside the client */
+                    image.left <= window->client.left && image.top <= window->client.top &&''','''                if (scaled_mode)
+                {
+                    static HWND scaled_logged;
+
+                    if (scaled_logged != window->hwnd)
+                    {
+                        scaled_logged = window->hwnd;
+                        fprintf( stderr, "PWSINK fullscreen scaled_mode hwnd=%p mode=%ux%u image=%ux%u client=%d,%d-%d,%d "
+                                 "at=%d,%d-%d,%d\\n", window->hwnd, pw_mode_set_width, pw_mode_set_height,
+                                 window->vk_width, window->vk_height, (int)window->client.left,
+                                 (int)window->client.top, (int)window->client.right, (int)window->client.bottom,
+                                 (int)image.left, (int)image.top, (int)image.right, (int)image.bottom );
+                    }
+                }
+                if (!desktop_full && !scaled_mode &&  /* 05.30: Wine's scaled mode puts the bars outside the client */
+                    image.left <= window->client.left && image.top <= window->client.top &&''',
+       'A client Wine centred inside the screen under another mode has its image as the view (home tiles, 06.28).')
 # 04.19 (SeaMonkey on OpenGL through Zink: a blue area over its title bar, run-0219 has no line that places it): the
 # first frame of each swapchain in a window logs where its image goes, and the next two stacks are listed.
 revise('dlls/win32u/ps5drv.c','''        window->vk_rect = fit_image( child || IsRectEmpty( &window->client ) ? client : &window->client, width, height );
@@ -3987,6 +4076,83 @@ manifest['pixel_sources']={name:sha(ROOT/name) for name in
     ('tools/wine_present_pixels.py','platform/ps4/pw_present_pixels.h','tools/build-win32u-ps4.py')}
 manifest['revisions'].append({'path':'dlls/win32u/vulkan.c + ps5drv.c',
     'why':'04.60: packed 16-bit images become persistent per-window BGRA layers; validated pitch and safe GDI fallback.'})
+# 06.44 (NFS MW ended from Big Picture and the title went with it, no signal: 06.39 run-0045 to 06.43 run-0056; Prince
+# of Persia the same in 04.63 run-0010). The game hid its window, whose last Vulkan image stayed a layer (W305 kept=1);
+# DestroyWindow presented no new stack, as the window was not shown, and the swapchain's forget found no window
+# (cleared=0) and presented none either. The sink's stack kept the freed image (the trace showed no frame after the exit) and
+# drew it when Big Picture came back over the desktop: the GPU read freed memory. Both now present a new stack.
+revise('dlls/win32u/ps5drv.c','''        RECT old_visible = window->visible;
+        BOOL was_shown = window->shown;
+        UINT index = window - windows;
+
+        if (window->vk_pixels)  /* W256: its Vulkan image goes with the window */''','''        RECT old_visible = window->visible;
+        BOOL was_shown = window->shown;
+        UINT index = window - windows;
+        BOOL had_image = window->vk_pixels || window->vk_converted.pixels;  /* 06.44: may still be a layer */
+
+        if (window->vk_pixels)  /* W256: its Vulkan image goes with the window */''','A hidden window with a Vulkan image presents a new stack when destroyed (06.44).')
+revise('dlls/win32u/ps5drv.c','''        window_count--;
+        if (was_shown)
+        {
+            compose_rect( &old_visible );
+            present_screen();
+        }
+    }
+    screen_lock_leave();
+}''','''        window_count--;
+        if (was_shown)
+        {
+            compose_rect( &old_visible );
+            present_screen();
+        }
+        else if (had_image) present_screen();  /* 06.44: its image leaves the sink's stack before it is freed */
+    }
+    screen_lock_leave();
+}''','A hidden window with a Vulkan image presents a new stack when destroyed (06.44).')
+# 06.45 (GTA IV in exclusive mode, 06.42 run-0054 at 1152x864 and 06.44 run-0058 at 800x600): a relaunched title
+# (WINE_PS5_FIT, W155) never took W248's full screen: its view was the area its windows cover, the desktop's 1280x720,
+# so the wallpaper showed around the game's centred 4:3 picture and the desktop's pointer stayed. While a game has a
+# display mode other than the desktop's set, the title is composed as the desktop's guests are (W248, D.6, 05.30, 06.28:
+# the game's image alone, black around, the pointer its own); at the desktop's mode W155 is as before.
+revise('dlls/win32u/ps5drv.c','''        static int fit = -1;''','''        static int fit_title = -1;  /* W155: WINE_PS5_FIT */
+        int fit;''','A relaunched title at a game mode is full screen as a guest is (06.45).')
+revise('dlls/win32u/ps5drv.c','''        if (fit < 0) fit = getenv( "WINE_PS5_FIT" ) != NULL;''','''        if (fit_title < 0) fit_title = getenv( "WINE_PS5_FIT" ) != NULL;
+        fit = fit_title && !(pw_mode_set_width && pw_mode_set_height &&
+                             (pw_mode_set_width != screen_width || pw_mode_set_height != screen_height));  /* 06.45 */
+        if (fit_title)
+        {
+            static int traced_fit = -1;
+
+            if (fit != traced_fit)
+            {
+                traced_fit = fit;
+                fprintf( stderr, "PWSINK fit=%d mode %ux%u of %ux%u\\n", fit, pw_mode_set_width, pw_mode_set_height,
+                         screen_width, screen_height );
+            }
+        }''','A relaunched title at a game mode is full screen as a guest is (06.45).')
+# 06.49 (06.48 run-0090/0091: Skyrim at 960x540 ended by the overlay's Salir and Prince of Persia's 800x600 were not set
+# back; kernelbase's W248 restore read ENUM_CURRENT_SETTINGS as 1280x720): ps5drv reports one mode, the screen's, so a
+# display cache refresh after a game's mode change makes win32u's current mode the screen's again while the game's mode
+# holds. A private index, never a program's, answers the mode last set (PoP D.6's pw_mode_set_*), for kernelbase only.
+revise('dlls/win32u/sysparams.c','''    if (index == ENUM_REGISTRY_SETTINGS) ret = source_get_registry_settings( source, devmode );''','''    if (index == 0x504d5354 /* "PMST", OrbisDesk 06.49: the mode last set, kernelbase's W248 restore */)
+    {
+        extern UINT pw_mode_set_width, pw_mode_set_height;
+
+        source_release( source );
+        if (!pw_mode_set_width || !pw_mode_set_height) return FALSE;
+        devmode->dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+        devmode->dmPelsWidth = pw_mode_set_width;
+        devmode->dmPelsHeight = pw_mode_set_height;
+        return TRUE;
+    }
+    if (index == ENUM_REGISTRY_SETTINGS) ret = source_get_registry_settings( source, devmode );''','The mode last set, on a private index for the W248 restore (06.49).')
+revise('dlls/win32u/ps5drv.c','''        if (cleared) present_screen();
+    }
+    screen_lock_leave();
+}''','''        present_screen();  /* 06.44: also with no window left (cleared=0): the stack shown may still hold the image */
+    }
+    screen_lock_leave();
+}''','A forgotten swapchain always presents a new stack (06.44).')
 
 target=overlay/'dlls/win32u/freetype.c'
 target.write_text(target.read_text().replace('dlclose(ft_handle);','/* Static FreeType: no dynamic library handle to close. */'))
@@ -4009,6 +4175,159 @@ static BOOL ps5_GetCursorPos''','''    return processed != 0 || woken;
 }
 
 static BOOL ps5_GetCursorPos''','05.18: a drained wake socket re-arms the queue fd')
+# 06.26 (Prince of Persia from Big Picture, runs 278-305: OrbisDesk ended on the first pad input during the logos). In
+# Big Picture no Explorer window is ever active, so between the game's dialog and its main window's activation the
+# foreground is empty. Each thread that pulls input then called NtUserSetForegroundWindow: Explorer's desktop thread
+# and its tray thread, at once, for the 32-bit guest's window. Both deactivated their own thread
+# (set_active_window( 0 ) under the driver's event pull) and queued an activation to the game's thread, which was still
+# busy with its logos, so the foreground read empty again and the next input repeated it. Now one thread at a time
+# makes the window foreground, and the same window again only after a second; meanwhile the input goes to the window
+# as before. (The title itself died in the activation, not in its repetition: see 06.27 below.)
+revise('dlls/win32u/ps5drv.c','''static BOOL ps5_ProcessEvents( DWORD mask )''','''/* 06.26: one thread at a time gives the newest window the foreground, the same window again after a second */
+static LONG auto_foreground_owner;
+static HWND auto_foreground_hwnd;
+static DWORD auto_foreground_tick;
+
+static BOOL auto_foreground_claim( HWND hwnd )
+{
+    DWORD tid = GetCurrentThreadId(), now = NtGetTickCount();
+
+    if (InterlockedCompareExchange( &auto_foreground_owner, (LONG)tid, 0 )) return FALSE;
+    if (hwnd == auto_foreground_hwnd && now - auto_foreground_tick < 1000)
+    {
+        InterlockedExchange( &auto_foreground_owner, 0 );
+        return FALSE;
+    }
+    auto_foreground_hwnd = hwnd;
+    auto_foreground_tick = now;
+    return TRUE;
+}
+
+static void auto_foreground_release(void)
+{
+    InterlockedCompareExchange( &auto_foreground_owner, 0, (LONG)GetCurrentThreadId() );
+}
+
+static BOOL ps5_ProcessEvents( DWORD mask )''','06.26: one input thread at a time sets the foreground.')
+revise('dlls/win32u/ps5drv.c','''    if (!hwnd && (hwnd = last_shown_window()))
+    {''','''    if (!hwnd && (hwnd = last_shown_window()) && auto_foreground_claim( hwnd ))
+    {''','06.26: one input thread at a time sets the foreground.')
+revise('dlls/win32u/ps5drv.c','''    if (input_fd)
+    {
+        /* drain the wake pipe first''','''    auto_foreground_release();  /* 06.26: no-op unless this thread claimed it above */
+    if (input_fd)
+    {
+        /* drain the wake pipe first''','06.26: one input thread at a time sets the foreground.')
+# 06.27 (Prince of Persia from Big Picture, run 307: with 06.26 a single activation by the desktop thread still ended
+# OrbisDesk, so it was not the two threads at once). NtUserSetForegroundWindow for another thread's window first
+# deactivates the calling thread (set_active_window( 0 ): the CBT hook, WM_NCACTIVATE, WM_ACTIVATE and WM_ACTIVATEAPP
+# to its own windows, then its focus), and here that ran nested inside the driver's event pull, under the thread's own
+# message wait; the desktop thread never came back from it. When the game's own thread takes the foreground, as on
+# the desktop, that deactivation reaches Explorer later as a message, outside any pull. The pull now does the same:
+# the server gives the other thread's window the foreground and that thread activates it from its own queue. The
+# foreground is empty whenever this runs, so no window of this thread is foreground to deactivate.
+revise('dlls/win32u/ps5drv.c','''static void auto_foreground_release(void)''','''/* 06.27: another thread's window takes the foreground without activating anything inside this event pull */
+static void auto_foreground_set( HWND hwnd )
+{
+    BOOL ok, notify = FALSE;
+
+    if (get_window_thread( hwnd, NULL ) == GetCurrentThreadId())
+    {
+        NtUserSetForegroundWindow( hwnd );
+        return;
+    }
+    SERVER_START_REQ( set_foreground_window )
+    {
+        req->handle = wine_server_user_handle( hwnd );
+        req->internal = FALSE;
+        if ((ok = !wine_server_call( req ))) notify = reply->send_msg_new;
+    }
+    SERVER_END_REQ;
+    if (ok && notify)
+        NtUserMessageCall( hwnd, WM_WINE_SETACTIVEWINDOW, (WPARAM)hwnd, 0, 0, NtUserSendNotifyMessage, FALSE );
+}
+
+static void auto_foreground_release(void)''','06.27: the input pull leaves activation to the window thread.')
+revise('dlls/win32u/ps5drv.c','''        NtUserSetForegroundWindow( hwnd );
+    }
+    auto_foreground_release();''','''        auto_foreground_set( hwnd );
+    }
+    auto_foreground_release();''','06.27: the input pull leaves activation to the window thread.')
+# 06.29 (hardware, 06.27 runs 0312-0313: Prince of Persia from its tile). The separate process's window was drawn over
+# everything, always (native/pop_loader_spawn.h pw_hw_separate_draw), so its launcher's box sat over the running game,
+# and took the pointer there, while the keys went to the game. With the separate process on the title's own desktop
+# (native/pop_wine_child.c, 06.29), the box follows the foreground, as a window does on Windows:
+# - a new window of the separate process comes to the front once, as a program started by the one in front does
+#   (06.27's path: the server makes it foreground and its own thread, in its own process, activates it);
+# - where another process's window that has since become the foreground covers it (a game that took the foreground
+#   from it), it is not drawn and does not take the pointer; elsewhere it is. The foreground it replaced leaves it
+#   whole, as before 06.29: if the separate process could not be activated, its box stays on top, as it always was.
+# The check runs only when the foreground changes and while a separate window is shown; the title's own windows,
+# and every launch without a separate process, see no change.
+revise('dlls/win32u/ps5drv.c','''    auto_foreground_release();  /* 06.26: no-op unless this thread claimed it above */''',
+'''    auto_foreground_release();  /* 06.26: no-op unless this thread claimed it above */
+    separate_follow_foreground( hwnd );  /* 06.29 */''','06.29: the separate window follows the foreground.')
+revise('dlls/win32u/ps5drv.c','''static BOOL ps5_ProcessEvents( DWORD mask )''','''/* 06.29: the separate process's shown window, or 0, and whether it is drawn in front (native/pop_loader_spawn.h);
+ * weak defaults for links without the title (the separate process's own win32u, the diagnostic boot ELF) */
+unsigned long long pw_hw_separate_handle( void ) __attribute__((weak, visibility("default")));
+unsigned long long pw_hw_separate_handle( void ) { return 0; }
+void pw_hw_separate_cover( int covered, int left, int top, int right, int bottom ) __attribute__((weak, visibility("default")));
+void pw_hw_separate_cover( int covered, int left, int top, int right, int bottom )
+{ (void)covered; (void)left; (void)top; (void)right; (void)bottom; }
+
+static BOOL is_fronted( const HWND *fronted, HWND hwnd )
+{
+    UINT i;
+
+    for (i = 0; i < 8; i++) if (fronted[i] == hwnd) return TRUE;
+    return FALSE;
+}
+
+/* 06.29: the separate window comes to the front once, and is drawn in front except where another process's window
+ * that has taken the foreground since covers it. One input thread at a time (06.26's owner). */
+static void separate_follow_foreground( HWND foreground )
+{
+    static HWND seen, before, evaluated, fronted[8];  /* fronted: the windows already brought to the front once */
+    static UINT fronted_next;
+    HWND separate = (HWND)(ULONG_PTR)pw_hw_separate_handle();
+    DWORD separate_pid = 0, foreground_pid = 0;
+    RECT a, b, both = {0};
+    BOOL covered = FALSE;
+
+    if (!separate && !seen) return;
+    if (InterlockedCompareExchange( &auto_foreground_owner, (LONG)GetCurrentThreadId(), 0 )) return;
+    if (!separate) seen = 0;
+    else if (separate != seen && !is_fronted( fronted, separate ))
+    {
+        /* a new window: to the front; the foreground it replaces leaves it whole */
+        seen = separate;
+        fronted[fronted_next++ % ARRAY_SIZE(fronted)] = separate;
+        before = evaluated = foreground;
+        pw_hw_separate_cover( 0, 0, 0, 0, 0 );
+        if (foreground != separate) auto_foreground_set( separate );
+        fprintf( stderr, "PWSEP front hwnd=%p foreground=%p tid=%04x\\n", separate, foreground, (UINT)GetCurrentThreadId() );
+    }
+    else if (separate != seen || foreground != evaluated)
+    {
+        /* the foreground changed, or a window of it shown before is its top window again: covered as it says */
+        seen = separate;
+        evaluated = foreground;
+        if (foreground && foreground != separate && foreground != before && foreground != get_desktop_window())
+        {
+            get_window_thread( separate, &separate_pid );
+            get_window_thread( foreground, &foreground_pid );
+            if (foreground_pid != separate_pid && get_window_rect( separate, &a, get_thread_dpi() ) &&
+                get_window_rect( foreground, &b, get_thread_dpi() ) && intersect_rect( &both, &a, &b ))
+                covered = TRUE;
+        }
+        pw_hw_separate_cover( covered, both.left, both.top, both.right, both.bottom );
+        fprintf( stderr, "PWSEP covered=%d hwnd=%p foreground=%p rect=%d,%d-%d,%d\\n", covered, separate, foreground,
+                 (int)both.left, (int)both.top, (int)both.right, (int)both.bottom );
+    }
+    InterlockedCompareExchange( &auto_foreground_owner, 0, (LONG)GetCurrentThreadId() );
+}
+
+static BOOL ps5_ProcessEvents( DWORD mask )''','06.29: the separate window follows the foreground.')
 makefile=(UNIX/'Makefile').read_text().splitlines()
 def recipe(target):
     index=next((i for i,line in enumerate(makefile) if line.startswith(target+': ') and i+1<len(makefile)
