@@ -880,7 +880,7 @@ revise('wined3d_main.c','''        case DLL_THREAD_DETACH:
 # W257 (W256: SuperMarioKart loaded libMangoHud but its instance never went through it): vkGetInstanceProcAddr from
 # the Vulkan loader first, as DXVK since W247, so implicit layers (MangoHud) apply; winevulkan.dll if it fails.
 # W258 put winevulkan.dll first; W287 the loader again, whose i386 build makes no DXGI factory
-# (tools/vk-h0/build-vulkan-loader-i386.sh).
+# (tools/vk-h0/build-vulkan-loader-i386.sh). The loader by its full system path, not a game's own copy (Black Mesa).
 revise('adapter_vk.c','''    if (!(vk_info->vulkan_lib = LoadLibraryA("winevulkan.dll"))
             && !(vk_info->vulkan_lib = LoadLibraryA("vulkan-1.dll")))
     {
@@ -897,9 +897,18 @@ revise('adapter_vk.c','''    if (!(vk_info->vulkan_lib = LoadLibraryA("winevulka
 
     return TRUE;''','''    /* OrbisDesk W287: the Vulkan loader first again, so MangoHud's implicit layer sits in this instance (W258 put
      * winevulkan.dll first: the loader's DXGI factory created Wine's dxgi, a wined3d adapter, the loader again). The
-     * i386 loader makes no DXGI factory now (tools/vk-h0/build-vulkan-loader-i386.sh) */
-    static const char *const names[] = {"vulkan-1.dll", "winevulkan.dll"};
-    unsigned int i;
+     * i386 loader makes no DXGI factory now (tools/vk-h0/build-vulkan-loader-i386.sh).
+     * The loader is named by its full path in the system folder (syswow64 for a 32-bit program): Black Mesa's bin
+     * holds the stock Khronos loader, whose DXGI factory went round the same loop until the stack overflowed. */
+    char loader[MAX_PATH];
+    const char *names[] = {loader, "winevulkan.dll"};
+    unsigned int i, len;
+
+    len = GetSystemDirectoryA(loader, MAX_PATH - 14);
+    if (!len || len >= MAX_PATH - 14)
+        names[0] = "winevulkan.dll";
+    else
+        strcpy(loader + len, "\\\\vulkan-1.dll");
 
     for (i = 0; i < ARRAY_SIZE(names); ++i)
     {
