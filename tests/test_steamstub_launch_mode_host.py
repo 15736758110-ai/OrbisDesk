@@ -108,7 +108,7 @@ static bool ReadInstallRecord(const std::string&,InstalledRecord* r){if(!record_
 ''' + part('struct ColdClientState {','// a second launcher') + part('bool ColdClientFilesReady(',"// The loader's ini")
 code += part("// The loader's ini",'// ---- each installed game')
 code += part('struct LaunchPlan {','bool RefreshLaunchPlan(')
-code += part('enum class NonSteamSeedRoute {','bool PlayGame(')
+code += part('enum class NonSteamSeedRoute {','#include "steam_layouts.inc.cpp"')
 code += part('enum LaunchMode {','bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);')
 code += part('std::string LaunchModeText(', '// Triangle on an installed')
 code += 'bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record, int selected);\n'  # 05.84

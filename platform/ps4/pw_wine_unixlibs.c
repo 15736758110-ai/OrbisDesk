@@ -55,6 +55,16 @@ __attribute__((weak)) void pw_wine_set_rumble(unsigned int left,unsigned int rig
 {
     (void)left;(void)right;
 }
+/* issue 283: xinput's controllers 0-3 (native/hw_pad.c) */
+__attribute__((weak)) int pw_wine_pad_index(unsigned int index,void *state)
+{
+    (void)index;(void)state;
+    return 0;
+}
+__attribute__((weak)) void pw_wine_set_rumble_index(unsigned int index,unsigned int left,unsigned int right)
+{
+    (void)index;(void)left;(void)right;
+}
 /* W213: guest key profiles (native/hw_pad.c); no pad, no profile */
 __attribute__((weak)) void pw_wine_pad_profile(const char *exe,int load)
 {

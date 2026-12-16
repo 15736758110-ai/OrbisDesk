@@ -16,6 +16,21 @@
       "url": "https://github.com/doitsujin/dxvk/releases/download/v2.7.1/dxvk-2.7.1.tar.gz",
       "sha256": "d85ce7c79f57ecd765aaa1b9e7007cb875e6fde9f6d331df799bce73d513ce87"
     },
+    "dxvk-alternate": {
+      "path": ".deps/downloads/dxvk-3.1.1/dxvk-3.1.1.tar.gz",
+      "url": "https://github.com/doitsujin/dxvk/releases/download/v3.1.1/dxvk-3.1.1.tar.gz",
+      "sha256": "40565b4a724aadc4433fa4e010b4b23916d9b1f1baeee64e17186db94f54e608"
+    },
+    "dxvk-async-2.7.1": {
+      "path": ".deps/downloads/dxvk-gplasync/dxvk-gplasync-v2.7.1-1.tar.gz",
+      "url": "https://gitlab.com/api/v4/projects/Ph42oN%2Fdxvk-gplasync/repository/files/releases%2Fdxvk-gplasync-v2.7.1-1.tar.gz/raw?ref=159ee8ef743d18769dfea284ea95393aca6b8421",
+      "sha256": "590050b88be7b156cf641abe762e1ad47ebbe828f7f0edb2970aa4716ee3af6d"
+    },
+    "dxvk-async-3.1.1": {
+      "path": ".deps/downloads/dxvk-gplasync/dxvk-gplasync-v3.1.1-1.tar.gz",
+      "url": "https://gitlab.com/api/v4/projects/Ph42oN%2Fdxvk-gplasync/repository/files/releases%2Fdxvk-gplasync-v3.1.1-1.tar.gz/raw?ref=04e50ed2c4dee43e64d30119b2c5b26a23e2b6a4",
+      "sha256": "11b888a49e9f8724a950d19bfef2f5866f91f86a9fb1b31ce0160411271af115"
+    },
     "vkd3d-proton": {
       "path": ".deps/downloads/vkd3d-proton-3.1/vkd3d-proton-3.1.tar.zst",
       "url": "https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.1/vkd3d-proton-3.1.tar.zst",
@@ -150,6 +165,11 @@
       "path": ".deps/downloads/generaluser-gs-2.0.3/LICENSE.txt",
       "url": "https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/684543d5e5efaef08d02be50dcda8d552478fa60/documentation/LICENSE.txt",
       "sha256": "7b32efefdf95ce38a043799f0659853ddc00fbaa14d8c50f0aca16b9b8b405be"
+    },
+    "liberation-fonts": {
+      "path": ".deps/downloads/liberation-fonts-2.1.5/liberation-fonts-ttf-2.1.5.tar.gz",
+      "url": "https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz",
+      "sha256": "7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0"
     }
   }
 }

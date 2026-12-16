@@ -3,6 +3,7 @@
 // tools/generate_interfaces/generate_interfaces.cpp (LGPL-3.0, release-2026_09_27): the same
 // patterns, in the same order, and the same SteamClient017 rule.
 #include "steam_emu.h"
+#include "orbis/orbis_rmdir.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -241,7 +242,7 @@ bool RestoreEmulator(const std::string& root, EmuNoteFn note, std::string* failu
       if (unlink(path.c_str()) && errno != ENOENT) problem("file");
       else ++removed;
     } else if (it->first == "dir") {
-      rmdir(path.c_str());  // only when empty: the game may have put its own files there
+      pw_steam_rmdir(path.c_str());  // only when empty: the game may have put its own files there
     }
   }
   for (const auto& [kind, relative] : marker.entries) {
@@ -457,7 +458,7 @@ std::vector<std::string> Children(const std::string& dir) {
 void RemoveTree(const std::string& path) {
   if (KindOf(path) == Kind::kDir) {
     for (const auto& name : Children(path)) RemoveTree(path + "/" + name);
-    rmdir(path.c_str());
+    pw_steam_rmdir(path.c_str());
   } else {
     unlink(path.c_str());
   }

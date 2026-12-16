@@ -13,7 +13,9 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'.deps/wine/source'
 # issue #143: Quartz's elementary MPEG-audio splitter and l3codecx's mp3dmod fallback (docs/OBLIVION_MP3.md)
 PATCHES=(ROOT/'patches/wine/0005-quartz-mp3-without-gstreamer.patch',
-         ROOT/'patches/wine/0006-msvproc-reject-undersized-video-buffers.patch')
+         ROOT/'patches/wine/0006-msvproc-reject-undersized-video-buffers.patch',
+         ROOT/'patches/wine/0007-mfsrcsnk-preserve-demuxer-sample-time.patch',
+         ROOT/'patches/wine/0008-mfreadwrite-synthesize-missing-sample-time.patch')
 
 def _git(*args,check=False):
     return subprocess.run(['git','-C',str(SOURCE),*args],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,check=check)
@@ -23,6 +25,7 @@ def touched(patch):
     paths=set()
     for line in pathlib.Path(patch).read_text().splitlines():
         if line.startswith('diff --git a/'):paths.add(line.split(' b/',1)[0][len('diff --git a/'):])
+        elif line.startswith('--- a/'):paths.add(line[len('--- a/'):])
     return paths
 
 def state():
