@@ -63,6 +63,7 @@ static int dump_wanted; /* dump the next drawn output buffer (layers have no des
 static int layers_stale;/* a layer was freed since the last stack: wait for the next one */
 extern void *pw_sink_gpu_screen(unsigned width,unsigned height);
 extern int pw_sink_gpu_buffers(int video,unsigned width,unsigned height,uint32_t **pixels,unsigned *pitch);
+extern int pw_sink_gpu_scanout(unsigned buffer);  /* #354: Neo mode, the output-size buffer */
 extern int pw_sink_gpu_draw(unsigned buffer,unsigned stride,int left,int top,int scale_w,int scale_h,int cursor_x,int cursor_y);
 static const void *gpu_screen;
 static unsigned gpu_width,gpu_height;
@@ -1125,6 +1126,13 @@ flip:;
 #endif
 #ifdef PW_SINK_EXTERNAL_INPUT
     ft_poll();  /* stage 1 */
+#endif
+#ifdef PW_SINK_GPU
+    if(gpu) {  /* #354: in Neo mode the shown buffer is the output's size (hw_sink_gpu.c pw_sink_gpu_scanout) */
+        static int scanout_failures;
+        if(pw_sink_gpu_scanout((unsigned)(flips%OUT_BUFFERS)) && scanout_failures++<8)
+            fprintf(stderr,"PWSINK neo_scanout_failed flip=%llu\n",(unsigned long long)flips);
+    }
 #endif
     int rc=sceVideoOutSubmitFlip(handle,(int32_t)(flips%OUT_BUFFERS),FLIP_VSYNC,(int64_t)flips);
     if(rc) fprintf(stderr,"PWBOOT video_out_flip_failed rc=%x\n",rc);

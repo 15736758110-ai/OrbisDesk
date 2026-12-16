@@ -208,11 +208,17 @@ int main(int argc,char **argv){
  assert(wine_known && wine_mode==4 && wine_preset_count==3 && wine_preset==2 && !strcmp(wine_presets[2],"custom"));
  assert(dll_count==2 && !strcmp(dll_rows[0].name,"ddraw") && !dll_rows[0].saved[0] && !strcmp(dll_rows[1].saved,"builtin"));
  {char v[96];lang=LANG_EN;dll_summary(v,sizeof(v),400);assert(!strcmp(v,"CUSTOM"));}  /* nothing native */
- /* SYSTEM: EXECUTION MODE, DLL OVERRIDES, SNAP TO DIALOG BUTTON, SHARE SETTINGS, then LANGUAGE at the foot; EXIT alone. 05.86: STEAM BIG
-  * PICTURE only in STEAM */
+ /* SYSTEM: EXECUTION MODE, DLL OVERRIDES, SNAP TO DIALOG BUTTON, PS4 PRO MODE, SHARE SETTINGS, then LANGUAGE at the foot; EXIT
+  * alone. 05.86: STEAM BIG PICTURE only in STEAM */
  assert(section_items[SEC_SYSTEM][0]==IT_EXECMODE && section_items[SEC_SYSTEM][1]==IT_DLLPRESET);
- assert(section_items[SEC_SYSTEM][2]==IT_SNAP && section_items[SEC_SYSTEM][3]==IT_SHARE && section_items[SEC_SYSTEM][4]==IT_LANG &&
-        section_items[SEC_SYSTEM][5]<0);  /* #215: SNAP TO DIALOG BUTTON */
+ assert(section_items[SEC_SYSTEM][2]==IT_SNAP && section_items[SEC_SYSTEM][3]==IT_NEO && section_items[SEC_SYSTEM][4]==IT_SHARE &&
+        section_items[SEC_SYSTEM][5]==IT_LANG && section_items[SEC_SYSTEM][6]<0);  /* #215, #354 */
+ /* #354: PS4 PRO MODE is locked off until the launcher reports a Pro in Neo mode: X does not change it */
+ assert(pw_neo_pro==-1 && !NEO_USABLE);
+ view=VIEW_PANEL;focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=3;neo_off=0;
+ panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(!neo_off);
+ pw_neo_pro=1;pw_neo_active=1;panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(neo_off);  /* a Pro in Neo mode: off */
+ panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(!neo_off);pw_neo_pro=pw_neo_active=-1;
  assert(section_items[SEC_EXIT][0]==IT_EXIT && section_items[SEC_EXIT][1]<0);
  for(int sec=0;sec<SECTIONS;sec++) for(int i=0;i<SECTION_ITEMS;i++) assert(sec==SEC_STEAM || section_items[sec][i]!=IT_STEAM);
  /* X on DLL OVERRIDES opens its screen and reads the program again */
@@ -446,7 +452,7 @@ int main(int argc,char **argv){
  mkdir(PADMAP_DIR,0777);FILE *keys=fopen(PADMAP_DIR "/MDK.exe.ini","w");fputs("cross = space\n",keys);fclose(keys);
  /* SYSTEM's fifth item opens the screen and asks the registry worker once */
  enum {W=1280,H=720};uint32_t *pixels=calloc(W*H,sizeof(*pixels));struct surface s={pixels,W,W,H};
- focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=3;assert(section_items[SEC_SYSTEM][3]==IT_SHARE);
+ focus=FOCUS_ITEMS;section=SEC_SYSTEM;item=4;assert(section_items[SEC_SYSTEM][4]==IT_SHARE);
  if(argc>1)for(int l=0;l<LANGS;l++){lang=l;for(int i=0;i<W*H;i++)pixels[i]=0xff303640;draw_panel(&s,0,0);ppm(l==LANG_EN?"panel-system-en.ppm":"panel-system-es.ppm",&s);}
  lang=LANG_EN;
  panel_input(ORBIS_PAD_BUTTON_CROSS,0);assert(view==VIEW_SHARE && share_state==SHARE_WAITING);
