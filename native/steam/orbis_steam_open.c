@@ -632,7 +632,7 @@ static void title_launch_reply(DWORD token, const char *what, DWORD value)
     CloseHandle(file);
 }
 
-struct title_launch_wait { HANDLE process; DWORD token; struct pw_launch_env_saved env; };
+struct title_launch_wait { HANDLE process, done; DWORD token; struct pw_launch_env_saved env; };
 
 static DWORD WINAPI title_launch_waiter(void *arg)
 {
@@ -642,6 +642,10 @@ static DWORD WINAPI title_launch_waiter(void *arg)
     pw_launch_env_restore(&wait->env);  /* the request's variables stay while the program runs */
     if (!GetExitCodeProcess(wait->process, &code) || code == STILL_ACTIVE) code = 0;
     title_launch_reply(wait->token, "ended", code);
+    if (wait->done) {
+        SetEvent(wait->done);
+        CloseHandle(wait->done);
+    }
     CloseHandle(wait->process);
     HeapFree(GetProcessHeap(), 0, wait);
     return 0;
@@ -702,11 +706,19 @@ static void serve_title_launch(void)
         return;
     }
     CloseHandle(pi.hThread);
+    /* the program's end event, as Explorer makes it (tools/patch-explorer-open.py): a separate process's
+     * CreateProcess returns it as the program's process handle (native/pop_wine_child_stubs.c). Without it a
+     * launcher started from a tile got no handle and waited for the game's end inside CreateProcess. Created
+     * before the reply that lets that process open it. */
+    WCHAR done_name[64];
+    wsprintfW(done_name, L"Global\\PWTitleLaunch_%lu", token);
+    HANDLE done = CreateEventW(NULL, TRUE, FALSE, done_name);
     title_launch_reply(token, "started", pi.dwProcessId);
     struct title_launch_wait *wait = HeapAlloc(GetProcessHeap(), 0, sizeof(*wait));
     HANDLE thread = NULL;
     if (wait) {
         wait->process = pi.hProcess;
+        wait->done = done;
         wait->token = token;
         wait->env = saved_env;
         thread = CreateThread(NULL, 0, title_launch_waiter, wait, 0, NULL);
@@ -715,6 +727,10 @@ static void serve_title_launch(void)
     else {
         pw_launch_env_restore(&saved_env);
         if (wait) HeapFree(GetProcessHeap(), 0, wait);
+        if (done) {
+            SetEvent(done);  /* nothing waits for the program: its end event says it has ended, as Explorer's */
+            CloseHandle(done);
+        }
         CloseHandle(pi.hProcess);  /* no end reply: the requester's own wait ends it */
     }
 }

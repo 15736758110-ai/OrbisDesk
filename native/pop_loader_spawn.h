@@ -215,6 +215,19 @@ static struct pop_sep_frame pop_sep_shown;      /* header of the frame on screen
 static uint32_t *pop_sep_pixels;               /* its pixels, pop_sep_shown.w * .h */
 static size_t pop_sep_pixels_cap;
 static int pop_sep_visible;
+static unsigned long long pop_sep_current;     /* 06.29: the shown window's handle, or 0 (pw_hw_separate_handle) */
+/* 06.29: the part of the separate window that the foreground window of another process covers (win32u's ps5drv.c
+ * separate_follow_foreground): not drawn there and no pointer there. Empty while it is in front. */
+static pthread_mutex_t pop_sep_cover_lock=PTHREAD_MUTEX_INITIALIZER;   /* held only to copy these: input never waits */
+static int pop_sep_covered;
+static struct {int left,top,right,bottom;} pop_sep_cover_rect;
+static int pop_sep_cover_get(int *left,int *top,int *right,int *bottom){
+    pthread_mutex_lock(&pop_sep_cover_lock);
+    int covered=pop_sep_covered;
+    *left=pop_sep_cover_rect.left;*top=pop_sep_cover_rect.top;*right=pop_sep_cover_rect.right;*bottom=pop_sep_cover_rect.bottom;
+    pthread_mutex_unlock(&pop_sep_cover_lock);
+    return covered;
+}
 extern void pw_hw_cursor_moved(void);           /* platform/ps4/pw_wine_sink_ps4.c: re-show the output */
 
 static int pop_sep_read_all(int fd,void *buf,size_t len){
@@ -251,12 +264,17 @@ static void *pop_sep_surface_thread(void *arg){
             uint32_t *old=pop_sep_pixels;size_t old_cap=pop_sep_pixels_cap;
             pop_sep_pixels=incoming;pop_sep_pixels_cap=incoming_cap;
             incoming=old;incoming_cap=old_cap;
+            if(!pop_sep_visible||hdr.window!=pop_sep_shown.window){   /* 06.29: a new window starts in front */
+                pthread_mutex_lock(&pop_sep_cover_lock);pop_sep_covered=0;pthread_mutex_unlock(&pop_sep_cover_lock);
+            }
             pop_sep_shown=hdr;pop_sep_visible=1;
+            __atomic_store_n(&pop_sep_current,(unsigned long long)hdr.window,__ATOMIC_RELEASE);   /* 06.29 */
             pthread_mutex_unlock(&pop_sep_surface_lock);
             if(!frames++)pop_sep_log(log,"surface_first_frame",(long)hdr.window);
             pw_hw_cursor_moved();
         }
         pthread_mutex_lock(&pop_sep_surface_lock);pop_sep_visible=0;pthread_mutex_unlock(&pop_sep_surface_lock);
+        __atomic_store_n(&pop_sep_current,0ull,__ATOMIC_RELEASE);   /* 06.29 */
         pw_hw_cursor_moved();
         pop_sep_log(log,"surface_closed_frames",(long)frames);
         close(client);
@@ -271,8 +289,29 @@ unsigned long long pw_hw_separate_window(int x, int y){
     if(pthread_mutex_trylock(&pop_sep_surface_lock)) return 0;
     const struct pop_sep_frame *f = &pop_sep_shown;
     unsigned long long hwnd = pop_sep_visible && x >= f->x && x < f->x + f->w && y >= f->y && y < f->y + f->h ? f->window : 0;
+    int cl, ct, cr, cb;
+    if (hwnd && pop_sep_cover_get(&cl, &ct, &cr, &cb) && x >= cl && x < cr && y >= ct && y < cb)
+        hwnd = 0;   /* 06.29: the window over it takes the pointer there */
     pthread_mutex_unlock(&pop_sep_surface_lock);
     return hwnd;
+}
+/* 06.29: for win32u's ps5drv.c separate_follow_foreground: the separate window while it is shown, else 0 */
+unsigned long long pw_hw_separate_handle(void);
+unsigned long long pw_hw_separate_handle(void){
+    return __atomic_load_n(&pop_sep_current,__ATOMIC_ACQUIRE);   /* no lock: a busy presenter is not "no window" */
+}
+/* 06.29: from separate_follow_foreground: the desktop rectangle of the separate window that another process's
+ * foreground window covers (covered 0: none, the window is in front). Re-shows the output when it changes. */
+void pw_hw_separate_cover(int covered,int left,int top,int right,int bottom);
+void pw_hw_separate_cover(int covered,int left,int top,int right,int bottom){
+    pthread_mutex_lock(&pop_sep_cover_lock);
+    int changed = pop_sep_covered != (covered != 0) || (covered && (pop_sep_cover_rect.left != left ||
+                  pop_sep_cover_rect.top != top || pop_sep_cover_rect.right != right || pop_sep_cover_rect.bottom != bottom));
+    pop_sep_covered = covered != 0;
+    pop_sep_cover_rect.left = left; pop_sep_cover_rect.top = top;
+    pop_sep_cover_rect.right = right; pop_sep_cover_rect.bottom = bottom;
+    pthread_mutex_unlock(&pop_sep_cover_lock);
+    if(changed) pw_hw_cursor_moved();
 }
 /* Called by the sink on each output frame: the desktop (desk_w x desk_h) is shown scaled at
  * (left,top,scale_w,scale_h) of the output; draw the separate window's pixels at its desktop rectangle with
@@ -291,12 +330,20 @@ int pw_hw_separate_draw(uint32_t *target,unsigned pitch,unsigned out_w,unsigned 
         if(x0<0)x0=0;if(y0<0)y0=0;if(x1>(long)out_w)x1=out_w;if(y1>(long)out_h)y1=out_h;
         long ow=(long)(f->w)*scale_w/desk_w,oh=(long)(f->h)*scale_h/desk_h;
         long ox=(long)left+(long)f->x*scale_w/desk_w,oy=(long)top+(long)f->y*scale_h/desk_h;
+        /* 06.29: the part another process's foreground window covers stays as the title drew it */
+        int cl,ct,cr,cb,covered=pop_sep_cover_get(&cl,&ct,&cr,&cb);
+        long cx0=covered?(long)left+(long)cl*scale_w/desk_w:0,cy0=covered?(long)top+(long)ct*scale_h/desk_h:0;
+        long cx1=covered?(long)left+(long)cr*scale_w/desk_w:0,cy1=covered?(long)top+(long)cb*scale_h/desk_h:0;
         if(ow>0&&oh>0)for(long y=y0;y<y1;y++){
             long sy=(y-oy)*f->h/oh;if(sy<0||sy>=f->h)continue;
             const uint32_t *row=pop_sep_pixels+(size_t)sy*f->w;uint32_t *out=target+(size_t)y*pitch;
-            for(long x=x0;x<x1;x++){long sx=(x-ox)*f->w/ow;if(sx>=0&&sx<f->w)out[x]=row[sx]|0xff000000u;}
+            int row_covered=covered&&y>=cy0&&y<cy1;
+            for(long x=x0;x<x1;x++){
+                if(row_covered&&x>=cx0&&x<cx1){x=cx1-1;continue;}
+                long sx=(x-ox)*f->w/ow;if(sx>=0&&sx<f->w)out[x]=row[sx]|0xff000000u;
+            }
         }
-        drawn=1;
+        drawn=!covered||cx0>x0||cy0>y0||cx1<x1||cy1<y1;   /* the pointer is redrawn over what was drawn */
     }
     pthread_mutex_unlock(&pop_sep_surface_lock);
     return drawn;
@@ -377,6 +424,7 @@ static void *pop_separate_watch(void *arg){
                 snprintf(failed,sizeof(failed),POP_SEP_DIR "/failed-%lu",token);
                 FILE *ff=fopen(failed,"w");if(ff){fprintf(ff,"%ld\n",sent);fclose(ff);chmod(failed,0666);}
                 unlink(POP_SEP_JOB);   /* no stale job for the next start */
+                snprintf(failed,sizeof(failed),POP_SEP_DIR "/desktop-%lu",token);unlink(failed);   /* 06.29: kernelbase's */
                 pop_sep_log(log,"spawn_failed_reported",(long)token);
             }
         }

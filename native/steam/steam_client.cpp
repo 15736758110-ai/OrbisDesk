@@ -19,11 +19,13 @@
 // token, sign-in link or game. A line holding any of this run's secrets is withheld whole.
 // Host: steam_client; buttons from stdin ("x", "o", "t", "u", "d").
 #include <errno.h>
+#include <ctype.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -48,6 +50,7 @@
 #include <vector>
 
 #include <mbedtls/x509_crt.h>
+#include <mbedtls/sha256.h>
 
 #include "steam/backend/app_info.h"
 #include "steam/backend/auth_client.h"
@@ -55,6 +58,7 @@
 #include "steam/backend/cm_client.h"
 #include "steam/backend/family_groups.h"
 #include "steam/backend/http_client.h"
+#include "steam/backend/json.h"
 #include "steam/backend/library_client.h"
 #include "steam/backend/native_network.h"
 #include "steam/backend/ws_client.h"
@@ -144,6 +148,7 @@ namespace {
 int log_fd = -1;
 std::mutex secrets_mutex;
 std::vector<std::string> secrets;  // this run's account name and tokens: no log line may hold them
+constexpr char kValveClientFolder[] = "/data/orbisdesk/steam-client/client";
 
 void Secret(const std::string& value) {
   if (value.size() < 3) return;
@@ -739,6 +744,22 @@ std::string SteamLanguage() {
   return std::find(kSteamLanguages.begin(), kSteamLanguages.end(), text) != kSteamLanguages.end() ? text : "english";
 }
 
+// Settings > Download connections: chunks a Steam or Epic download fetches at once. The console's TCP connections
+// each carry little from a far CDN, so more of them make a download faster, up to what the line and the drive take.
+// Epic's installer reads the same file (native/epic/epic_ui.inc.cpp).
+const std::vector<int> kDownloadWorkerChoices = {2, 4, 6, 8, 12, 16};
+constexpr char kDownloadWorkersFile[] = DATA_DIR "/download-workers.txt";
+
+int DownloadWorkers() {
+  std::string text;
+  int error = 0;
+  if (!ReadAll(kDownloadWorkersFile, &text, &error)) return orbisdesk::kDefaultDownloadWorkers;
+  const int value = std::atoi(text.c_str());
+  return std::find(kDownloadWorkerChoices.begin(), kDownloadWorkerChoices.end(), value) != kDownloadWorkerChoices.end()
+             ? value
+             : orbisdesk::kDefaultDownloadWorkers;
+}
+
 std::string Size(std::uint64_t bytes) {
   char text[32];
   if (bytes >= (1ull << 30)) snprintf(text, sizeof(text), "%.1f GB", static_cast<double>(bytes) / (1ull << 30));
@@ -847,11 +868,20 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
   std::string page;
   if (result.ok) {
     if(!orbisdesk::RememberGameStorage(game.app,storage,true))note("PWSTEAM storage installed location_save=0");
+    // Valve's library list only when its client is downloaded (Online mode); Play in Online registers again
+    std::string registration_error;
+    const bool valve_client=orbisdesk::PathExists(std::string(kValveClientFolder)+"/steamapps");
+    const bool valve_registered=!valve_client||orbisdesk::RegisterValveSteamGame(
+        root,kValveClientFolder,orbisdesk::StorageWindowsPath(kValveClientFolder,""),&registration_error,note);
+    note("PWSTEAM install valve_registration app=%u client=%d ok=%d reason=%s",game.app,valve_client,valve_registered,
+         valve_registered?"none":registration_error.c_str());
     // SteamStub, found in the installed executables (the check before the download is gone, PR 295): its own page,
     // and Valve Steam (Online) as the game's mode when nobody chose one, before the shortcuts below follow the mode
     page = std::string(result.steamstub ? "INSTALLED - STEAMSTUB DRM\n" : "INSTALLED\n") + game.name + "\n";
     if (result.steamstub) page += SteamStubInstallLines(game, root);
     page += "FILES: " + std::to_string(result.verified) + " VERIFIED - " + Size(result.bytes) + "\n";
+    if(!valve_registered)
+      page += WARN_LINE "VALVE STEAM COULD NOT REGISTER THIS INSTALL YET: " + Upper(registration_error) + ".\n";
     if (orbisdesk::RegistrySeedState(root) == "pending")
       page += "TITLE REGISTRY SEED: IT WILL BE APPLIED ON THIS GAME'S FIRST START.\n";
     // the program Play starts: the chosen one when there is one (EXECUTABLE, or a known game's, written by this install:
@@ -1204,7 +1234,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   orbisdesk::InstallResult result;
   std::thread runner([&] {
     result = orbisdesk::RunInstall(context.ca, *context.cm, session, plan, root, cancel, unmeasured_ok, &progress, note,
-                                   [storage]{return orbisdesk::GameStorageAvailable(storage);});
+                                   [storage]{return orbisdesk::GameStorageAvailable(storage);}, DownloadWorkers());
     done = true;
   });
   steam_ui_take();
@@ -1300,14 +1330,22 @@ bool UninstallGame(const Game& game, const orbisdesk::InstalledRecord& record) {
   // the shortcuts only once the game is gone: a removal that stopped leaves the game installed and its
   // shortcuts in place, and OPTIONS can try again
   orbisdesk::ShortcutRemoval links;
-  if (removed.ok) {links = orbisdesk::RemoveGameShortcuts(game.app, game.name);orbisdesk::ForgetGameStorage(game.app);}
+  bool valve_library_removed=true;
+  if (removed.ok) {
+    if(orbisdesk::PathExists(std::string(kValveClientFolder)+"/steamapps"))
+      valve_library_removed=orbisdesk::UnregisterValveSteamGame(record,root,kValveClientFolder);
+    links = orbisdesk::RemoveGameShortcuts(game.app, game.name);
+    orbisdesk::ForgetGameStorage(game.app);
+  }
   note("PWSTEAM uninstall done ok=%d ms=%lld shortcuts_prefix=%d desktop=%s start=%s shortcut_errno=%d", removed.ok,
        static_cast<long long>(ms), links.prefix, removed.ok ? links.desktop.c_str() : "kept",
        removed.ok ? links.start.c_str() : "kept", links.error);
+  if(removed.ok)note("PWSTEAM uninstall valve_library_removed=%d",valve_library_removed);
   std::string page;
   if (removed.ok) {
     page = "UNINSTALLED\n" + game.name + "\nDELETED: " + std::to_string(removed.files) + " FILES IN " +
            std::to_string(removed.folders + 1) + " FOLDERS.\n";
+    if(!valve_library_removed)page+="\n" WARN_LINE "THE STEAM CLIENT'S INSTALLED-GAME ENTRY COULD NOT BE REMOVED.\n";
     const auto said = [](const std::string& where, const std::string& state) {
       if (state == "removed") return where + ": SHORTCUT DELETED.\n";
       if (state == "absent") return where + ": NO SHORTCUT.\n";
@@ -1490,6 +1528,8 @@ int Run() {
     note("PWSTEAM cm %s", line.c_str());
   });
   context.http = std::make_unique<steam::HttpClient>(context.ca);
+  if (InOrbisDesk() && ReleaseUpdateStatus().phase == ReleaseUpdatePhase::kIdle)
+    StartReleaseUpdateJob(context.ca, false);  // begin during startup; Settings/top bar display the result later
   steam::CmClientHooks hooks;
   steam::HttpClient* http = context.http.get();
   hooks.app_info = [http](const steam::HttpRequest& request, const std::atomic<bool>& c) { return http->Perform(request, c); };
@@ -1670,6 +1710,15 @@ extern "C" const char* pw_hw_steam_open(void) {
     return "busy";
   }
   return StartClientThread() ? "opened" : "error thread";
+}
+
+// Issue 278: KEY MAPPING's R1 and STEAM APP (native/hw_overlay.c, weak there), steam_layouts.inc.cpp
+extern "C" int pw_steam_layout_fetch(const char* exe_windows, char* message, size_t size) {
+  if (!exe_windows || !message || !size) return -1;
+  return OverlayLayoutFetch(exe_windows, message, size);
+}
+extern "C" unsigned pw_steam_layout_app(const char* exe_windows, unsigned set) {
+  return exe_windows ? OverlayLayoutApp(exe_windows, set & 0x7fffffffu) : 0;
 }
 
 // 05.84: a launch mode the overlay's STEAM tab kept for a Steam game started from its tile or shortcut

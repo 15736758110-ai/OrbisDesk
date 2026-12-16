@@ -18,7 +18,7 @@ FPS, frame generation, stretch, cursor, controller type and key mapping edit the
 
 Statistics, session mouse emulation, the ordinary keyboard and Close Program still act on the current session/window, independently of the selected profile; language remains global. To compare Portal renderers, select/add `hl2.exe`, save GRAPHICS → RENDERER → WINED3D + OPENGL, then relaunch the game. This does not establish the crash's cause.
 
-Validation: host tests exercise the actual overlay's isolation, persistence, failed saves, offline renderer replies during guest exit, internal filtering, architecture retention, navigation, local name keyboard and inactive key mapping. English/Spanish previews use the real native drawing functions, and PS4 compilation passes. Physical interaction and Portal compatibility remain pending console testing.
+Validation: host tests exercise the actual overlay's isolation, persistence, failed saves, offline renderer replies during guest exit, internal filtering, architecture retention, navigation, local name keyboard and inactive key mapping. Previews in every overlay language use the real native drawing functions, and PS4 compilation passes. Physical interaction and Portal compatibility remain pending console testing.
 
 ### Renderer startup and recovery (04.58)
 
@@ -58,8 +58,11 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | PERFORMANCE | FPS LIMIT: off, 30, 60, auto | slider | per program, `fpslimit.<exe>=` |
 | | FRAME GEN | toggle | per program, `framegen.<exe>=on` |
 | | STATISTICS: the own readout, or MangoHud's key | toggle, or `MANGOHUD` | not saved |
-| GRAPHICS | RENDERER: DXVK or wined3d, Vulkan or OpenGL | slider | per 32-bit program, Wine's registry (from its next start) |
-| | STRETCH | toggle | per program, `stretch.<exe>=on` |
+| GRAPHICS | STRETCH | toggle | per program, `stretch.<exe>=on` |
+| | RENDERER: DXVK or wined3d, Vulkan or OpenGL | slider | per 32-bit program, Wine's registry (from its next start) |
+| | RESOLUTION: 960x540, the desktop's (default), 1920x1080, the display mode the game starts at ([scaling](SCALING.md#resolution)) | slider | per program, `resolution.<exe>=`, next start |
+| | SCALING: sharp (nearest, as before), smooth (bilinear), FSR, FSR+ ([scaling](SCALING.md)) | slider | per program, `scaler.<exe>=` |
+| | DXVK VERSION: 2.7.1 (default), 3.1.1 (experimental), 2.7.1 ASYNC or 3.1.1 ASYNC | dropdown | per program, `dxvk.<exe>=`, next start |
 | CONTROLS | CONTROLLER: generic, Xbox 360, Xbox One, DualSense | slider | per program, `pad.<exe>=` |
 | | SWAP STICKS | toggle | per program, `swapsticks.<exe>=on` |
 | | SWAP A/B AND X/Y | toggle | per program, `swapbuttons.<exe>=on` |
@@ -70,11 +73,26 @@ The colours are the Steam client's: page `#1b2838`, band `#171a21`, highlight `#
 | SYSTEM | EXECUTION MODE: automatic, inside the desktop, separate processes, exclusive, exclusive x86 | slider | per program, Wine's registry, as winecfg (from its next start) |
 | | DLL OVERRIDES: a preset and each DLL as Wine or native | action: a screen of the program's DLLs | per program, `AppDefaults\<exe>\DllOverrides`, as winecfg (from its next start) |
 | | SNAP TO DIALOG BUTTON: when a message box or dialog opens, the cursor jumps to its default button (OK, Yes; else the first button) and a modal one puts it back when it closes, if it is still over the dialog. On by default, for all programs, over a program's own SPI_SETSNAPTODEFBUTTON; read when each dialog opens (#215) | toggle | `snaptobutton=off` (on writes no line) |
+| | PS4 PRO MODE: on a PS4 Pro, games and programs use the full Pro GPU (4 shader engines, 36 CUs); off, 2 engines as on a base PS4, while the console stays in Neo mode. On by default on a Pro; greyed out and off on a base PS4. Read when each program's Vulkan device is created ([PS4 Pro mode](PS4_PRO_NEO.md)) (#354) | toggle | `ps4pro=off` (on writes no line) |
 | | SHARE SETTINGS | action: a QR code of the selected profile's settings for a compatibility report | `C:\orbis\compat\<exe>.txt` (read only) |
-| | LANGUAGE: Spanish, English, at the foot of the section | slider | `lang=` |
+| | LANGUAGE: Spanish, English, Portuguese, French, German, Italian, Turkish, at the foot of the section | slider | `lang=` |
 | STEAM (05.83) | LAUNCH MODE: direct, Steam API emulator, full emulation, ColdClient + SteamStub, Valve Steam (Online) | slider | per Steam game, its folder's `.orbisdesk-launch-mode.txt`, written by the Steam client when the game closes |
 | | STEAM BIG PICTURE (05.86: only here) | action | no |
 | EXIT | CLOSE THE PROGRAM (BACK TO THE DESKTOP for a program that runs alone) | action | no |
+
+The alternate DXVK builds are selected before the root Wine process loads its graphics DLLs, so they apply only to a
+game that runs alone (**Exclusive**); the shared desktop keeps 2.7.1. Choosing an alternate saves the game's execution
+mode and switches it to Exclusive; choosing 2.7.1 again restores the saved mode (`dxvkmode.<exe>=` in `overlay.ini`).
+Moving from one alternate to another leaves the mode as it is. The ASYNC choices are dxvk-gplasync, started with
+`DXVK_ASYNC=1`: a pipeline that is not compiled yet is skipped for that draw instead of stalling the frame. The loader
+records `PWDXVK selected=<version>`.
+
+A program that a game running alone starts, and that is set to run in a separate process (for example
+`gta4Browser.exe`), starts as its own process instead of replacing the game (`PWSEP alone_started`).
+
+On a PS4 Pro (12.50), GTA IV started with each choice and frame generation produced frames with all four. 2.7.1 kept
+the steadiest frame times; 3.1.1 and both ASYNC builds were not faster. With 06.37 the alternates load MangoHud's layer
+so its FPS row reads FG; that build has not been tested on the console yet.
 
 `overlay.ini`, `padtype.txt` and the registry values are written exactly as before. Existing files need no change.
 
@@ -86,6 +104,19 @@ RENDERER only applies to 32-bit programs, so it is greyed out for a 64-bit one:
 - It shows `32-BIT ONLY`, with no slider. The buttons line is `O: BACK`, and X only shows the toast `RENDERER: 32-BIT PROGRAMS ONLY`.
 - How the menu knows a program's world: kernelbase's guest launch reports each program through xinput's Unix library. A 64-bit guest calls through its 64-bit table and a 32-bit guest through the WoW64 one (`tools/build-xinput-hw.py`). The overlay keeps the answer for the last 16 programs and logs `PWOVERLAY program <exe> bits=64|32`.
 - A program whose world is not known keeps RENDERER enabled, as before.
+
+## Languages
+
+SYSTEM → LANGUAGE offers Spanish (`lang=es`), English (`en`), Portuguese (`pt`, Brazilian wording), French (`fr`),
+German (`de`), Italian (`it`) and Turkish (`tr`). It applies at once and is saved in `C:\orbis\overlay.ini`; without a `lang=` line
+the menu is in English. The item's value shows the full name of the pending language (`ESPAÑOL`, `PORTUGUÊS`,
+`FRANÇAIS`...), and the slider under it shows one short code per position: `ES EN PT FR DE IT TR`.
+
+Every text of the menu, the button names of KEY MAPPING and the statistics' `OUTPUT` label come from one table per
+language. The 5×7 font draws the accented letters these languages need as a base letter plus a mark: acute, grave,
+circumflex, tilde and diaeresis above the letter, and the cedilla (`Ç`, `ç`) below the baseline. German `ß` has its
+own glyph; capitals write it `SS`. Turkish adds `Ğ ğ` (breve), `İ` (dot), `Ş ş` (cedilla) and the dotless `ı`. Each translation keeps every string within the longer of its Spanish and English
+versions, and each toast within its 47-byte buffer, so the existing layouts fit.
 
 ## Navigation
 
@@ -270,7 +301,10 @@ CONTROLS → KEY MAPPING gives each button and stick direction a keyboard key or
 
 **The key picker.** X on a row opens it over the list.
 
-- It is a keyboard of 13 columns: ESC and F1–F12; the digits and BACKSPACE; the letters; TAB, DEL, CTRL, ENTER, SHIFT, INS, HOME, ALT, SPACE, PGUP, PGDN, END; and the four arrows.
+- It is a keyboard of 13 columns: ESC and F1–F12; the digits and BACKSPACE; TAB, the letters and DEL; L CTRL and ENTER; L SHIFT and R SHIFT; L ALT, SPACE, R ALT and R CTRL; the punctuation keys `` ` - = [ ]  ; ' , . / `` (US layout) and CAPS; INS, HOME, END, PGUP and PGDN; and the four arrows.
+  - Each modifier is on its side of the keyboard. A map's plain `ctrl`, `shift` or `alt` works with either side and is sent as the left key, so it shows as L CTRL, L SHIFT or L ALT.
+  - A punctuation key can be written in the map by name (`grave`, `minus`, `equals`, `bracket_left`, `bracket_right`, `backslash`, `semicolon`, `quote`, `comma`, `period`, `slash`) or as the character itself (`r1 = ]`); both show as the same key. Caps Lock is `capslock`, and the sided modifiers are `lctrl`, `rctrl`, `lshift`, `rshift`, `lalt` and `ralt`.
+  - CAPS toggles Caps Lock, as the keyboard key does. If a game's map left it on (an odd number of presses), it is turned back off when the game's profile goes, so the desktop does not type in capitals (`PWPAD profile caps lock restored`).
 - Its last two rows are the mouse: MOUSE LEFT, MOUSE RIGHT, MOUSE MIDDLE, WHEEL UP and WHEEL DOWN.
   - A mouse button is held down while the pad button is held, and clicks where the pointer is. For example, TOUCHPAD CLICK = MOUSE LEFT.
   - A wheel target turns the wheel one notch per press.

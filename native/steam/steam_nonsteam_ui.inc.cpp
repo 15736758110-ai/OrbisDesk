@@ -177,6 +177,49 @@ std::vector<CoverPick> LocalCovers(const orbisdesk::NonSteamGame& game, int most
   return picks;
 }
 
+// Issue 278: the store's app for a non-Steam game whose cover isn't a store one, for its community controller
+// layout: of the full games StoreCovers' search would offer (same terms and name rule), the one with the longest name.
+std::uint32_t StoreAppByName(const std::string& ca, const std::string& name, const std::string& program, bool named) {
+  steam::HttpClient http(ca);
+  std::vector<std::uint8_t> body;
+  long suggest_status = 0, items_status = 0;
+  int tried = 0;
+  std::uint32_t chosen = 0;
+  for (const auto& term : orbisdesk::StoreSearchTerms(name, program, named)) {
+    ++tried;
+    body.clear();
+    suggest_status = FetchUrl(http, orbisdesk::StoreSuggestUrl(term), &body, 1 << 20);
+    std::vector<std::uint32_t> found;
+    if (suggest_status == 200) found = orbisdesk::ParseStoreSuggest(std::string(body.begin(), body.end()));
+    if (suggest_status != 200) {
+      body.clear();
+      if (FetchUrl(http, orbisdesk::StoreSearchUrl(term), &body, 1 << 20) == 200)
+        for (const auto& match : orbisdesk::ParseStoreSearch(std::string(body.begin(), body.end()))) found.push_back(match.first);
+    }
+    if (found.empty()) continue;
+    body.clear();
+    items_status = FetchUrl(http, orbisdesk::Covers::StoreItemsUrl(found), &body, 1 << 20);
+    if (items_status != 200) continue;
+    const auto items = orbisdesk::Covers::ParseStoreItems(std::string(body.begin(), body.end()));
+    // of the games the name rule takes, the one with the longest name: the rule also takes a title without its
+    // subtitle, and the store's own game of that title is another one (hardware 06.18: "Prince of Persia: The Sands
+    // of Time" took the 2008 "Prince of Persia", listed first, over The Sands of Time)
+    std::size_t chosen_length = 0;
+    for (const auto app : found) {
+      const auto item = items.find(app);
+      if (item == items.end() || item->second.type != orbisdesk::Covers::kStoreGame ||
+          !orbisdesk::CoverNameMatches(name, program, named, item->second.name) ||
+          item->second.name.size() <= chosen_length)
+        continue;
+      chosen = app;
+      chosen_length = item->second.name.size();
+    }
+    if (chosen) break;
+  }
+  note("PWSTEAM layout store_app tried=%d suggest=%ld items=%ld app=%u", tried, suggest_status, items_status, chosen);
+  return chosen;
+}
+
 // The cover a game gets when it is added without one chosen: an image in its folder named "cover", else Steam's
 // store, else Wikipedia; logs which one gave it
 std::vector<CoverPick> FindCovers(Shell& shell, const orbisdesk::NonSteamGame& game, int most) {
