@@ -681,6 +681,24 @@ replace('virtual','''        if (limit_low && (void *)limit_low > start) start =
                 (ptr = map_free_area( (void *)0x8000000, end, host_size, top_down, unix_prot, align_mask )))
                 goto done;
         }
+        /* OrbisDesk 05.91 (Crysis 64, W303 05.90 run-0142): a thread of a 64-bit guest whose EXE lacks
+         * HIGH_ENTROPY_VA (TEB.UserReserved[4], tools/build-guest-hw.py PS4_GUEST_LOW_MEMORY) gets placement-free
+         * memory below 4 GiB first, as Windows gives such a process; top-down in [2 GiB, 4 GiB), so the 32-bit
+         * world keeps the range below and its bottom-up growth; above 4 GiB as before when that band is full. */
+        if (!limit_low && !limit_high && !top_down && !is_wow64() && is_machine_64bit( main_image_info.Machine ) &&
+            NtCurrentTeb()->UserReserved[4] == 0x4c345350 && (char *)end > (char *)0x100000000)
+        {
+            static LONG logged;
+
+            if ((ptr = map_free_area( (void *)0x80000000, (void *)0x100000000, host_size, TRUE, pw_area_prot, align_mask )))
+            {
+                if (logged < 4 && InterlockedIncrement( &logged ) <= 4)
+                    fprintf( stderr, "PWVM low4g guest view %p+%#zx\\n", ptr, host_size );
+                goto done;
+            }
+            if (logged < 8 && InterlockedIncrement( &logged ) <= 8)
+                fprintf( stderr, "PWVM low4g band full for %#zx; above 4 GiB\\n", host_size );
+        }
 #endif
 ''')
 # W246 (2): who holds the preferred base of a 32-bit image in a 64-bit process.
@@ -797,6 +815,39 @@ for call in ('map_reserved_area( (void *)0x8000000, end, host_size, top_down, ',
              'map_reserved_area( start, end, host_size, top_down, ',
              'map_free_area( start, end, host_size, top_down, '):
     replace('virtual', call + 'unix_prot, align_mask )', call + 'pw_area_prot, align_mask )')
+# Cyberpunk 2077 (05.46 run-0136): its memory pools each reserve 4 GiB with no address. A constrained search
+# (limit_low or top-down) looked only in Wine's free area below host_addr_space_limit (32 GiB); two pools filled it
+# and the next reserve returned STATUS_NO_MEMORY without trying the kernel or the high range (anon_mmap_alloc,
+# tools/build-audio-ps4.py), and the game stopped on its out-of-memory breakpoint. A 64-bit thread's request without
+# an upper limit now goes on to anon_mmap_alloc when that search finds nothing.
+replace('virtual','''            if (!(ptr = map_free_area( start, end, host_size, top_down, pw_area_prot, align_mask )))
+                return STATUS_NO_MEMORY;
+            TRACE( "got mem with map_free_area %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+
+        for (;;)
+        {''','''            if (!(ptr = map_free_area( start, end, host_size, top_down, pw_area_prot, align_mask )))
+            {
+#ifdef __ORBIS__
+                if (!is_wow64() && !limit_high)
+                {
+                    PW_HIGH_LOG( "PWVM free area full for %#zx bytes (start %p end %p top_down %d); trying anon mmap\\n",
+                         view_size, start, end, top_down );
+                    goto pw_anon_alloc;
+                }
+#endif
+                return STATUS_NO_MEMORY;
+            }
+            TRACE( "got mem with map_free_area %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+
+#ifdef __ORBIS__
+    pw_anon_alloc:
+#endif
+        for (;;)
+        {''')
 replace('virtual','''#ifdef __ORBIS__
         if (pw_backing_prot && pw_direct_map( ptr, host_size, pw_backing_prot ) &&
 ''','''#ifdef __ORBIS__
@@ -823,6 +874,82 @@ replace('virtual','''done:
 #endif
     status = create_view( view_ret, ptr, size, vprot );
 ''')
+# A caller's lowest address (limit_low) still holds when the free area was full and the request went on to
+# anon_mmap_alloc: the kernel may place a view anywhere, so one below that address is released and the request
+# fails as it did before the fallback.
+replace('virtual','''            TRACE( "got mem with anon mmap %p-%p\\n", ptr, (char *)ptr + size );''','''            TRACE( "got mem with anon mmap %p-%p\\n", ptr, (char *)ptr + size );
+#ifdef __ORBIS__
+            if (limit_low && (char *)ptr < (char *)start)
+            {
+                PW_HIGH_LOG( "PWVM anon %p for %#zx bytes is below the lowest address %p; released\\n",
+                             ptr, view_size, start );
+                munmap( ptr, view_size );
+                return STATUS_NO_MEMORY;
+            }
+#endif''')
+# Cyberpunk 2077 (05.49 run-0149, exit 1 "out of memory"): it makes 2 MiB-aligned 2 MiB blocks by asking for
+# the next aligned address (VirtualAlloc(base, MEM_RESERVE | MEM_COMMIT)) and, when that fails, reserving 4 MiB
+# anywhere, releasing it and asking for the aligned address inside. Addresses at 64 GiB and up come from the
+# high range (anon_mmap_alloc, tools/build-audio-ps4.py), and a request for one was refused as beyond
+# host_addr_space_limit: every retry failed (STATUS_CONFLICTING_ADDRESSES) and spent 4 MiB more of the high
+# range, 4754 times, until the range ran out. A 64-bit thread's request for an address in the high range now
+# reserves exactly there in the kernel (no overwrite); its memory comes as for any view (W250 at done:, else
+# direct memory here).
+replace('virtual','''/***********************************************************************
+ *           map_view
+''','''#ifdef __ORBIS__
+static int pw_direct_map( char *addr, size_t size, int unix_prot );
+
+/* OrbisDesk 05.50: a view at a caller's address in the high range (64 GiB up), beyond host_addr_space_limit */
+static NTSTATUS pw_map_fixed_high( void *base, size_t size, int unix_prot )
+{
+    extern int pw_ps4_kernel_reserve( void **address, size_t bytes, int flags, size_t alignment );
+    extern int pw_ps4_kernel_unmap( void *address, size_t bytes );
+    static LONG logged;
+    size_t host_size = ROUND_SIZE( 0, size, host_page_mask );
+    void *ptr = base;
+    int rc;
+
+    if (is_wow64() || ((UINT_PTR)base & host_page_mask) || (UINT_PTR)base < 0x1000000000ULL ||
+        is_beyond_limit( base, host_size, (void *)0x700000000000ULL ) || find_view_range( base, size ))
+        return STATUS_CONFLICTING_ADDRESSES;
+    rc = pw_ps4_kernel_reserve( &ptr, host_size, 0x10 | 0x80, host_page_size );
+    if (rc || ptr != base)
+    {
+        if (!rc && ptr) pw_ps4_kernel_unmap( ptr, host_size );
+        if (InterlockedIncrement( &logged ) <= 32)
+            ERR( "PWVM fixed high %p size %#zx refused rc=%#x got %p\\n", base, host_size, rc, rc ? NULL : ptr );
+        return STATUS_CONFLICTING_ADDRESSES;
+    }
+    if (unix_prot && pw_direct_map( base, host_size, unix_prot ))
+    {
+        pw_ps4_kernel_unmap( base, host_size );
+        ERR( "PWVM fixed high %p size %#zx prot %#x: no direct memory\\n", base, host_size, unix_prot );
+        return STATUS_NO_MEMORY;
+    }
+    if (unix_prot && unix_prot != (PROT_READ | PROT_WRITE)) mprotect( base, host_size, unix_prot );
+    if (InterlockedIncrement( &logged ) <= 32)
+        ERR( "PWVM fixed high %p size %#zx prot %#x reserved\\n", base, host_size, unix_prot );
+    return STATUS_SUCCESS;
+}
+#endif
+
+/***********************************************************************
+ *           map_view
+''')
+replace('virtual','''        if (is_beyond_limit( base, size, host_addr_space_limit )) return STATUS_CONFLICTING_ADDRESSES;
+#ifdef __ORBIS__
+        if (unix_prot && size >= 0x100000) pw_late_prot = unix_prot;  /* OrbisDesk W250 */
+        if ((status = map_fixed_area( base, size, pw_late_prot ? PROT_NONE : unix_prot ))) return status;
+#else''','''#ifdef __ORBIS__
+        if (unix_prot && size >= 0x100000) pw_late_prot = unix_prot;  /* OrbisDesk W250 */
+        if (is_beyond_limit( base, size, host_addr_space_limit ))  /* OrbisDesk 05.50 */
+            status = pw_map_fixed_high( base, size, pw_late_prot ? PROT_NONE : unix_prot );
+        else
+            status = map_fixed_area( base, size, pw_late_prot ? PROT_NONE : unix_prot );
+        if (status) return status;
+#else
+        if (is_beyond_limit( base, size, host_addr_space_limit )) return STATUS_CONFLICTING_ADDRESSES;''')
 
 # alpha-1 (W299: 1510 image_read_fallback lines in one release run, every one a full read): a PE image read in
 # place of a mapping logs only a short or failed read, and a DLL placed away from the server's base (the normal

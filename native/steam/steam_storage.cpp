@@ -3,7 +3,9 @@
 #include "steam_storage.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
+#include "orbis/orbis_rmdir.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -160,13 +162,147 @@ bool RemoveOwned(const std::string& root,const std::string& token) {
     std::vector<std::string> names;int error=0;
     for(;;){errno=0;auto e=readdir(d);if(!e){error=errno;break;}std::string n=e->d_name;if(n!="."&&n!=".."&&!(path==root&&(n==token_name||n==record_name)))names.push_back(n);}
     closedir(d);if(error)return false;
-    for(const auto& n:names){auto p=path+"/"+n;if(Directory(p)){if(!remove(p)||rmdir(p.c_str()))return false;}else if(unlink(p.c_str()))return false;}
+    for(const auto& n:names){auto p=path+"/"+n;if(Directory(p)){if(!remove(p)||pw_steam_rmdir(p.c_str()))return false;}else if(unlink(p.c_str()))return false;}
     return true;
   };
   if(!remove(root))return false;
   if(unlink((root+"/"+record_name).c_str())&&errno!=ENOENT)return false;
   if(unlink((root+"/"+token_name).c_str()))return false;
-  return !rmdir(root.c_str());
+  return !pw_steam_rmdir(root.c_str());
+}
+bool SafeInstallDir(const std::string& value) {
+  if(value.empty()||value=="."||value==".."||value.size()>180)return false;
+  for(unsigned char c:value)if(c<' '||c=='/'||c=='\\'||c==':'||c=='"'||c=='<'||c=='>'||c=='|'||c=='?'||c=='*')return false;
+  return value.back()!=' '&&value.back()!='.';
+}
+std::string VdfQuoted(const std::string& value) {
+  std::string out="\"";
+  for(unsigned char c:value){if(c=='\\'||c=='"')out+='\\';if(c>=0x20)out+=static_cast<char>(c);}
+  return out+"\"";
+}
+std::string VdfLine(unsigned depth,const std::string& key,const std::string& value) {
+  return std::string(depth,'\t')+VdfQuoted(key)+"\t\t"+VdfQuoted(value)+"\n";
+}
+std::string VdfOpen(unsigned depth,const std::string& key) {
+  return std::string(depth,'\t')+VdfQuoted(key)+"\n"+std::string(depth,'\t')+"{\n";
+}
+std::string SteamAppManifest(const InstalledRecord& record) {
+  std::string text=VdfOpen(0,"AppState");
+  text+=VdfLine(1,"appid",std::to_string(record.app));
+  text+=VdfLine(1,"Universe","1");
+  text+=VdfLine(1,"name",record.name.empty()?std::to_string(record.app):record.name);
+  text+=VdfLine(1,"StateFlags","4");
+  text+=VdfLine(1,"installdir",record.install_dir);
+  text+=VdfLine(1,"LastUpdated",std::to_string(record.installed_at));
+  text+=VdfLine(1,"SizeOnDisk",std::to_string(record.bytes));
+  text+=VdfLine(1,"buildid","0");
+  text+=VdfLine(1,"AutoUpdateBehavior","0");
+  text+=VdfLine(1,"AllowOtherDownloadsWhileRunning","0");
+  text+=VdfLine(1,"ScheduledAutoUpdate","0");
+  text+=VdfOpen(1,"InstalledDepots");
+  for(const auto& depot:record.depots){
+    if(!depot.id||!depot.manifest)continue;
+    text+=VdfOpen(2,std::to_string(depot.id));
+    text+=VdfLine(3,"manifest",std::to_string(depot.manifest));
+    text+=VdfLine(3,"size","0");
+    if(depot.owner_app&&depot.owner_app!=record.app)text+=VdfLine(3,"dlcappid",std::to_string(depot.owner_app));
+    text+="\t\t}\n";
+  }
+  text+="\t}\n";
+  text+=VdfOpen(1,"UserConfig");
+  text+=VdfLine(2,"language",record.language.empty()?"english":record.language);
+  if(!record.branch.empty()&&record.branch!="public")text+=VdfLine(2,"betakey",record.branch);
+  text+="\t}\n";
+  text+=VdfOpen(1,"MountedConfig");
+  text+=VdfLine(2,"language",record.language.empty()?"english":record.language);
+  if(!record.branch.empty()&&record.branch!="public")text+=VdfLine(2,"betakey",record.branch);
+  text+="\t}\n}\n";
+  return text;
+}
+bool EnsureValveLibraryListed(const std::string& client_root,const std::string& client_windows_root,
+                              const std::string& library_windows_root,const InstalledRecord& record,NoteFn note) {
+  const std::string path=client_root+"/steamapps/libraryfolders.vdf";
+  std::string text;
+  if(note&&pw_trace_on())note("PWSTEAM registration libraryfolders stage=read");
+  if(!Read(path,&text)){
+    if(note&&pw_trace_on())note("PWSTEAM registration libraryfolders read=0 errno=%d",errno);
+    if(errno!=ENOENT)return false;
+    text=VdfOpen(0,"libraryfolders");
+    text+=VdfOpen(1,"0");
+    text+=VdfLine(2,"path",client_windows_root);
+    text+=VdfLine(2,"label","");
+    text+=VdfLine(2,"contentid","0");
+    text+=VdfLine(2,"totalsize","0");
+    text+=VdfOpen(2,"apps");
+    text+="\t\t}\n\t}\n";
+  }else if(note&&pw_trace_on())note("PWSTEAM registration libraryfolders read=1 bytes=%zu",text.size());
+  const auto wanted=VdfLine(2,"path",library_windows_root);
+  if(text.find(wanted)!=std::string::npos){if(note&&pw_trace_on())note("PWSTEAM registration libraryfolders already-listed");return true;}
+  if(text.find(VdfQuoted("libraryfolders"))==std::string::npos){if(note&&pw_trace_on())note("PWSTEAM registration libraryfolders invalid-root");return false;}
+  unsigned max_index=0;
+  for(std::size_t start=0;start<text.size();){
+    const auto end=text.find('\n',start);
+    const auto count=(end==std::string::npos?text.size():end)-start;
+    std::string line=text.substr(start,count);
+    if(line.size()>3&&line[0]=='\t'&&line[1]=='"'){
+      const auto quote=line.find('"',2);
+      if(quote!=std::string::npos&&(quote+1==line.size()||line[quote+1]=='\t')){
+        const auto digits=line.substr(2,quote-2);
+        if(!digits.empty()&&digits.find_first_not_of("0123456789")==std::string::npos){
+          const auto index=static_cast<unsigned>(std::strtoul(digits.c_str(),nullptr,10));
+          if(index>max_index)max_index=index;
+        }
+      }
+    }
+    if(end==std::string::npos)break;
+    start=end+1;
+  }
+  const auto close=text.find_last_of('}');
+  if(close==std::string::npos){if(note&&pw_trace_on())note("PWSTEAM registration libraryfolders missing-close");return false;}
+  std::string entry=VdfOpen(1,std::to_string(max_index+1));
+  entry+=VdfLine(2,"path",library_windows_root);
+  entry+=VdfLine(2,"label","OrbisDesk");
+  entry+=VdfLine(2,"contentid","0");
+  entry+=VdfLine(2,"totalsize","0");
+  entry+=VdfOpen(2,"apps");
+  entry+=VdfLine(3,std::to_string(record.app),std::to_string(record.bytes));
+  entry+="\t\t}\n\t}\n";
+  text.insert(close,entry);
+  if(note&&pw_trace_on())note("PWSTEAM registration libraryfolders stage=write bytes=%zu index=%u",text.size(),max_index+1);
+  const bool ok=Write(path,text);
+  if(note&&pw_trace_on())note("PWSTEAM registration libraryfolders write=%d errno=%d",ok,errno);
+  return ok;
+}
+bool SymlinkTarget(const std::string& path,std::string* target) {
+#ifdef STEAM_HOST
+  char value[4096];const auto got=readlink(path.c_str(),value,sizeof(value)-1);
+  if(got<0)return false;value[got]=0;*target=value;return true;
+#else
+  // PS4's SDK libc routes readlink through an unsupported syscall. OrbisDesk
+  // launches the game from its recorded install root, so native Steam only
+  // needs the app manifest; do not probe/create a common/ symlink here.
+  // Refuse an occupied alias because we cannot safely identify its target.
+  (void)target;
+  if(PathExists(path)){errno=EEXIST;return false;}
+  errno=ENOENT;
+  return false;
+#endif
+}
+#ifndef STEAM_HOST
+// PS4: the client may create common/<installdir> itself; an empty one is not an install of its own
+bool EmptyDirectory(const std::string& path) {
+  if(!Directory(path))return false;
+  auto d=opendir(path.c_str());if(!d)return false;
+  bool empty=true;
+  while(auto e=readdir(d)){std::string n=e->d_name;if(n!="."&&n!=".."){empty=false;break;}}
+  closedir(d);return empty;
+}
+#endif
+bool RemoveSteamManifest(const std::string& path,std::uint32_t app) {
+  errno=0;std::string text;if(!Read(path,&text))return errno==ENOENT;
+  const auto marker=VdfLine(1,"appid",std::to_string(app));
+  if(text.find(marker)==std::string::npos)return false;
+  return unlink(path.c_str())==0;
 }
 } // namespace
 
@@ -192,6 +328,130 @@ bool PrepareGameStorage(GameStorage* s,std::string* error){
 std::string StorageGameRoot(const GameStorage& s,std::uint32_t app){return s.library+"/"+std::to_string(app);}
 bool StorageForGame(const std::string& root,GameStorage* storage){
   for(auto& s:Volumes())if(root.size()>s.library.size()&&root.compare(0,s.library.size()+1,s.library+"/")==0){*storage=s;return !s.external||GameStorageAvailable(s);}return false;
+}
+bool RegisterValveSteamGame(const std::string& root,const std::string& client_root,
+                            const std::string& client_windows_root,std::string* error,NoteFn note){
+  auto trace=[&](const char* stage){if(note&&pw_trace_on())note("PWSTEAM registration stage=%s",stage);};
+  auto fail=[&](const char* reason){if(note&&pw_trace_on())note("PWSTEAM registration failed reason=%s",reason);if(error)*error=reason;return false;};
+  trace("record");
+  InstalledRecord record;
+  if(!ReadInstallRecord(root,&record)||!record.app||record.install_dir.empty())return fail("INSTALL RECORD IS MISSING ITS STEAM APP OR INSTALL DIRECTORY");
+  if(note&&pw_trace_on())note("PWSTEAM registration record app=%u depots=%zu",record.app,record.depots.size());
+  GameStorage storage;
+  trace("storage");
+  if(!Allowed(root,record.app)||!StorageForGame(root,&storage)||!Directory(root)||!PathExists(root+"/"+record_name))
+    return fail("INSTALLED GAME ROOT OR STORAGE DRIVE IS NOT AVAILABLE");
+  if(note&&pw_trace_on())note("PWSTEAM registration storage external=%d",storage.external);
+  if(!SafeInstallDir(record.install_dir))return fail("STEAM INSTALL DIRECTORY IS NOT A SAFE SINGLE FOLDER NAME");
+  const std::string common=storage.library+"/steamapps/common";
+  trace("common");
+  trace("common-parents-begin");
+  const bool parents_ok=Parents(common+"/"+record.install_dir);
+  if(note&&pw_trace_on())note("PWSTEAM registration common parents=%d errno=%d",parents_ok,errno);
+  if(!parents_ok)return fail("COULD NOT PREPARE VALVE STEAM COMMON FOLDER");
+  trace("common-client-root");
+  const bool client_root_ok=Directory(client_root);
+  if(note&&pw_trace_on())note("PWSTEAM registration common client_root=%d errno=%d",client_root_ok,errno);
+  if(!client_root_ok)return fail("VALVE STEAM CLIENT FOLDER IS NOT AVAILABLE");
+  trace("common-client-steamapps");
+  const bool client_steamapps_ok=Directory(client_root+"/steamapps");
+  if(note&&pw_trace_on())note("PWSTEAM registration common client_steamapps=%d errno=%d",client_steamapps_ok,errno);
+  if(!client_steamapps_ok)return fail("VALVE STEAM CLIENT STEAMAPPS FOLDER IS NOT AVAILABLE");
+  trace("common-library");
+  const bool common_ok=Directory(common);
+  if(note&&pw_trace_on())note("PWSTEAM registration common library=%d errno=%d",common_ok,errno);
+  if(!common_ok)return fail("VALVE STEAM COMMON FOLDER IS NOT AVAILABLE");
+  trace("common-ready");
+  const std::string alias=common+"/"+record.install_dir;
+  std::string target;
+  bool alias_exists=false,replace_link=false;
+  if(SymlinkTarget(alias,&target)){
+    trace("alias-link");
+    alias_exists=true;
+    if(target!=root){
+      GameStorage prior;InstalledRecord old;
+      if(!Allowed(target,record.app)||!StorageForGame(target,&prior)||
+         (PathExists(target)&&(!ReadInstallRecord(target,&old)||old.app!=record.app)))
+        return fail("STEAM COMMON FOLDER ALREADY POINTS TO A DIFFERENT INSTALL");
+      replace_link=true;
+    }
+  }else{
+    const int alias_errno=errno;
+    if(note&&pw_trace_on())note("PWSTEAM registration alias=not-link errno=%d",alias_errno);
+#ifdef STEAM_HOST
+    if(alias_errno!=ENOENT)return fail("STEAM COMMON FOLDER EXISTS AND IS NOT AN ORBISDESK LINK");
+#else
+    if(alias_errno!=ENOENT&&!EmptyDirectory(alias))return fail("STEAM COMMON FOLDER EXISTS AND IS NOT EMPTY");
+    alias_exists=alias_errno!=ENOENT;
+#endif
+  }
+  const std::string manifest=storage.library+"/steamapps/appmanifest_"+std::to_string(record.app)+".acf";
+  std::string prior_manifest;
+  if(Read(manifest,&prior_manifest)){
+    if(note&&pw_trace_on())note("PWSTEAM registration manifest=existing bytes=%zu",prior_manifest.size());
+    if(prior_manifest.find(VdfLine(1,"appid",std::to_string(record.app)))==std::string::npos){
+      return fail("STEAM APP INSTALL METADATA BELONGS TO A DIFFERENT APP");
+    }
+    const auto install_marker=VdfLine(1,"installdir",record.install_dir);
+    if(prior_manifest.find(install_marker)==std::string::npos){
+      return fail("STEAM APP INSTALL METADATA POINTS TO A DIFFERENT INSTALL DIRECTORY");
+    }
+  }else if(errno!=ENOENT){
+    if(note&&pw_trace_on())note("PWSTEAM registration manifest=read-error errno=%d",errno);
+    return fail("STEAM APP INSTALL METADATA IS NOT A REGULAR FILE");
+  }
+  trace("manifest-missing");
+  const std::string library_windows=StorageWindowsPath(storage.library,"");
+  trace("library-list");
+  if(library_windows.empty()||!EnsureValveLibraryListed(client_root,client_windows_root,library_windows,record,note)){
+    return fail("COULD NOT ADD THE GAME STORAGE TO VALVE STEAM'S LIBRARY LIST");
+  }
+  trace("library-listed");
+  if(!alias_exists||replace_link){
+#ifdef STEAM_HOST
+    if(replace_link&&unlink(alias.c_str()))return fail("COULD NOT UPDATE THE STEAM COMMON FOLDER LINK");
+    if(symlink(root.c_str(),alias.c_str())){
+      if(replace_link)symlink(target.c_str(),alias.c_str());
+      return fail("COULD NOT LINK THE STEAM COMMON FOLDER TO THE EXISTING GAME");
+    }
+#else
+    trace("alias-skipped-ps4");
+#endif
+  }
+  trace("alias-ready");
+  if(!Write(manifest,SteamAppManifest(record))){
+    if(!alias_exists)unlink(alias.c_str());
+    if(replace_link){unlink(alias.c_str());symlink(target.c_str(),alias.c_str());}
+    return fail("COULD NOT WRITE STEAM APP INSTALL METADATA");
+  }
+  trace("manifest-written");
+  if(error)error->clear();
+  return true;
+}
+bool UnregisterValveSteamGame(const InstalledRecord& record,const std::string& root,const std::string& client_root){
+  GameStorage storage;
+  if(!record.app||!SafeInstallDir(record.install_dir)||!Directory(client_root)||!Directory(client_root+"/steamapps")||
+     !StorageForGame(root,&storage))return false;
+  const std::string alias=storage.library+"/steamapps/common/"+record.install_dir;
+  std::string target;
+  if(SymlinkTarget(alias,&target)){
+    if(target!=root){
+      InstalledRecord old;
+      if(!Allowed(target,record.app)||(PathExists(target)&&(!ReadInstallRecord(target,&old)||old.app!=record.app)))return false;
+    }
+    if(unlink(alias.c_str()))return false;
+  }else if(errno!=ENOENT){
+#ifdef STEAM_HOST
+    return false;
+#else
+    // PS4: no link to remove; an empty folder the client made goes, anything else stays (never deleted from here)
+    const bool kept=!EmptyDirectory(alias)||pw_steam_rmdir(alias.c_str())!=0;
+    const std::string manifest=storage.library+"/steamapps/appmanifest_"+std::to_string(record.app)+".acf";
+    return RemoveSteamManifest(manifest,record.app)&&!kept;
+#endif
+  }
+  const std::string manifest=storage.library+"/steamapps/appmanifest_"+std::to_string(record.app)+".acf";
+  return RemoveSteamManifest(manifest,record.app);
 }
 bool RememberGameStorage(std::uint32_t app,const GameStorage& s,bool installed){
   auto root=StorageGameRoot(s,app);return Allowed(root,app)&&GameStorageAvailable(s)&&Write(Index(app),root+"\n"+s.id+"\n"+(installed?"installed\n":"pending\n"));
@@ -223,7 +483,8 @@ std::string StorageWindowsPath(const std::string& root,const std::string& relati
     if(root.compare(0,mount.size()+1,mount+"/")==0)path=std::string(1,static_cast<char>('D'+i))+":"+root.substr(mount.size());
   }
 #ifdef STEAM_HOST
-  if(path.empty()&&root.compare(0,internal.size()+1,internal+"/")==0)path="Z:\\orbisdesk\\steam-games\\"+root.substr(internal.size()+1);
+  if(path.empty()&&root==internal)path="Z:\\orbisdesk\\steam-games";
+  else if(path.empty()&&root.compare(0,internal.size()+1,internal+"/")==0)path="Z:\\orbisdesk\\steam-games\\"+root.substr(internal.size()+1);
 #endif
   if(path.empty())return {};if(!relative.empty())path+="/"+relative;for(auto& c:path)if(c=='/')c='\\';return path;
 }
@@ -249,7 +510,7 @@ bool FinishGameMove(std::uint32_t app,MoveProgress* progress,std::string* error,
   if(PathExists(f[0])){
     // A crash between removing the token and rmdir leaves an empty reservation.
     // Without the token, only rmdir is allowed: never recurse into unowned data.
-    const bool removed=Owned(f[0],f[2])?RemoveOwned(f[0],f[2]):!rmdir(f[0].c_str());
+    const bool removed=Owned(f[0],f[2])?RemoveOwned(f[0],f[2]):!pw_steam_rmdir(f[0].c_str());
     if(!removed)return fail("GAME MOVED, BUT THE OLD COPY COULD NOT BE REMOVED. RETRY CLEANUP.");
   }
   unlink((f[1]+"/"+token_name).c_str());
@@ -288,7 +549,7 @@ MoveResult MoveInstalledGame(std::uint32_t app,const std::string& source,GameSto
   if(!existing){
     if(PathExists(stage)&&!RemoveOwned(stage,token))return fail("COULD NOT RESET THE PREVIOUS PARTIAL COPY.");
     if(mkdir(stage.c_str(),0777))return fail("COULD NOT CREATE THE MOVE FOLDER.");
-    if(!Write(stage+"/"+token_name,token)){rmdir(stage.c_str());return fail("COULD NOT CREATE THE MOVE FOLDER.");}
+    if(!Write(stage+"/"+token_name,token)){pw_steam_rmdir(stage.c_str());return fail("COULD NOT CREATE THE MOVE FOLDER.");}
     for(const auto& rel:dirs)if(!GameStorageAvailable(target)||mkdir((stage+"/"+rel).c_str(),0777))return fail("DESTINATION DRIVE DISCONNECTED OR FOLDER CREATION FAILED.");
     // Native worker stacks are smaller than host defaults. Keep bulk I/O on the heap.
     p->phase=1;std::vector<char> buffer(262144);
@@ -327,7 +588,7 @@ MoveResult MoveInstalledGame(std::uint32_t app,const std::string& source,GameSto
   if (pw_trace_on()) note("PWSTEAM storage move phase=commit");
   if(!existing){
     if(mkdir(dest.c_str(),0777))return fail("DESTINATION ALREADY EXISTS; SOURCE KEPT.");
-    if(rename(stage.c_str(),dest.c_str())){rmdir(dest.c_str());return fail("COULD NOT PUBLISH THE VERIFIED COPY; SOURCE KEPT.");}
+    if(rename(stage.c_str(),dest.c_str())){pw_steam_rmdir(dest.c_str());return fail("COULD NOT PUBLISH THE VERIFIED COPY; SOURCE KEPT.");}
   }
   STORAGE_HOOK("destination_published",dest);
   if(!RecordMatches(dest,app)||!shortcuts(dest))return fail("COULD NOT UPDATE THE GAME SHORTCUTS; SOURCE KEPT. RESUME THE MOVE.");

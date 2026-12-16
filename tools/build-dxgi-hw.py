@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-2.1-or-later
-"""Build the hardware variant of Wine's 64-bit dxgi.dll (PE64).
+"""Build the hardware variant of Wine's dxgi.dll, 64-bit (PE64) and 32-bit (PE32).
 
 W192. Same method as build-ddraw-hw.py: the pinned sources are copied to an overlay and revised
 there; each revised object is compiled with the exact command the pinned Wine build uses (taken
@@ -15,13 +15,19 @@ wined3d's nor a D3D12 queue, the factory now creates the swap chain through DXVK
 staged as system32\\dxvk_dxgi.dll so it can sit beside Wine's (tools/build-wine-hardware.py).
 Alpha-4: CheckInterfaceSupport for the Direct3D 10 interfaces is answered by DXVK's adapter when
 wined3d (no3d in the 64-bit world) is below feature level 10; SDL3's D3D12 GPU device needs it.
+05.90 (Far Cry 3 DX11): the same holds for 32-bit guests. They run in explorer's 32-bit world, which
+loads Wine's i386 dxgi as builtin like the 64-bit side, while d3d10core/d3d11 are DXVK's x32
+(syswow64): farcry3_d3d11.exe looped on "This is not the device we're looking for" (W303 05.90
+run-0106/run-0107). The same revised sources are built for i386-windows too, and DXVK's x32
+dxgi.dll is staged as syswow64\dxvk_dxgi.dll.
 """
 import hashlib,json,pathlib,shutil,subprocess
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'.deps/wine/source';BUILD=ROOT/'.deps/wine/runtime/build'
 overlay=ROOT/'.deps/wine/dxgi-hw-overlay';work=ROOT/'build/dxgi-hw';out=ROOT/'out/dxgi-hw'
 UNITS=('factory','adapter')
-ARCH='x86_64-windows'
+# (Wine build arch, output beside out/; the 64-bit path stays where its consumers read it)
+ARCHES=(('x86_64-windows','dxgi.dll'),('i386-windows','i386/dxgi.dll'))
 def sha(path):return hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest()
 commit=subprocess.check_output(['git','-C',str(SOURCE),'rev-parse','HEAD'],text=True).strip()
 if commit!=json.loads((ROOT/'sources.lock.json').read_text())['sources']['wine']['commit']:
@@ -173,27 +179,32 @@ revise('adapter.c','''    if (FAILED(hr))
     if (umd_version)
         *umd_version = adapter_id.driver_version;''','A wined3d below feature level 10 asks DXVK dxgi for D3D10 interfaces.')
 
-dry=subprocess.run(['make','-n']+[f'-W../../source/dlls/dxgi/{u}.c' for u in UNITS]+
-                   [f'dlls/dxgi/{ARCH}/dxgi.dll'],cwd=BUILD,capture_output=True,text=True,check=True).stdout
-dry=dry.replace('\\\n',' ')
-commands=[]
-for line in dry.splitlines():
-    if 'dlls/dxgi/' not in line:continue
-    for u in UNITS:line=line.replace(f'../../source/dlls/dxgi/{u}.c',str(overlay/(u+'.c')))
-    # Only the revised units and the link go to work/; the other objects are the pinned build's.
-    for name in [u+'.o' for u in UNITS]+['dxgi.dll']:
-        line=line.replace(f'dlls/dxgi/{ARCH}/'+name,str(work/name))
-    commands.append(line)
-if not all(any(str(overlay/(u+'.c')) in c for c in commands) for u in UNITS) or not any(str(work/'dxgi.dll') in c for c in commands):
-    raise SystemExit('make -n did not give the dxgi commands:\n'+dry[-2000:])
-for command in commands:
-    run=subprocess.run(command,shell=True,cwd=BUILD,capture_output=True,text=True)
-    if run.returncode:raise SystemExit(command[:300]+'\n'+run.stdout+run.stderr)
-    if 'warning' in run.stderr:print(run.stderr)
-target=out/'dxgi.dll';shutil.copyfile(work/'dxgi.dll',target)
-manifest={'schema_version':1,'wine_commit':commit,'arch':ARCH,'dxgi':{'path':'dxgi.dll','sha256':sha(target)},
-          'revisions':revisions,'commands':commands,
+all_commands={};outputs={}
+for ARCH,output in ARCHES:
+    arch_work=work/ARCH;arch_work.mkdir(parents=True,exist_ok=True)
+    dry=subprocess.run(['make','-n']+[f'-W../../source/dlls/dxgi/{u}.c' for u in UNITS]+
+                       [f'dlls/dxgi/{ARCH}/dxgi.dll'],cwd=BUILD,capture_output=True,text=True,check=True).stdout
+    dry=dry.replace('\\\n',' ')
+    commands=[]
+    for line in dry.splitlines():
+        if 'dlls/dxgi/' not in line:continue
+        for u in UNITS:line=line.replace(f'../../source/dlls/dxgi/{u}.c',str(overlay/(u+'.c')))
+        # Only the revised units and the link go to arch_work/; the other objects are the pinned build's.
+        for name in [u+'.o' for u in UNITS]+['dxgi.dll']:
+            line=line.replace(f'dlls/dxgi/{ARCH}/'+name,str(arch_work/name))
+        commands.append(line)
+    if not all(any(str(overlay/(u+'.c')) in c for c in commands) for u in UNITS) or not any(str(arch_work/'dxgi.dll') in c for c in commands):
+        raise SystemExit('make -n did not give the dxgi commands:\n'+dry[-2000:])
+    for command in commands:
+        run=subprocess.run(command,shell=True,cwd=BUILD,capture_output=True,text=True)
+        if run.returncode:raise SystemExit(command[:300]+'\n'+run.stdout+run.stderr)
+        if 'warning' in run.stderr:print(run.stderr)
+    target=out/output;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(arch_work/'dxgi.dll',target)
+    all_commands[ARCH]=commands;outputs[ARCH]={'path':output,'sha256':sha(target)}
+# 'dxgi' stays the 64-bit entry its consumers read; 'dxgi_i386' is the 32-bit one (05.90)
+manifest={'schema_version':2,'wine_commit':commit,'arch':'x86_64-windows','dxgi':outputs['x86_64-windows'],
+          'dxgi_i386':outputs['i386-windows'],'revisions':revisions,'commands':all_commands,
           'overlay_sha256':{u+'.c':sha(overlay/(u+'.c')) for u in UNITS},
           'builder_sha256':sha(pathlib.Path(__file__))}
 (out/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
-print(json.dumps({'dxgi':str(target.relative_to(ROOT)),'sha256':manifest['dxgi']['sha256'],'revisions':len(revisions)}))
+print(json.dumps({'dxgi':outputs,'revisions':len(revisions)}))

@@ -51,7 +51,7 @@ def main():
         env=dict(os.environ,WINEPREFIX=str(work/'prefix'),WINEDEBUG='-all')
         failed=0
         for test,dll,bits in (('ubisoft_orbit_test','ubiorbitapi_r2.dll',32),('ubisoft_uplay_test','uplay_r1.dll',32),
-                              ('ubisoft_osi_test','ubiorbitapi_r2.dll',32),('steam_computer_name',None,32),
+                              ('ubisoft_osi_test','ubiorbitapi_r2.dll',32),('ubisoft_osi_mission_test',None,32),('ubisoft_osi_resolve_test',None,32),('steam_computer_name',None,32),
                               ('steam_computer_name',None,64)):
             label=test+('64' if bits==64 else '')
             subprocess.run([CC64 if bits==64 else CC,*FLAGS,'-Wno-cast-function-type','-Wno-missing-field-initializers',

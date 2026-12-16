@@ -102,3 +102,8 @@ GeneralUser GS 2.0.3 (GeneralUser-GS-LICENSE.txt in C:\windows)
   Copyright S. Christian Collins.
 Desktop photograph "Green hill landscape under sky and clouds" (CC0-1.0)
   goodfreephotos.com.
+
+AC2 ServerBox MissionStep resolver in ubiorbitapi_r2.dll (MIT, AC2-Orbit-MIT.txt)
+  Copyright (c) 2026 zwaetschge.
+  Adapted from assassins-creed-2-android, runtime/src/ac2_orbit.c,
+  commit 6c43065147e54043e8d3e34c9f61a84bee4a274d.

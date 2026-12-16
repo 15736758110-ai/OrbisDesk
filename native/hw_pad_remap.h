@@ -37,4 +37,10 @@ static inline void pw_pad_hide_buttons(OrbisPadData *data,uint32_t mapped)
     if(mapped&ORBIS_PAD_BUTTON_L2) data->analogButtons.l2=0;
     if(mapped&ORBIS_PAD_BUTTON_R2) data->analogButtons.r2=0;
 }
+/* issue 278: sticks a key profile drives (its directions send keys, or mouse look) read centred by the game */
+static inline void pw_pad_hide_sticks(OrbisPadData *data,int left,int right)
+{
+    if(left) data->leftStick.x=data->leftStick.y=128;
+    if(right) data->rightStick.x=data->rightStick.y=128;
+}
 #endif

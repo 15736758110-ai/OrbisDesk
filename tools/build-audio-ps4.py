@@ -713,13 +713,69 @@ static void pw_decommit_host( char *start, size_t size )
 # 1 GiB (0x40010000) with nothing mapped, and the console refused that anonymous mmap with EINVAL;
 # Pale Moon then stopped on a breakpoint and took the title with it. sceKernelReserveVirtualRange
 # holds address space without memory, as pw_wine_anon_tryfixed does for fixed addresses, and
-# commits find it the same way. If the kernel refuses, the mmap runs as before.
+# commits find it the same way. If the kernel refuses, the mmap runs as before. Cyberpunk 2077
+# requests 64 GiB and 32 GiB reservations, which the null-address kernel path refuses even though
+# fixed reservations at 64 GiB and 128 GiB+64 KiB work. W303 therefore tries monotonically chosen
+# fixed high ranges for large reserves before falling back to mmap.
+# Large PROT_NONE reservations first retain the normal kernel-chosen placement. If that fails,
+# reserve an exact high address. Cyberpunk's Windows 10 path also requests a 2.6 MiB no-access view
+# after its 64 GiB and 32 GiB reservations; the console rejects the null-address reserve and mmap,
+# then the game dereferences the failed allocation. Extend this fallback to moderate reservations in
+# a 64-bit guest, but never give a WOW64 guest an address above its 32-bit user-space limit.
+# Later (run-0123) the game reserved 1 MiB and 1.5 MiB views the kernel
+# also refused at a kernel-chosen address (rc 0x8002000c) and mmap failed: the high range takes any size now. The
+# atomic cursor keeps concurrent allocations disjoint; a failed reservation advances without
+# overwriting an existing mapping.
 text=substitute(text,'''void *anon_mmap_alloc( size_t size, int prot )
 {
     assert( !(size & host_page_mask) );
 
     return mmap( NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0 );
-}''','''void *anon_mmap_alloc( size_t size, int prot )
+}''','''#ifdef __ORBIS__
+static int pw_direct_map( char *addr, size_t size, int unix_prot );
+static uintptr_t pw_anon_high_reserve_cursor = 0x1000000000ULL;
+/* the high range's PWVM lines: the first 64 only (a big game reserves thousands of views) */
+static LONG pw_high_log_count;
+#define PW_HIGH_LOG(...) do { if (__sync_add_and_fetch( &pw_high_log_count, 1 ) <= 64) ERR( __VA_ARGS__ ); } while (0)
+
+static void *pw_anon_reserve_high( size_t size )
+{
+    extern int pw_ps4_kernel_reserve( void **address, size_t bytes, int flags, size_t alignment );
+    extern int pw_ps4_kernel_unmap( void *address, size_t bytes );
+    const uintptr_t limit = 0x700000000000ULL;
+    uintptr_t step = size + host_page_size;
+
+    if (step < size) return MAP_FAILED;
+    for (unsigned int attempt = 0; attempt < 64; attempt++)
+    {
+        uintptr_t base = __sync_fetch_and_add( &pw_anon_high_reserve_cursor, step );
+        void *ptr;
+        int rc;
+
+        if (base >= limit || size > limit - base) break;
+        ptr = (void *)base;
+        rc = pw_ps4_kernel_reserve( &ptr, size, 0x10 | 0x80, host_page_size );
+        if (!rc && ptr == (void *)base)
+        {
+            PW_HIGH_LOG( "PWVM high reserve size %#zx at %p succeeded (attempt %u)\\n", size, ptr, attempt + 1 );
+            return ptr;
+        }
+        if (!rc && ptr)
+        {
+            int unmap_rc = pw_ps4_kernel_unmap( ptr, size );
+            PW_HIGH_LOG( "PWVM high reserve size %#zx requested %p got %p; released rc=%#x\\n",
+                 size, (void *)base, ptr, unmap_rc );
+        }
+        else if (attempt < 8 || !(attempt & 15))
+            PW_HIGH_LOG( "PWVM high reserve size %#zx at %p failed rc=%#x (attempt %u)\\n",
+                 size, (void *)base, rc, attempt + 1 );
+    }
+    ERR( "PWVM high reserve exhausted for %#zx bytes\\n", size );
+    return MAP_FAILED;
+}
+#endif
+
+void *anon_mmap_alloc( size_t size, int prot )
 {
     assert( !(size & host_page_mask) );
 
@@ -731,7 +787,32 @@ text=substitute(text,'''void *anon_mmap_alloc( size_t size, int prot )
         int rc = pw_ps4_kernel_reserve( &ptr, size, 0, host_page_size );
 
         if (!rc && ptr) return ptr;
-        ERR( "PWVM reserve of %#zx bytes failed rc=%#x; trying mmap\\n", size, rc );
+        PW_HIGH_LOG( "PWVM reserve of %#zx bytes failed rc=%#x; trying high reservation/mmap\\n", size, rc );
+        if (!is_wow64() && (ptr = pw_anon_reserve_high( size )) != MAP_FAILED)
+            return ptr;
+    }
+    else
+    {
+        /* Cyberpunk 2077 (05.47 run-0137): with the kernel's range full, the 1 MiB chunk of Wine's page
+         * protection table (alloc_pages_vprot, read/write) failed here and the 4 GiB reservation that needed
+         * it returned STATUS_NO_MEMORY. Accessible memory then comes from a high reservation backed by
+         * zeroed direct memory (pw_direct_map), with the protection asked for. */
+        extern int pw_ps4_kernel_unmap( void *address, size_t bytes );
+        void *ptr = mmap( NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0 ), *high;
+
+        if (ptr != MAP_FAILED || is_wow64()) return ptr;
+        if ((high = pw_anon_reserve_high( size )) != MAP_FAILED)
+        {
+            if (!pw_direct_map( high, size, prot ))
+            {
+                if (prot != (PROT_READ | PROT_WRITE)) mprotect( high, size, prot );
+                PW_HIGH_LOG( "PWVM anon %#zx bytes prot %#x: direct memory at high %p\\n", size, prot, high );
+                return high;
+            }
+            pw_ps4_kernel_unmap( high, size );
+        }
+        errno = ENOMEM;
+        return MAP_FAILED;
     }
 #endif
     return mmap( NULL, size, prot, MAP_PRIVATE | MAP_ANON, -1, 0 );
@@ -834,6 +915,18 @@ text=substitute(text,'''    if (host_start < host_end) anon_mmap_fixed( host_sta
 #else
     if (host_start < host_end) anon_mmap_fixed( host_start, host_end - host_start, PROT_NONE, 0 );
 #endif''','virtual.c')
+# W303: the high-address fallback for very large PROT_NONE reservations can return a range
+# beyond the 34 GiB host allocation cap above. Wine's protection table is sized only to that
+# cap, so create_view() asserts while recording the reservation (observed with Cyberpunk's
+# 64 GiB reservation at 128 GiB). Grow only the table's index range to the same ceiling as
+# pw_anon_reserve_high; keep host_addr_space_limit unchanged for ordinary placement policy.
+text=substitute(text,'''    pages_vprot_size = ((size_t)host_addr_space_limit >> page_shift >> pages_vprot_shift) + 1;''','''    {
+        size_t pw_vprot_limit = (size_t)host_addr_space_limit;
+#ifdef __ORBIS__
+        if (pw_vprot_limit < 0x700000000000ULL) pw_vprot_limit = 0x700000000000ULL;
+#endif
+        pages_vprot_size = (pw_vprot_limit >> page_shift >> pages_vprot_shift) + 1;
+    }''','virtual.c')
 selected=work/'virtual.c';selected.write_text(text)
 obj=work/'virtual.o'
 command=[str(selected) if arg==str(original) else str(obj) if arg==str(ROOT/'build/wine-boot/virtual.o') else arg

@@ -106,17 +106,23 @@ float Painter::ButtonWidth(const std::string& label, bool primary, int icon) con
   return 56 + Width(20, label, primary) + (icon >= 0 ? 32 : 0);
 }
 
-float Painter::ButtonAt(float x, float y, const std::string& label, bool primary, bool focus, bool disabled, int icon) {
+float Painter::ButtonAt(float x, float y, const std::string& label, bool primary, bool focus, bool disabled, int icon,
+                        bool accent) {
   const float size = 20, h = 60;
   const float icon_w = icon >= 0 ? 32 : 0;
   const float w = ButtonWidth(label, primary, icon);
   const unsigned alpha = disabled ? 0x66 : 0xff;
+  // #217: the accent fill and ring follow the selection, so only the button the pad is on looks selected; the
+  // screen's primary action keeps only its bold label (it was always accent-filled and read as selected)
   if (focus) {
-    sd_round(c_, x - 7, y - 7, w + 14, h + 14, 14, Alpha(primary ? kAccent : kHi, alpha));
+    sd_round(c_, x - 7, y - 7, w + 14, h + 14, 14, Alpha(kAccent, alpha));
     sd_round(c_, x - 4, y - 4, w + 8, h + 8, 12, kBottom);
   }
-  sd_round(c_, x, y, w, h, 9, Alpha(primary ? kAccent : kRaise, alpha));
-  const std::uint32_t ink = primary ? 0xff04121f : kInk;
+  // a disabled button keeps its dimmed raised look; the ring shows the focus. `accent`: a screen's main action that the
+  // pad never selects (ADD on the found list, run by OPTIONS) keeps the fill, dimmed when disabled, as before #217
+  const bool lit = (focus && !disabled) || accent;
+  sd_round(c_, x, y, w, h, 9, Alpha(lit ? kAccent : kRaise, alpha));
+  const std::uint32_t ink = lit ? 0xff04121f : kInk;
   if (icon >= 0) sd_icon(c_, icon, x + 26, y + 18, 24, Alpha(ink, alpha));
   Text(x + 28 + icon_w, y + (h - size * 1.25f) / 2, size, Alpha(ink, alpha), label, primary);
   return w;
@@ -277,6 +283,9 @@ namespace {
 void DrawFrame(Painter& p, const Frame& frame) {
   p.Background();
   p.TopBar(frame.tab, frame.power_focus, frame.download_name, frame.download_permille, frame.clock, frame.brand);
+  // The center-right slot stays clear of the five tabs and the account/clock area. During a game
+  // download its progress owns this space; the update remains available in Settings.
+  if (!frame.update_banner.empty() && frame.download_permille < 0) p.Chip(1130, 82, frame.update_banner, true);
 }
 
 void More(Painter& p, float x, float y) {
@@ -391,7 +400,14 @@ void DrawGame(Painter& p, const GameView& view) {
                                      : view.state == kRunning                                                    ? kOk
                                      : view.state == kNotInstalled                                               ? kDim
                                                                                                                  : kAccent;
-  const float status_w = p.TextFit(532, 330, 21, status_color, view.status, view.status_chip.empty() ? 1170 : 900);
+  // #217: Cross runs the selected button, so "CROSS TO" in the status line and the hint bar's Cross name its action
+  // (none when it is disabled), not always the first button's
+  const bool focus_ok = view.focus >= 0 && static_cast<std::size_t>(view.focus) < view.buttons.size();
+  const bool focus_enabled =
+      focus_ok && !(static_cast<std::size_t>(view.focus) < view.disabled.size() && view.disabled[view.focus]);
+  std::string status = view.status;
+  if (view.cross_hint && focus_enabled) status += "  \xc2\xb7  CROSS TO " + view.buttons[view.focus];
+  const float status_w = p.TextFit(532, 330, 21, status_color, status, view.status_chip.empty() ? 1170 : 900);
   if (!view.status_chip.empty()) p.Chip(532 + status_w + 14, 330, view.status_chip, true);
   // the actions: a button that would pass the panel's text edge (1700, its focus ring included) starts a second line
   float x = 530, row_y = 384;
@@ -418,7 +434,12 @@ void DrawGame(Painter& p, const GameView& view) {
   }
   // the note stays under the facts when a second line of actions pushed them down
   p.Wrap(532, std::max(810.0f, y + 14), 1150, 17, 25, view.note_warn ? kWarn : kDim, view.note, 3);
-  p.HintBar(view.hints);
+  std::vector<Hint> hints = view.hints;
+  if (focus_ok && !hints.empty() && hints[0].button == kCross) {
+    if (focus_enabled) hints[0].label = view.buttons[view.focus];
+    else hints.erase(hints.begin());
+  }
+  p.HintBar(hints);
 }
 
 namespace {
@@ -548,7 +569,7 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
   p.Text(96, 166, 38, kInk, "DOWNLOADS");
   p.Text(98, 216, 16, kDim, view.subtitle);
   p.Wrap(98, 282, 360, 17, 25, kDim,
-         "One download at a time. The desktop and a running game keep working while Steam downloads.", 5);
+         "Add games to the queue. Steam downloads them one at a time while the desktop and a running game keep working.", 5);
   p.Panel(510, 180, 1304, 740);
   int row = 0;
   float y = 222;
@@ -590,10 +611,11 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
     }
     y += 14;
   };
+  section("QUEUED GAMES - SQUARE REMOVES", view.queued);
   section("PAUSED", view.paused);
   section("FINISHED THIS SESSION", view.finished);
-  p.HintBar({{kNoButton, kUpDown, "CHOOSE"}, {kCross, "", "OPEN GAME"},
-             {kSquare, "", view.active ? "PAUSE" : "RESUME"}, {kNoButton, "L1 / R1", "SECTIONS"},
+  p.HintBar({{kNoButton, kUpDown, "CHOOSE"}, {kCross, "", "OPEN / START NEXT"},
+             {kSquare, "", view.active ? "PAUSE / REMOVE" : "REMOVE"}, {kNoButton, "L1 / R1", "SECTIONS"},
              {kNoButton, "OPTIONS", "POWER"}});
 }
 
@@ -650,12 +672,25 @@ void DrawSettings(Painter& p, const SettingsView& view) {
   p.TextFit(98, 216, 16, kDim, view.subtitle, 400);
   p.Panel(510, 180, 1304, 740);
   p.Text(590, 222, 24, kAccent, "ORBISDESK & STEAM");
+  // The rows scroll inside the panel: at most kVisible of them, with the selected one kept in view, so the
+  // description below them stays inside the panel however many rows Settings has.
+  constexpr int kVisible = 7;
+  const int count = static_cast<int>(view.rows.size());
+  const int shown = std::min(count, kVisible);
+  const int first = std::clamp(view.selected - kVisible / 2, 0, std::max(0, count - kVisible));
   float y = 268;
-  for (std::size_t i = 0; i < view.rows.size(); ++i, y += 68) {
-    const auto& row = view.rows[i];
-    const bool sel = static_cast<int>(i) == view.selected;
+  for (int i = first; i < first + shown; ++i, y += 68) {
+    const auto& row = view.rows[static_cast<std::size_t>(i)];
+    const bool sel = i == view.selected;
     const std::string value = sel && row.choice ? "<  " + row.value + "  >" : row.value;
     p.Row(590, y, 1144, 58, row.label, value, sel ? 1 : 0, row.dim_value ? kDim : kAccent);
+  }
+  if (count > kVisible) {  // a scroll bar beside the rows
+    const float track = static_cast<float>(shown) * 68 - 10;
+    const float thumb = std::max(40.0f, track * static_cast<float>(shown) / static_cast<float>(count));
+    const float at = (track - thumb) * static_cast<float>(first) / static_cast<float>(count - kVisible);
+    sd_round(p.canvas(), 1748, 268, 6, track, 3, Alpha(kDim, 60));
+    sd_round(p.canvas(), 1748, 268 + at, 6, thumb, 3, kAccent);
   }
   y += 24;
   float used = 0;
@@ -839,7 +874,7 @@ void DrawFound(Painter& p, const FoundView& view) {
   if (first + shown < count) More(p, 1500, 690);
   p.Wrap(312, 700, 1300, 17, 25, kDim, view.note, 2);
   const std::string add = ticked == 1 ? "ADD 1 GAME" : "ADD " + std::to_string(ticked) + " GAMES";
-  const float w = p.ButtonAt(310, 780, add, true, false, ticked == 0);
+  const float w = p.ButtonAt(310, 780, add, true, false, ticked == 0, -1, true);
   p.ButtonAt(310 + w + 16, 780, "BROWSE FOR AN EXE...", false, false, false);
   p.HintBar(view.hints);
 }

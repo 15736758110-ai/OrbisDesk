@@ -19,11 +19,13 @@
 // token, sign-in link or game. A line holding any of this run's secrets is withheld whole.
 // Host: steam_client; buttons from stdin ("x", "o", "t", "u", "d").
 #include <errno.h>
+#include <ctype.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -31,6 +33,7 @@
 #include <unistd.h>
 
 #include <strings.h>
+#include <dirent.h>
 
 #include <algorithm>
 #include <atomic>
@@ -47,6 +50,7 @@
 #include <vector>
 
 #include <mbedtls/x509_crt.h>
+#include <mbedtls/sha256.h>
 
 #include "steam/backend/app_info.h"
 #include "steam/backend/auth_client.h"
@@ -54,6 +58,7 @@
 #include "steam/backend/cm_client.h"
 #include "steam/backend/family_groups.h"
 #include "steam/backend/http_client.h"
+#include "steam/backend/json.h"
 #include "steam/backend/library_client.h"
 #include "steam/backend/native_network.h"
 #include "steam/backend/ws_client.h"
@@ -62,6 +67,7 @@
 #include "steam_session.h"
 #include "steam_emu.h"
 #include "steam_shortcut.h"
+#include "steam_known_games.h"
 #include "steam_storage.h"
 #include "steam_nonsteam.h"
 #include "steam_bp.h"
@@ -112,6 +118,7 @@ namespace {
 int log_fd = -1;
 std::mutex secrets_mutex;
 std::vector<std::string> secrets;  // this run's account name and tokens: no log line may hold them
+constexpr char kValveClientFolder[] = "/data/orbisdesk/steam-client/client";
 
 void Secret(const std::string& value) {
   if (value.size() < 3) return;
@@ -698,6 +705,22 @@ std::string SteamLanguage() {
   return std::find(kSteamLanguages.begin(), kSteamLanguages.end(), text) != kSteamLanguages.end() ? text : "english";
 }
 
+// Settings > Download connections: chunks a Steam or Epic download fetches at once. The console's TCP connections
+// each carry little from a far CDN, so more of them make a download faster, up to what the line and the drive take.
+// Epic's installer reads the same file (native/epic/epic_ui.inc.cpp).
+const std::vector<int> kDownloadWorkerChoices = {2, 4, 6, 8, 12, 16};
+constexpr char kDownloadWorkersFile[] = DATA_DIR "/download-workers.txt";
+
+int DownloadWorkers() {
+  std::string text;
+  int error = 0;
+  if (!ReadAll(kDownloadWorkersFile, &text, &error)) return orbisdesk::kDefaultDownloadWorkers;
+  const int value = std::atoi(text.c_str());
+  return std::find(kDownloadWorkerChoices.begin(), kDownloadWorkerChoices.end(), value) != kDownloadWorkerChoices.end()
+             ? value
+             : orbisdesk::kDefaultDownloadWorkers;
+}
+
 std::string Size(std::uint64_t bytes) {
   char text[32];
   if (bytes >= (1ull << 30)) snprintf(text, sizeof(text), "%.1f GB", static_cast<double>(bytes) / (1ull << 30));
@@ -799,23 +822,48 @@ bool ShortcutThroughLauncher(std::uint32_t app, const std::string& root);
 
 // What came of an install, as its result page says it (without the footer): the shortcuts S5 makes, the
 // emulator turned back on. Runs where the install ran (Big Picture's download thread, or the page's own).
+std::string SteamStubInstallLines(const Game& game, const std::string& root);  // steam_bigpicture.inc.cpp
+
 std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, const std::string& root,
                           const orbisdesk::GameStorage& storage, const orbisdesk::InstallResult& result, bool emulator) {
   std::string page;
   if (result.ok) {
     if(!orbisdesk::RememberGameStorage(game.app,storage,true))note("PWSTEAM storage installed location_save=0");
-    page = "INSTALLED\n" + game.name + "\n";
-    // SteamStub first, with the supported Valve Steam Online path made explicit.
-    if (result.steamstub)
-      page += WARN_LINE "STEAMSTUB DRM: DIRECT MODE CANNOT START THIS GAME. CHOOSE VALVE STEAM (ONLINE) IN LAUNCH MODE, "
-              "THEN PLAY. THE GAME STILL CHECKS YOUR STEAM ACCOUNT.\n";
+    // Valve's library list only when its client is downloaded (Online mode); Play in Online registers again
+    std::string registration_error;
+    const bool valve_client=orbisdesk::PathExists(std::string(kValveClientFolder)+"/steamapps");
+    const bool valve_registered=!valve_client||orbisdesk::RegisterValveSteamGame(
+        root,kValveClientFolder,orbisdesk::StorageWindowsPath(kValveClientFolder,""),&registration_error,note);
+    note("PWSTEAM install valve_registration app=%u client=%d ok=%d reason=%s",game.app,valve_client,valve_registered,
+         valve_registered?"none":registration_error.c_str());
+    // SteamStub, found in the installed executables (the check before the download is gone, PR 295): its own page,
+    // and Valve Steam (Online) as the game's mode when nobody chose one, before the shortcuts below follow the mode
+    page = std::string(result.steamstub ? "INSTALLED - STEAMSTUB DRM\n" : "INSTALLED\n") + game.name + "\n";
+    if (result.steamstub) page += SteamStubInstallLines(game, root);
     page += "FILES: " + std::to_string(result.verified) + " VERIFIED - " + Size(result.bytes) + "\n";
+    if(!valve_registered)
+      page += WARN_LINE "VALVE STEAM COULD NOT REGISTER THIS INSTALL YET: " + Upper(registration_error) + ".\n";
     if (orbisdesk::RegistrySeedState(root) == "pending")
       page += "TITLE REGISTRY SEED: IT WILL BE APPLIED ON THIS GAME'S FIRST START.\n";
-    if (!plan.executable.empty())
+    // the program Play starts: the chosen one when there is one (EXECUTABLE, or a known game's, written by this install:
+    // Skyrim SE's SkyrimSE.exe over Steam's SkyrimSELauncher.exe), with Steam's entry beside it
+    const auto chosen = orbisdesk::ReadLaunchOverride(root);
+    if (chosen.set && strcasecmp(chosen.program.c_str(), plan.executable.c_str()) != 0) {
+      orbisdesk::LaunchCheck check;
+      const int fd = open((root + "/" + chosen.program).c_str(), O_RDONLY);
+      if (fd >= 0) {
+        orbisdesk::ParsePe([fd](std::uint8_t* data, std::size_t size, std::uint64_t offset) {
+          return pread(fd, data, size, static_cast<off_t>(offset)) == static_cast<ssize_t>(size);
+        }, &check);
+        close(fd);
+      }
+      page += "EXECUTABLE: " + chosen.program + " - " + (check.pe && !check.arch.empty() ? check.arch : "NOT READ") +
+              (plan.executable.empty() ? std::string() : " (STEAM'S ENTRY: " + plan.executable + ")") + "\n";
+    } else if (!plan.executable.empty()) {
       page += "EXECUTABLE: " + plan.executable + " - " + (result.arch.empty() ? "NOT READ" : result.arch) + "\n";
-    else
+    } else {
       page += "STEAM GIVES NO WINDOWS EXECUTABLE.\n";
+    }
     page += std::string("USES STEAM API: ") + (result.steam_api ? "YES" : "NO") + "\n";
     if (plan.languages.size() > 1) page += "LANGUAGE: " + LanguageName(plan.language) + "\n";
     // S5: a launcher in OrbisDesk's Explorer (Desktop and Start menu - Programs - Steam)
@@ -840,7 +888,8 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
       // its configs.user.ini is written again, with the language just installed
       page += on ? "STEAM API EMULATOR: TURNED BACK ON, IN " + LanguageName(plan.language.empty() ? "english" : plan.language) + ".\n"
                  : "STEAM API EMULATOR: " + failure + "\n";
-    } else if (result.steam_api) {
+    } else if (result.steam_api && !result.steamstub) {
+      // not for SteamStub: the emulator does not get past it, the page above says Online
       page += "TO PLAY WITHOUT STEAM: OPEN IT FROM THE LIST AND TURN ON THE STEAM API EMULATOR.\n";
     }
   } else {
@@ -850,8 +899,50 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
 }
 
 void InstallGame(Context& context, const playden::StoredSession& session, const Library& library, const Game& game,
-                 Installs* installs, const std::string& language, bool choose_language) {
-  if (DownloadRunning()) {
+                 Installs* installs, const std::string& language, bool choose_language, bool queue_add = false,
+                 const QueuedInstallOptions* queued = nullptr, bool* skipped = nullptr) {
+  if (skipped) *skipped = false;
+  if (queue_add && DownloadRunning()) {
+    // The running download owns the shared CM client for as long as it runs (depot keys, CDN tokens, reconnects),
+    // so a game added now is not planned here: only its destination is chosen. Its depots are planned when its
+    // turn comes, with the connection free; a plan that fails then skips it (StartNextQueuedInstall).
+    orbisdesk::GameStorage storage;
+    std::string root = GameRoot(game.app);
+    if (orbisdesk::PendingGameMove(game.app)) {
+      StorageMessage("DOWNLOAD QUEUE\n" + game.name + " HAS A MOVE TO FINISH. OPEN IT AFTER THE DOWNLOAD ENDS.");
+      return;
+    }
+    if (orbisdesk::KnownInstalledGame(game.app) || orbisdesk::PathExists(root + "/" + kLanguageFile)) {
+      // installed or paused: it resumes in its own folder
+      if (!orbisdesk::GameLocationAvailable(game.app) || !orbisdesk::StorageForGame(root, &storage)) {
+        StorageMessage("STORAGE UNAVAILABLE\nRECONNECT THE DRIVE THAT HOLDS THIS GAME.");
+        return;
+      }
+    } else {
+      bool make_default = false;
+      if (!DefaultInstallStorage(&storage) &&
+          !ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, game.windows_bytes, true, &make_default))
+        return;
+      if (make_default) SaveDefaultStorageId(storage.id);
+      root = orbisdesk::StorageGameRoot(storage, game.app);
+    }
+    const auto space = orbisdesk::MeasureFreeSpace(root);
+    steam_ui_show(("ADD TO DOWNLOAD QUEUE\n" + game.name + "\nINSTALL SIZE: " + Size(game.windows_bytes) +
+                   "\nFREE ON SELECTED STORAGE: " + (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) +
+                   "\nFOLDER: " + root + "\nITS DEPOTS ARE CHOSEN WHEN ITS TURN COMES, AFTER " + download->name + "." +
+                   (space.ok ? PAGE_FOOTER "X: ADD TO QUEUE     O: BACK" : PAGE_FOOTER "X: QUEUE ANYWAY     O: BACK"))
+                      .c_str(),
+                  nullptr);
+    if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) return;
+    // an empty language: the installed, paused or Steam language when it starts (InstallGame's own order).
+    if (!QueueInstall(game.app, {storage.id, language, !space.ok})) {
+      StorageMessage("DOWNLOAD QUEUE\nTHIS GAME IS ALREADY DOWNLOADING OR QUEUED, OR THE QUEUE IS FULL.");
+      return;
+    }
+    StorageMessage("DOWNLOAD QUEUE\n" + game.name + " ADDED. IT STARTS AFTER THE GAMES BEFORE IT.");
+    return;
+  }
+  if (DownloadRunning() && !queue_add) {
     // one install at a time: the running one shares the CM connection this one would plan with
     StorageMessage("ONE DOWNLOAD AT A TIME\n" + download->name +
                    " IS DOWNLOADING. PAUSE IT IN DOWNLOADS OR WAIT UNTIL IT ENDS.");
@@ -883,9 +974,35 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   orbisdesk::InstallPlan plan;
   std::string root = GameRoot(game.app);
   orbisdesk::GameStorage storage;
-  if(orbisdesk::PendingGameMove(game.app)){MoveGame(game);return;}
+  if (orbisdesk::PendingGameMove(game.app)) {
+    // a queued run never opens the move's pages on its own: the game leaves the queue (StartNextQueuedInstall)
+    if (queued) {
+      if (skipped) *skipped = true;
+      note("PWSTEAM install_queue skipped app=%u reason=pending-move", game.app);
+      return;
+    }
+    MoveGame(game);
+    return;
+  }
   const bool known=orbisdesk::KnownInstalledGame(game.app);
-  if(known||orbisdesk::PathExists(root+"/"+kLanguageFile)){
+  // installed or paused: it stays in its own folder, queued or not
+  const bool has_folder = known || orbisdesk::PathExists(root + "/" + kLanguageFile);
+  if (queued) {
+    auto drives = orbisdesk::GameStorages();
+    auto selected = std::find_if(drives.begin(), drives.end(), [&](const auto& drive) {
+      return drive.id == queued->storage_id;
+    });
+    std::string storage_error;
+    if (selected == drives.end() || !orbisdesk::PrepareGameStorage(&*selected, &storage_error)) {
+      if (skipped) *skipped = true;
+      note("PWSTEAM install_queue skipped app=%u reason=storage-unavailable", game.app);
+      return;
+    }
+    storage = *selected;
+    root = orbisdesk::StorageGameRoot(storage, game.app);
+  } else if (queue_add && !has_folder) {
+    // Resolve the Windows depot plan before asking where to put the game.
+  } else if(has_folder){
     if(!orbisdesk::GameLocationAvailable(game.app)||!orbisdesk::StorageForGame(root,&storage)){StorageMessage("STORAGE UNAVAILABLE\nRECONNECT THE DRIVE THAT HOLDS THIS GAME.");return;}
   }else{
     // Big Picture: the default drive when one is set and present, else the picker
@@ -920,6 +1037,15 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   if (language.empty() && installed_language.empty() && pending_language.empty())
     note("PWSTEAM plan steam_language=%s", asked.c_str());
   if (!orbisdesk::PlanInstall(info, dlc_apps, licenses, asked, note, &plan, adopted)) {
+    if (queue_add || queued) {
+      if (skipped) *skipped = queued != nullptr;
+      note("PWSTEAM install_queue skipped app=%u reason=no-plan failure=%s", game.app, plan.failure.c_str());
+      if (queue_add) {
+        steam_ui_show(("CANNOT QUEUE\n" + game.name + "\n" + plan.failure + PAGE_FOOTER "O: BACK").c_str(), nullptr);
+        steam_ui_wait(STEAM_UI_CIRCLE);
+      }
+      return;
+    }
     steam_ui_show(("CANNOT INSTALL\n" + game.name + "\n" + plan.failure + PAGE_FOOTER "O: BACK").c_str(), nullptr);
     steam_ui_wait(STEAM_UI_CIRCLE);
     return;
@@ -961,32 +1087,17 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
       return;
     }
   }
-  if(!orbisdesk::GameStorageAvailable(storage))return;
-  const bool again = orbisdesk::Installed(root);
-  // SteamStub before the download, for a new or resumed install (W293 brought Alice: Madness Returns and
-  // BioShock down whole before their .bind showed): the manifests and the executables' first chunks
-  // only. An installed game's record already says it. Detection only, nothing works around the DRM.
-  orbisdesk::Precheck precheck;
-  bool steamstub_anyway = false;
-  if (!again) {
-    steam_ui_show(("INSTALL\n" + game.name + "\nCHECKING THE GAME EXECUTABLE FOR STEAMSTUB DRM...").c_str(), nullptr);
-    const std::atomic<bool> no_cancel{false};
-    precheck = orbisdesk::PrecheckExecutables(context.ca, *context.cm, session, plan, no_cancel, note);
-    if (precheck.steamstub) {
-      steam_ui_show(("STEAMSTUB DRM\n" + game.name + "\n" WARN_LINE
-                     "DIRECT MODE CANNOT START THIS GAME. VALVE STEAM (ONLINE) IS THE INTENDED MODE: IT USES YOUR "
-                     "SIGNED-IN STEAM ACCOUNT FOR THE DRM CHECK. AFTER INSTALL, CHOOSE IT IN LAUNCH MODE.\nONLY THE "
-                     "START OF THE EXECUTABLE WAS DOWNLOADED TO CHECK IT: " +
-                     Size(precheck.fetched) + ".\nTHE FULL INSTALL WOULD TAKE " + Size(plan.install_bytes) + "." PAGE_FOOTER
-                     "O: DO NOT INSTALL     OPTIONS: INSTALL FOR STEAM ONLINE")
-                        .c_str(),
-                    nullptr);
-      const unsigned answer = steam_ui_wait(STEAM_UI_CIRCLE | STEAM_UI_OPTIONS);
-      note("PWSTEAM precheck answer=%s", answer == STEAM_UI_OPTIONS ? "install_anyway" : "back");
-      if (answer != STEAM_UI_OPTIONS) return;
-      steamstub_anyway = true;
-    }
+  if (queue_add && !has_folder) {
+    bool make_default = false;
+    if (!ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, plan.install_bytes, true, &make_default)) return;
+    if (make_default) SaveDefaultStorageId(storage.id);
+    root = orbisdesk::StorageGameRoot(storage, game.app);
   }
+  if(!orbisdesk::GameStorageAvailable(storage)) {
+    if (skipped) *skipped = queued != nullptr;
+    return;
+  }
+  const bool again = orbisdesk::Installed(root);
   const auto space = orbisdesk::MeasureFreeSpace(root);
   note("PWSTEAM plan space ok=%d free=%llu", space.ok, static_cast<unsigned long long>(space.bytes));
   // each attempt of the measurement on a line of its own (a getfsstat list can be long)
@@ -997,15 +1108,11 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
     from = bar == std::string::npos ? space.detail.size() : bar + 3;
   }
   // appinfo may leave a depot's download size out (0): unknown, not nothing to download
-  std::string page = "INSTALL\n" + game.name + "\nINSTALLED SIZE: " + Size(plan.install_bytes) + "\nDOWNLOAD: " +
+  std::string page = (queue_add ? "ADD TO DOWNLOAD QUEUE\n" : "INSTALL\n") + game.name +
+                     "\nINSTALLED SIZE: " + Size(plan.install_bytes) + "\nDOWNLOAD: " +
                      (plan.download_bytes ? "UP TO " + Size(plan.download_bytes) : std::string("NOT GIVEN BY STEAM")) +
                      "\nFREE ON SELECTED STORAGE: " +
                      (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) + "\nFOLDER: " + root + "\n";
-  if (steamstub_anyway)
-    page += WARN_LINE "STEAMSTUB: DIRECT MODE CANNOT START THIS GAME. AFTER INSTALL, CHOOSE VALVE STEAM (ONLINE) IN "
-            "LAUNCH MODE.\n";
-  else if (!again && !precheck.ran)
-    page += WARN_LINE "THE EXECUTABLE COULD NOT BE CHECKED FOR STEAMSTUB BEFORE THE DOWNLOAD: " + precheck.failure + "\n";
   if (!space.ok)
     page += WARN_LINE "CHECK THE FREE SPACE IN SETTINGS - STORAGE. IF THE CONSOLE FILLS UP THE INSTALL STOPS "
             "WITH A MESSAGE AND WHAT WAS DOWNLOADED STAYS.\n";
@@ -1022,12 +1129,34 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
     page += "ALREADY INSTALLED: X DOWNLOADS THE FILES OF THE NEW LANGUAGE AND VERIFIES THE REST. "
             "FILES ONLY THE OLD LANGUAGE USED STAY IN THE FOLDER.\n";
   else if (again) page += "ALREADY INSTALLED: X VERIFIES IT AND DOWNLOADS ONLY WHAT IS MISSING OR CHANGED.\n";
-  page += space.ok ? PAGE_FOOTER "X: INSTALL     O: BACK" : PAGE_FOOTER "X: INSTALL ANYWAY     O: BACK";
-  steam_ui_show(page.c_str(), nullptr);
-  if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) return;
+  if (queue_add) page += space.ok ? PAGE_FOOTER "X: ADD TO QUEUE     O: BACK"
+                                  : PAGE_FOOTER "X: QUEUE ANYWAY     O: BACK";
+  else if (!queued) page += space.ok ? PAGE_FOOTER "X: INSTALL     O: BACK" : PAGE_FOOTER "X: INSTALL ANYWAY     O: BACK";
+  if (!queued) {
+    steam_ui_show(page.c_str(), nullptr);
+    if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) return;
+  }
   // without a measurement, X is the user's word that the space is there
-  const bool unmeasured_ok = !space.ok;
-  if(!orbisdesk::GameStorageAvailable(storage)||!orbisdesk::RememberGameStorage(game.app,storage,false)){StorageMessage("STORAGE UNAVAILABLE\nCOULD NOT SAVE THE INSTALL LOCATION.");return;}
+  const bool unmeasured_ok = queued ? queued->unmeasured_ok : !space.ok;
+  if (queue_add) {
+    QueuedInstallOptions options{storage.id, plan.language, unmeasured_ok};
+    if (!QueueInstall(game.app, options)) {
+      StorageMessage("DOWNLOAD QUEUE\nTHIS GAME IS ALREADY DOWNLOADING OR QUEUED, OR THE QUEUE IS FULL.");
+      return;
+    }
+    if (!DownloadRunning()) queued_install_auto_start = true;
+    StorageMessage("DOWNLOAD QUEUE\n" + game.name + " ADDED. ITS INSTALL CHOICES ARE SAVED.");
+    return;
+  }
+  if (!orbisdesk::GameStorageAvailable(storage) || !orbisdesk::RememberGameStorage(game.app, storage, false)) {
+    if (queued) {
+      if (skipped) *skipped = true;
+      note("PWSTEAM install_queue skipped app=%u reason=storage-record-failed", game.app);
+      return;
+    }
+    StorageMessage("STORAGE UNAVAILABLE\nCOULD NOT SAVE THE INSTALL LOCATION.");
+    return;
+  }
   note("PWSTEAM install start again=%d unmeasured_ok=%d language=%s installed_language=%s", again, unmeasured_ok,
        plan.language.c_str(), installed_language.c_str());
   // gbe_fork's DLL would fail the verification and be replaced by Steam's: the game's own DLLs go
@@ -1042,6 +1171,10 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
       const bool forgot = orbisdesk::ForgetEmulator(root);
       note("PWSTEAM install emu_restore_failed forgot=%d errno=%d", forgot, forgot ? 0 : errno);
       if (!forgot) {
+        if (queued) {  // no page in a queued run: it leaves the queue (RunQueuedInstall)
+          if (skipped) *skipped = true;
+          return;
+        }
         steam_ui_show(("CANNOT VERIFY\n" + game.name + "\n" + failure + PAGE_FOOTER "O: BACK").c_str(), nullptr);
         steam_ui_wait(STEAM_UI_CIRCLE);
         return;
@@ -1054,7 +1187,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
     note("PWSTEAM install language_file write=0 errno=%d", errno);
   if (background_installs) {
     // Big Picture: the download runs on while the screens stay usable (Downloads shows it)
-    StartDownload(context, session, game, plan, root, storage, unmeasured_ok, again, std::move(precheck), emulator);
+    StartDownload(context, session, game, plan, root, storage, unmeasured_ok, again, emulator);
     return;
   }
   std::atomic<bool> cancel{false}, done{false};
@@ -1062,7 +1195,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   orbisdesk::InstallResult result;
   std::thread runner([&] {
     result = orbisdesk::RunInstall(context.ca, *context.cm, session, plan, root, cancel, unmeasured_ok, &progress, note,
-                                   again ? nullptr : &precheck,[storage]{return orbisdesk::GameStorageAvailable(storage);});
+                                   [storage]{return orbisdesk::GameStorageAvailable(storage);}, DownloadWorkers());
     done = true;
   });
   steam_ui_take();
@@ -1158,14 +1291,22 @@ bool UninstallGame(const Game& game, const orbisdesk::InstalledRecord& record) {
   // the shortcuts only once the game is gone: a removal that stopped leaves the game installed and its
   // shortcuts in place, and OPTIONS can try again
   orbisdesk::ShortcutRemoval links;
-  if (removed.ok) {links = orbisdesk::RemoveGameShortcuts(game.app, game.name);orbisdesk::ForgetGameStorage(game.app);}
+  bool valve_library_removed=true;
+  if (removed.ok) {
+    if(orbisdesk::PathExists(std::string(kValveClientFolder)+"/steamapps"))
+      valve_library_removed=orbisdesk::UnregisterValveSteamGame(record,root,kValveClientFolder);
+    links = orbisdesk::RemoveGameShortcuts(game.app, game.name);
+    orbisdesk::ForgetGameStorage(game.app);
+  }
   note("PWSTEAM uninstall done ok=%d ms=%lld shortcuts_prefix=%d desktop=%s start=%s shortcut_errno=%d", removed.ok,
        static_cast<long long>(ms), links.prefix, removed.ok ? links.desktop.c_str() : "kept",
        removed.ok ? links.start.c_str() : "kept", links.error);
+  if(removed.ok)note("PWSTEAM uninstall valve_library_removed=%d",valve_library_removed);
   std::string page;
   if (removed.ok) {
     page = "UNINSTALLED\n" + game.name + "\nDELETED: " + std::to_string(removed.files) + " FILES IN " +
            std::to_string(removed.folders + 1) + " FOLDERS.\n";
+    if(!valve_library_removed)page+="\n" WARN_LINE "THE STEAM CLIENT'S INSTALLED-GAME ENTRY COULD NOT BE REMOVED.\n";
     const auto said = [](const std::string& where, const std::string& state) {
       if (state == "removed") return where + ": SHORTCUT DELETED.\n";
       if (state == "absent") return where + ": NO SHORTCUT.\n";
@@ -1348,6 +1489,8 @@ int Run() {
     note("PWSTEAM cm %s", line.c_str());
   });
   context.http = std::make_unique<steam::HttpClient>(context.ca);
+  if (InOrbisDesk() && ReleaseUpdateStatus().phase == ReleaseUpdatePhase::kIdle)
+    StartReleaseUpdateJob(context.ca, false);  // begin during startup; Settings/top bar display the result later
   steam::CmClientHooks hooks;
   steam::HttpClient* http = context.http.get();
   hooks.app_info = [http](const steam::HttpRequest& request, const std::atomic<bool>& c) { return http->Perform(request, c); };
@@ -1528,6 +1671,15 @@ extern "C" const char* pw_hw_steam_open(void) {
     return "busy";
   }
   return StartClientThread() ? "opened" : "error thread";
+}
+
+// Issue 278: KEY MAPPING's R1 and STEAM APP (native/hw_overlay.c, weak there), steam_layouts.inc.cpp
+extern "C" int pw_steam_layout_fetch(const char* exe_windows, char* message, size_t size) {
+  if (!exe_windows || !message || !size) return -1;
+  return OverlayLayoutFetch(exe_windows, message, size);
+}
+extern "C" unsigned pw_steam_layout_app(const char* exe_windows, unsigned set) {
+  return exe_windows ? OverlayLayoutApp(exe_windows, set & 0x7fffffffu) : 0;
 }
 
 // 05.84: a launch mode the overlay's STEAM tab kept for a Steam game started from its tile or shortcut

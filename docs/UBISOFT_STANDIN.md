@@ -2,7 +2,7 @@
 
 [English](UBISOFT_STANDIN.md) | [Español](UBISOFT_STANDIN-es.md)
 
-**Status:** AC2's local transport candidate reached Story and the laboratory on a physical PS4 Pro Baikal, firmware 12.50. The first Animus transition remains white. FC3's product-API candidate reached its logo, and a missing computer-name initialization was verified and corrected in a session; a later whole-title crash remains unresolved. These are partial results, not full-game acceptance. Blood Dragon remains unverified.
+**Status:** the instrumented AC2 mission-resolver candidate passed the first Animus transition on a physical PS4 Pro Baikal, firmware 12.50, and the user continued playing (06.02 / run 0199). The cleaned production DLL still needs its own hardware acceptance. FC3's product-API candidate reached its logo, and a missing computer-name initialization was verified and corrected in a session; a later whole-title crash remains unresolved. These are partial results, not full-game acceptance. Blood Dragon remains unverified.
 
 ## Why, and the boundary
 
@@ -11,7 +11,7 @@ Some Steam games also need Ubisoft's launcher (Uplay, now Ubisoft Connect). On O
 On 2026-12-03 the user approved an exception to the project's "no DRM bypass" rule for this, with this scope:
 
 - **Only these Steam games:** Assassin's Creed II (33230), Far Cry 3 (220240) and Far Cry 3 Blood Dragon (233270). Steam still checks ownership: AC2 runs in Valve Steam (Online) mode ([STEAM_ONLINE.md](STEAM_ONLINE.md)), which uses Valve's own client.
-- **OrbisDesk's own code:** the two DLLs are written from the documented behaviour of Ubisoft's launcher DLLs. No Ubisoft code and no third-party binary is copied or downloaded. The stand-ins answer the game the way the launcher would after an offline sign-in.
+- **Source-built stand-ins:** the two DLLs implement the documented launcher interfaces; the AC2 mission resolver includes an attributed MIT adaptation. No Ubisoft code or third-party binary is copied or downloaded. The stand-ins answer the game the way the launcher would after an offline sign-in.
 - **No other game sees them:** every other game finds no launcher, as before.
 
 Playden for PS5 (0.13.0-beta.2) takes the same approach for Far Cry 3 with a closed pack. OrbisDesk does not use that pack.
@@ -44,7 +44,7 @@ A game looks for the launcher in `HKLM\SOFTWARE\Ubisoft\Launcher` `InstallDir`, 
 - Every export is `__cdecl`. A listener is a game object whose vtable slot 0 is its one callback (`__thiscall`, the callee pops the arguments).
 - `StartLauncher` returns false, which means attached, keep running. It takes the game's Uplay id for the save folder.
 - `GetLoginDetails` answers in the next `Update` with the Windows user name, an empty password and no CD key.
-- For AC2's Uplay product 4 and subservice 7, `GetOrbitServer` queues a real local named-pipe connection, delivered from the next `Update`. The game owns the overlapped server endpoint; the DLL owns the peer and pumps it from `Update`, without a worker or remote server. The bounded byte-stream parser handles fragmented and coalesced frames and closes malformed input. Application requests remain unsupported and receive no invented replies. Other products and subservices still get `INVALID_HANDLE_VALUE` immediately. `GetNetworkTraffic` never answers, as the launcher's DLL does. `GetLocText` returns an empty string.
+- For AC2's Uplay product 4 and subservice 7, `GetOrbitServer` queues a real local named-pipe connection, delivered from the next `Update`. The game owns the overlapped server endpoint; the DLL owns the peer and pumps it from `Update`, without a worker or remote server. The bounded byte-stream parser handles fragmented and coalesced frames and closes malformed input. Known AC2 type-1 mission gates resolve active steps and return type 2 plus the original-pair type-4 acknowledgment; other requests remain unsupported. Other products and subservices still get `INVALID_HANDLE_VALUE` immediately. `GetNetworkTraffic` never answers, as the launcher's DLL does. `GetLocText` returns an empty string.
 - Savegames work like the launcher's: successes are delivered from `Update`, failures at once with error 3. The list's `SavegameInfo` array has 4-byte elements and is freed right after the callback.
 
 **Uplay API r1 (Far Cry 3):**
@@ -73,7 +73,7 @@ A write goes to `<slot>.save.tmp`, which replaces `<slot>.save` when the game cl
 
 The stand-ins append one line per call of interest to `Z:\orbisdesk\ubisoft-standin.log` (`/data/orbisdesk/ubisoft-standin.log` on the console), at most 1 MiB: `PWUBI orbit_r2 StartLauncher uplay_id=... -> attached (offline)`, `PWUBI uplay_r1 Start ...`, `save open ...`, and each offline-only call by name. Account data is never written there.
 
-The AC2 transport does not record packet payloads or capture executable memory. No graphics probes, proxy DLLs or thread-dump changes are part of this fix.
+The AC2 transport logs mission identifiers and selected state values, without dumping full packet payloads or executable memory. No graphics probes, proxy DLLs or thread-dump changes are part of this fix.
 
 On 2026-12-04, the user reported entering Story, seeing the laboratory and reaching the Animus with the transport candidate on OrbisDesk W303/05.64. The tested Orbit DLL SHA-256 was `44fe2d648352ff280519294e6200fd119956d590ed53b48af63e01518e9fe5ef`; matching logs also recorded local save reads and writes. That candidate included diagnostic capture, removed from the production change. The cleaned implementation requires its own package/console acceptance; the earlier result does not establish that it passes the Animus transition, shutdown or other games.
 
@@ -85,15 +85,31 @@ Wine's `GetComputerNameW` reads `ActiveComputerName`, a volatile key normally in
 
 `steam-open.exe` now performs that initialization before dispatching its commands, including desktop registration and pre-game registration. The [initializer](../native/steam/steam_computer_name.h) preserves an existing active name, validates the configured value and does not replace a pending rename. The source header is included in the Steam build manifest. This integrates the initialization without a separate diagnostic program; acceptance of a package with the final startup integration is still pending. FC3 subsequently exited the entire title with `0xc0000005` during later startup; that failure is not fixed here. The no-GStreamer MP3 support is a separate [change](OBLIVION_MP3.md) already present in the `dev` source, not evidence of this console runtime being updated or of FC3 gameplay working.
 
-## Tests
+### AC2 mission transitions
+
+Type-1 ServerBox requests identify a scene/coordinator and an output pin, rather than the active mission step. [The resolver](../native/ubisoft/orbit_osi_resolve.h) enumerates the active `ServerBoxManager` subscribers and maps scene, coordinator and white-room activator outputs to their `MissionStep::GetID()`. Type 2 carries that step ID and state `3` (complete) or `4` (fail). Local checkpoint/start outputs are excluded; duplicate steps are removed. Type 4 then acknowledges the original request pair. When the known PC data has no matching step, the upstream fallback sends the incoming output ID with state `3`; this is logged as `matched=0`, not as a resolved subscriber.
+
+The mapping is adapted from [zwaetschge's public AC2 runtime](https://github.com/zwaetschge/assassins-creed-2-android/commit/6c43065147e54043e8d3e34c9f61a84bee4a274d), copyright 2026 zwaetschge, under MIT. The notice is retained in the source, [AC2-Orbit-MIT.txt](../LICENSES/AC2-Orbit-MIT.txt), the Steam runtime and the package license folder. No Ubisoft binary or game data is included.
+
+The version-specific layout targets the Steam EXE with SHA-256 `a4ba454b0e2a9190a42db631574b694cc0dbdcec750106c1b0364b70a6e4d17e`. Addresses are relative to the loaded module; PE architecture, image bounds and code signatures are checked before resolution, and memory spans are checked before reading objects and arrays. These guards identify the supported layout, not a full runtime hash. A different executable receives no mission reply. Only type 1 with flags zero and a 16-byte body is handled; other operations remain unsupported.
+
+Replies use a bounded queue of persistent overlapped buffers, with up to 16 steps per request and 32 queued requests. A game that stops reading cannot block `Update` in a synchronous write; overflow or failed I/O closes the peer and cancels its pending write before releasing storage. The production implementation neither patches instructions nor wraps callback records and does not capture executable memory.
+
+On 2026-12-10, physical PS4 Pro Baikal firmware **12.50**, OrbisDesk **06.02**, run **0199**, the user reported passing the Animus transition and continuing gameplay. FTP readback identified instrumented candidate `c4f636c4dbae7d401e4cbfc86d4a4a672ef8b9273fb56cc348ba521d710eed25`. Its logs map `70D4E505/70D4E546` to active step `70D4E55F`, state `3`, followed by white-room step `D97D1560` and further mission/save activity. The temporary observer recorded 59 original type-2 receiver entries and returns and 2596 consumed bytes, with none queued at collection. This is evidence for that candidate and the user's reported gameplay, not full-campaign or shutdown acceptance.
+
+The earlier run 0198 consumed four responses echoing the incoming IDs with state `1` but remained white. The production change removes that policy and the temporary callback observer. The cleaned DLL and a package built from the final source still require their own hardware acceptance.
+
+[tests/ubisoft_osi_resolve_test.c](../tests/ubisoft_osi_resolve_test.c) checks synthetic active subscribers, completion/failure/checkpoint outputs, deduplication, stripped outputs, copy-on-write storage, relocated signatures and unsupported images. [tests/ubisoft_osi_mission_test.c](../tests/ubisoft_osi_mission_test.c) checks real pipe responses, split/coalesced frames, multiple steps, the original-pair acknowledgment, backpressure, cancellation and reconnect. These are host reference tests, not game execution.
+
+[tools/analyze-ac2-osi.py](../tools/analyze-ac2-osi.py) analyzes the saved legacy diagnostics (including run 0193), hashes inputs and compares complete snapshots using the recorded image base. It requires `--run-log`, `--ubi-log` and a new `--output` path, never contacts the console and does not interpret the newer mission-policy log format. Its regressions are in [tests/test_ac2_osi_analysis.py](../tests/test_ac2_osi_analysis.py).
 
 `python3 tools/test-ubisoft-standin.py` (WSL, `--wine` names the host Wine when the checkout's `.deps` has none):
 
 1. builds both DLLs as the hardware builder does;
 2. checks that their exports match the `.def` files (24 Orbit names, 115 Uplay names);
-3. runs [the Orbit API test](../tests/ubisoft_orbit_test.c), [Uplay API test](../tests/ubisoft_uplay_test.c), [local transport test](../tests/ubisoft_osi_test.c) and the [computer-name registry tests](../tests/steam_computer_name.c) in 32 and 64 bits under Wine.
+3. runs [the Orbit API test](../tests/ubisoft_orbit_test.c), [Uplay API test](../tests/ubisoft_uplay_test.c), [local transport test](../tests/ubisoft_osi_test.c), [mission-reply test](../tests/ubisoft_osi_mission_test.c), [active-step resolver test](../tests/ubisoft_osi_resolve_test.c) and the [computer-name registry tests](../tests/steam_computer_name.c) in 32 and 64 bits under Wine.
 
-The tests cover callback timing, sign-in, the save round trip at an offset, the file header, the list, removal, slot rules and an offline-only call. They also check the real server endpoint, unsupported products/subservices, byte framing at every split, payload bounds, 32 connection/disconnection cycles and teardown, without generating application replies.
+The tests cover callback timing, sign-in, the save round trip at an offset, the file header, the list, removal, slot rules and an offline-only call. They also check the real server endpoint, unsupported products/subservices, byte framing at every split, payload bounds, 32 connection/disconnection cycles and teardown, without answering unsupported operations. Mission replies and executable guards have separate focused tests.
 
 The product-list regression checks output clearing and real error completion. The registry tests use only a uniquely created HKCU test subtree; they check initialization, preservation of an active name across a configured rename, invalid configured data and missing keys. They never alter the host's machine-name keys.
 
@@ -109,7 +125,7 @@ Earlier physical probes in the 05.71 investigation failed both logical-topology 
 
 ## Not verified yet
 
-- AC2's first Animus transition and later gameplay. The current physical result remains a white screen after the laboratory.
+- AC2 full-campaign completion, safe shutdown and reopen. The instrumented candidate passed the first Animus transition and the user continued playing.
 - The cleaned production DLL and a package built from the final PR revision on the console. The earlier instrumented candidate establishes only the limited progress described above.
 - FC3 reaching its menu, gameplay and safe teardown after the startup prerequisites. Blood Dragon is not installed on the test console and remains unverified.
 - An Online start from a PS4 Home tile runs one more `steam-open.exe` (`--ubisoft`) through the title's launch requests, as `--prepare-steam-host` does.

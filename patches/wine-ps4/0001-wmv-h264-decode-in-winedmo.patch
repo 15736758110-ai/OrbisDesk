@@ -1,0 +1,512 @@
+--- a/dlls/winedmo/unix_demuxer.c
++++ b/dlls/winedmo/unix_demuxer.c
+@@ -25,6 +25,8 @@
+ 
+ #include "wine/debug.h"
+ 
++#include <limits.h>
++
+ #ifdef HAVE_FFMPEG
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(dmo);
+@@ -37,7 +39,15 @@
+ struct stream
+ {
+     AVBSFContext *filter;
++    AVCodecContext *decoder;
++    AVCodecParameters *output_params;
++    AVFrame *frame;
++    BOOL have_frame;
++    BOOL draining;
++    BOOL size_warned;
+     BOOL eos;
++    INT64 next_sample_time; /* Media Foundation time, used if FFmpeg has no timestamp */
++    BOOL timestamp_fallback_logged;
+ };
+ 
+ struct demuxer
+@@ -47,6 +57,7 @@
+ 
+     AVPacket *last_packet; /* last read packet */
+     struct stream *last_stream; /* last read packet stream */
++    BOOL input_eof;
+ };
+ 
+ static struct demuxer *get_demuxer( struct winedmo_demuxer demuxer )
+@@ -103,32 +114,122 @@
+     return format ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+ }
+ 
++static BOOL is_decoded_video_codec( enum AVCodecID codec_id )
++{
++    return codec_id == AV_CODEC_ID_WMV1 || codec_id == AV_CODEC_ID_WMV2 ||
++            codec_id == AV_CODEC_ID_WMV3 || codec_id == AV_CODEC_ID_VC1 || codec_id == AV_CODEC_ID_H264;
++}
++
++static BOOL is_decoded_audio_codec( enum AVCodecID codec_id )
++{
++    return codec_id == AV_CODEC_ID_AAC;
++}
++
++static INT64 get_frame_timestamp( const AVFrame *frame )
++{
++    if (frame->pts != AV_NOPTS_VALUE) return frame->pts;
++    if (frame->best_effort_timestamp != AV_NOPTS_VALUE) return frame->best_effort_timestamp;
++    if (frame->pkt_dts != AV_NOPTS_VALUE) return frame->pkt_dts;
++    return AV_NOPTS_VALUE;
++}
++
++static INT64 get_frame_duration( const AVStream *stream, const AVFrame *frame, BOOL audio )
++{
++    AVRational rate;
++
++    if (frame->duration > 0 && frame->duration != AV_NOPTS_VALUE)
++        return get_stream_time( stream, frame->duration );
++    if (audio && frame->nb_samples > 0 && frame->sample_rate > 0)
++        return get_user_time( frame->nb_samples, (AVRational){1, frame->sample_rate} );
++    if (!audio)
++    {
++        rate = stream->avg_frame_rate;
++        if (!rate.num || !rate.den) rate = stream->r_frame_rate;
++        if (rate.num > 0 && rate.den > 0) return get_user_time( 1, av_inv_q( rate ) );
++        return 333333; /* 30 fps when the container has no usable frame rate */
++    }
++    return INT64_MIN;
++}
++
+ static NTSTATUS demuxer_create_streams( struct demuxer *demuxer )
+ {
+     UINT i;
+ 
+     for (i = 0; i < demuxer->ctx->nb_streams; i++)
+     {
+-        AVCodecParameters *par = demuxer->ctx->streams[i]->codecpar;
++        AVStream *avstream = demuxer->ctx->streams[i];
++        AVCodecParameters *par = avstream->codecpar;
+         struct stream *stream = demuxer->streams + i;
+         const AVBitStreamFilter *filter;
+ 
+-        if (par->codec_id == AV_CODEC_ID_H264)
++        stream->next_sample_time = INT64_MIN;
++
++        if (par->codec_id == AV_CODEC_ID_H264 &&
++                (filter = av_bsf_get_by_name( "h264_mp4toannexb" )))
++        {
++            if (av_bsf_alloc( filter, &stream->filter ) < 0) return STATUS_UNSUCCESSFUL;
++            if (avcodec_parameters_copy( stream->filter->par_in, par ) < 0 ||
++                    av_bsf_init( stream->filter ) < 0)
++                return STATUS_UNSUCCESSFUL;
++        }
++        else
++        {
++            if (av_bsf_get_null_filter( &stream->filter ) < 0) return STATUS_UNSUCCESSFUL;
++            if (avcodec_parameters_copy( stream->filter->par_in, par ) < 0 ||
++                    avcodec_parameters_copy( stream->filter->par_out, par ) < 0)
++                return STATUS_UNSUCCESSFUL;
++        }
++
++        /* The Wine WMV, H.264 and AAC decoder MFTs depend on GStreamer, which is not present in this runtime.
++         * Decode these streams here and expose ordinary I420 video frames and PCM audio to Media Foundation. */
++        if ((par->codec_type == AVMEDIA_TYPE_VIDEO && is_decoded_video_codec( par->codec_id )) ||
++                (par->codec_type == AVMEDIA_TYPE_AUDIO && is_decoded_audio_codec( par->codec_id )))
+         {
+-            if (!(filter = av_bsf_get_by_name( "h264_mp4toannexb" )))
+-                ERR( "Failed to find H264 bitstream filter\n" );
++            const AVCodec *codec = avcodec_find_decoder( par->codec_id );
++            AVCodecParameters *output;
++
++            if (!codec) return STATUS_NOT_SUPPORTED;
++            if (!(stream->decoder = avcodec_alloc_context3( codec ))) return STATUS_NO_MEMORY;
++            if (avcodec_parameters_to_context( stream->decoder, par ) < 0) return STATUS_UNSUCCESSFUL;
++            stream->decoder->pkt_timebase = avstream->time_base;
++            stream->decoder->thread_count = 1;
++            if (avcodec_open2( stream->decoder, codec, NULL ) < 0) return STATUS_UNSUCCESSFUL;
++            if (!(stream->frame = av_frame_alloc())) return STATUS_NO_MEMORY;
++            if (!(output = avcodec_parameters_alloc())) return STATUS_NO_MEMORY;
++            if (avcodec_parameters_copy( output, par ) < 0)
++            {
++                avcodec_parameters_free( &output );
++                return STATUS_UNSUCCESSFUL;
++            }
++            av_freep( &output->extradata );
++            output->extradata_size = 0;
++            output->codec_tag = 0;
++            stream->output_params = output;
++            if (par->codec_type == AVMEDIA_TYPE_VIDEO)
++            {
++                output->codec_id = AV_CODEC_ID_RAWVIDEO;
++                output->format = AV_PIX_FMT_YUV420P;
++                TRACE( "video decoder enabled stream %u codec %s %ux%u => I420\n", i,
++                        avcodec_get_name( par->codec_id ), par->width, par->height );
++            }
+             else
+             {
+-                if (av_bsf_alloc( filter, &stream->filter ) < 0) return STATUS_UNSUCCESSFUL;
+-                avcodec_parameters_copy( stream->filter->par_in, par );
+-                av_bsf_init( stream->filter );
+-                continue;
++#if LIBAVUTIL_VERSION_MAJOR >= 58
++                const int channels = output->ch_layout.nb_channels;
++#else
++                const int channels = output->channels;
++#endif
++                if (channels <= 0 || channels > INT_MAX / 2 || output->sample_rate <= 0)
++                    return STATUS_NOT_SUPPORTED;
++                output->codec_id = AV_CODEC_ID_PCM_S16LE;
++                output->format = AV_SAMPLE_FMT_S16;
++                output->bits_per_coded_sample = 16;
++                output->block_align = channels * 2;
++                output->bit_rate = (int64_t)output->sample_rate * output->block_align * 8;
++                TRACE( "audio decoder enabled stream %u codec %s %u Hz %d channels => PCM S16\n", i,
++                        avcodec_get_name( par->codec_id ), output->sample_rate, channels );
+             }
+         }
+-
+-        av_bsf_get_null_filter( &stream->filter );
+-        avcodec_parameters_copy( stream->filter->par_in, demuxer->ctx->streams[i]->codecpar );
+-        avcodec_parameters_copy( stream->filter->par_out, demuxer->ctx->streams[i]->codecpar );
+     }
+ 
+     return STATUS_SUCCESS;
+@@ -211,8 +312,14 @@
+     return STATUS_SUCCESS;
+ 
+ failed:
+-    for (i = 0; demuxer->streams && i < demuxer->ctx->nb_streams; i++)
+-        av_bsf_free( &demuxer->streams[i].filter );
++    if (demuxer->streams && demuxer->ctx)
++        for (i = 0; i < demuxer->ctx->nb_streams; i++)
++        {
++            av_bsf_free( &demuxer->streams[i].filter );
++            avcodec_free_context( &demuxer->streams[i].decoder );
++            avcodec_parameters_free( &demuxer->streams[i].output_params );
++            av_frame_free( &demuxer->streams[i].frame );
++        }
+     free( demuxer->streams );
+     if (demuxer->ctx)
+     {
+@@ -232,7 +339,12 @@
+     TRACE( "demuxer %p\n", demuxer );
+ 
+     for (i = 0; i < demuxer->ctx->nb_streams; i++)
++    {
+         av_bsf_free( &demuxer->streams[i].filter );
++        avcodec_free_context( &demuxer->streams[i].decoder );
++        avcodec_parameters_free( &demuxer->streams[i].output_params );
++        av_frame_free( &demuxer->streams[i].frame );
++    }
+     free( demuxer->streams );
+     params->context = demuxer->ctx->pb->opaque;
+     avio_context_free( &demuxer->ctx->pb );
+@@ -290,28 +402,19 @@
+     return STATUS_UNSUCCESSFUL;
+ }
+ 
+-NTSTATUS demuxer_read( void *arg )
++static NTSTATUS demuxer_copy_packet( struct demuxer *demuxer, struct demuxer_read_params *params,
++        AVPacket *packet, UINT capacity )
+ {
+-    struct demuxer_read_params *params = arg;
+-    struct demuxer *demuxer = get_demuxer( params->demuxer );
+     struct sample *sample = &params->sample;
+-    UINT capacity = params->sample.size;
+-    AVStream *stream;
+-    AVPacket *packet;
+-    NTSTATUS status;
+-
+-    TRACE( "demuxer %p, capacity %#x\n", demuxer, capacity );
+-
+-    if ((status = demuxer_filter_packet( demuxer, &packet ))) return status;
++    AVStream *stream = demuxer->ctx->streams[packet->stream_index];
+ 
+-    params->sample.size = packet->size;
+-    if ((capacity < packet->size))
++    sample->size = packet->size;
++    if (capacity < packet->size)
+     {
+         demuxer->last_packet = packet;
+         return STATUS_BUFFER_TOO_SMALL;
+     }
+ 
+-    stream = demuxer->ctx->streams[packet->stream_index];
+     sample->pts = get_stream_time( stream, packet->pts );
+     sample->dts = get_stream_time( stream, packet->dts );
+     sample->duration = get_stream_time( stream, packet->duration );
+@@ -320,10 +423,250 @@
+     params->stream = packet->stream_index;
+     av_packet_free( &packet );
+     demuxer->last_packet = NULL;
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS demuxer_copy_frame( struct demuxer *demuxer, struct demuxer_read_params *params,
++        UINT stream_index, UINT capacity )
++{
++    struct sample *sample = &params->sample;
++    struct stream *stream = demuxer->streams + stream_index;
++    AVStream *avstream = demuxer->ctx->streams[stream_index];
++    AVFrame *frame = stream->frame;
++    int width = stream->output_params->width, height = stream->output_params->height;
++    int size, plane;
++    UINT64 audio_size;
++    UINT8 *dst;
++
++    if (stream->output_params->codec_type == AVMEDIA_TYPE_AUDIO)
++    {
++        const int format = stream->frame->format;
++        const int samples = stream->frame->nb_samples;
++#if LIBAVUTIL_VERSION_MAJOR >= 58
++        const int channels = stream->frame->ch_layout.nb_channels;
++#else
++        const int channels = stream->frame->channels;
++#endif
++        UINT sample_index, channel;
++        INT16 *output;
+ 
++        if ((format != AV_SAMPLE_FMT_FLTP && format != AV_SAMPLE_FMT_FLT) || samples <= 0 || channels <= 0)
++        {
++            ERR( "Unsupported AAC decoder output format %s, samples %d channels %d\n",
++                    av_get_sample_fmt_name( format ), samples, channels );
++            return STATUS_NOT_SUPPORTED;
++        }
++        audio_size = (UINT64)samples * channels * sizeof(*output);
++        if (audio_size > UINT_MAX)
++        {
++            ERR( "AAC decoder frame is too large: %I64u bytes\n", audio_size );
++            return STATUS_NOT_SUPPORTED;
++        }
++        sample->size = audio_size;
++        if (capacity < audio_size)
++        {
++            stream->have_frame = TRUE;
++            return STATUS_BUFFER_TOO_SMALL;
++        }
++
++        output = (INT16 *)(UINT_PTR)sample->data;
++        for (sample_index = 0; sample_index < samples; ++sample_index)
++            for (channel = 0; channel < channels; ++channel)
++            {
++                const float *plane = (const float *)stream->frame->extended_data[
++                        format == AV_SAMPLE_FMT_FLTP ? channel : 0];
++                float value = plane[format == AV_SAMPLE_FMT_FLTP ? sample_index : sample_index * channels + channel];
++                if (value != value) value = 0.0f;
++                if (value > 1.0f) value = 1.0f;
++                if (value < -1.0f) value = -1.0f;
++                output[sample_index * channels + channel] = value < 0.0f ? value * 32768.0f : value * 32767.0f;
++            }
++
++        {
++            INT64 pts = get_frame_timestamp( stream->frame );
++            INT64 duration = get_frame_duration( avstream, stream->frame, TRUE );
++            sample->pts = pts != AV_NOPTS_VALUE ? get_stream_time( avstream, pts ) : stream->next_sample_time;
++            if (sample->pts == INT64_MIN)
++            {
++                sample->pts = 0;
++                if (!stream->timestamp_fallback_logged)
++                {
++                    WARN( "Decoded stream %u has no FFmpeg timestamp; synthesizing from zero\n", stream_index );
++                    stream->timestamp_fallback_logged = TRUE;
++                }
++            }
++            sample->dts = stream->frame->pkt_dts != AV_NOPTS_VALUE ?
++                    get_stream_time( avstream, stream->frame->pkt_dts ) : sample->pts;
++            sample->duration = duration;
++            if (duration > 0)
++                stream->next_sample_time = sample->pts + duration;
++            else
++                stream->next_sample_time = sample->pts;
++        }
++        params->stream = stream_index;
++        stream->have_frame = FALSE;
++        av_frame_unref( stream->frame );
++        return STATUS_SUCCESS;
++    }
++
++    if (frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_YUVJ420P)
++    {
++        ERR( "Unsupported video decoder pixel format %s\n", av_get_pix_fmt_name( frame->format ) );
++        return STATUS_NOT_SUPPORTED;
++    }
++
++    /* Media Foundation was given the stream's header size as the I420 frame size. Copy every frame
++     * at that size, cropping or padding with black when the decoder reports another one, so the
++     * sample layout always matches the advertised media type. */
++    size = av_image_get_buffer_size( AV_PIX_FMT_YUV420P, width, height, 1 );
++    if (size < 0) return STATUS_UNSUCCESSFUL;
++    sample->size = size;
++    if (capacity < size)
++    {
++        stream->have_frame = TRUE;
++        return STATUS_BUFFER_TOO_SMALL;
++    }
++    if ((frame->width != width || frame->height != height) && !stream->size_warned)
++    {
++        ERR( "WMV decoder stream %u decoded %dx%d, advertised %dx%d; cropping/padding\n",
++                stream_index, frame->width, frame->height, width, height );
++        stream->size_warned = TRUE;
++    }
++
++    dst = (UINT8 *)(UINT_PTR)sample->data;
++    for (plane = 0; plane < 3; plane++)
++    {
++        int plane_width = plane ? (width + 1) / 2 : width, plane_height = plane ? (height + 1) / 2 : height;
++        int src_width = plane ? (frame->width + 1) / 2 : frame->width;
++        int src_height = plane ? (frame->height + 1) / 2 : frame->height;
++        int copy_width = min( plane_width, src_width ), copy_height = min( plane_height, src_height ), y;
++
++        for (y = 0; y < plane_height; y++)
++        {
++            UINT8 *row = dst + (size_t)y * plane_width;
++            if (y < copy_height)
++            {
++                memcpy( row, frame->data[plane] + (ptrdiff_t)y * frame->linesize[plane], copy_width );
++                if (copy_width < plane_width) memset( row + copy_width, plane ? 128 : 16, plane_width - copy_width );
++            }
++            else memset( row, plane ? 128 : 16, plane_width );
++        }
++        dst += (size_t)plane_width * plane_height;
++    }
++
++    {
++        INT64 pts = get_frame_timestamp( stream->frame );
++        INT64 duration = get_frame_duration( avstream, stream->frame, FALSE );
++        sample->pts = pts != AV_NOPTS_VALUE ? get_stream_time( avstream, pts ) : stream->next_sample_time;
++        if (sample->pts == INT64_MIN)
++        {
++            sample->pts = 0;
++            if (!stream->timestamp_fallback_logged)
++            {
++                WARN( "Decoded stream %u has no FFmpeg timestamp; synthesizing from zero\n", stream_index );
++                stream->timestamp_fallback_logged = TRUE;
++            }
++        }
++        sample->dts = stream->frame->pkt_dts != AV_NOPTS_VALUE ?
++                get_stream_time( avstream, stream->frame->pkt_dts ) : sample->pts;
++        sample->duration = duration;
++        if (duration > 0)
++            stream->next_sample_time = sample->pts + duration;
++        else
++            stream->next_sample_time = sample->pts;
++    }
++    if (stream->frame->flags & AV_FRAME_FLAG_KEY) sample->flags |= SAMPLE_FLAG_SYNC_POINT;
++    params->stream = stream_index;
++    stream->have_frame = FALSE;
++    av_frame_unref( stream->frame );
+     return STATUS_SUCCESS;
+ }
+ 
++NTSTATUS demuxer_read( void *arg )
++{
++    struct demuxer_read_params *params = arg;
++    struct demuxer *demuxer = get_demuxer( params->demuxer );
++    UINT capacity = params->sample.size, i;
++    AVPacket *packet;
++    NTSTATUS status = STATUS_SUCCESS;
++    int ret;
++
++    TRACE( "demuxer %p, capacity %#x\n", demuxer, capacity );
++
++    for (;;)
++    {
++        for (i = 0; i < demuxer->ctx->nb_streams; i++)
++        {
++            struct stream *stream = demuxer->streams + i;
++
++            if (!stream->decoder) continue;
++            if (stream->have_frame)
++                return demuxer_copy_frame( demuxer, params, i, capacity );
++
++            ret = avcodec_receive_frame( stream->decoder, stream->frame );
++            if (!ret) return demuxer_copy_frame( demuxer, params, i, capacity );
++            if (ret == AVERROR_EOF || ret == AVERROR(EAGAIN)) continue;
++            ERR( "Decoder stream %u failed, error %s\n", i, debugstr_averr( ret ) );
++            return STATUS_UNSUCCESSFUL;
++        }
++
++        if (!demuxer->input_eof &&
++                (status = demuxer_filter_packet( demuxer, &packet )) == STATUS_END_OF_FILE)
++            demuxer->input_eof = TRUE;
++
++        if (demuxer->input_eof)
++        {
++            BOOL pending = FALSE;
++
++            /* Drain every decoder. A decoder that still holds output answers EAGAIN: its frames are
++             * read above first and the drain is sent again, so the last frames are not lost. */
++            for (i = 0; i < demuxer->ctx->nb_streams; i++)
++            {
++                struct stream *stream = demuxer->streams + i;
++                if (!stream->decoder || stream->draining) continue;
++                ret = avcodec_send_packet( stream->decoder, NULL );
++                if (ret == AVERROR(EAGAIN))
++                {
++                    pending = TRUE;
++                    continue;
++                }
++                if (ret < 0 && ret != AVERROR_EOF)
++                {
++                    ERR( "Decoder stream %u flush failed, error %s\n", i, debugstr_averr( ret ) );
++                    return STATUS_UNSUCCESSFUL;
++                }
++                stream->draining = TRUE;
++                pending = TRUE;
++            }
++            if (pending) continue;
++            return STATUS_END_OF_FILE;
++        }
++        if (status) return status;
++
++        if (demuxer->streams[packet->stream_index].decoder)
++        {
++            struct stream *stream = demuxer->streams + packet->stream_index;
++            ret = avcodec_send_packet( stream->decoder, packet );
++            if (ret == AVERROR(EAGAIN))
++            {
++                demuxer->last_packet = packet;
++                continue;
++            }
++            av_packet_free( &packet );
++            demuxer->last_packet = NULL;
++            if (ret < 0)
++            {
++                ERR( "Decoder stream %u rejected packet, error %s\n",
++                        (UINT)(stream - demuxer->streams), debugstr_averr( ret ) );
++                return STATUS_UNSUCCESSFUL;
++            }
++            continue;
++        }
++
++        return demuxer_copy_packet( demuxer, params, packet, capacity );
++    }
++}
++
+ NTSTATUS demuxer_seek( void *arg )
+ {
+     struct demuxer_seek_params *params = arg;
+@@ -342,10 +685,16 @@
+     for (i = 0; i < demuxer->ctx->nb_streams; i++)
+     {
+         av_bsf_flush( demuxer->streams[i].filter );
++        if (demuxer->streams[i].decoder) avcodec_flush_buffers( demuxer->streams[i].decoder );
++        if (demuxer->streams[i].frame) av_frame_unref( demuxer->streams[i].frame );
++        demuxer->streams[i].have_frame = FALSE;
++        demuxer->streams[i].draining = FALSE;
+         demuxer->streams[i].eos = FALSE;
++        demuxer->streams[i].next_sample_time = params->timestamp;
+     }
+     av_packet_free( &demuxer->last_packet );
+     demuxer->last_stream = NULL;
++    demuxer->input_eof = FALSE;
+ 
+     return STATUS_SUCCESS;
+ }
+@@ -387,7 +736,8 @@
+     struct demuxer_stream_type_params *params = arg;
+     struct demuxer *demuxer = get_demuxer( params->demuxer );
+     AVStream *stream = demuxer->ctx->streams[params->stream];
+-    AVCodecParameters *par = demuxer->streams[params->stream].filter->par_out;
++    struct stream *entry = demuxer->streams + params->stream;
++    AVCodecParameters *par = entry->output_params ? entry->output_params : entry->filter->par_out;
+     AVRational sar = stream->sample_aspect_ratio;
+ 
+     TRACE( "demuxer %p, stream %u, stream %p, index %u\n", demuxer, params->stream, stream, stream->index );

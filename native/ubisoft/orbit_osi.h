@@ -1,14 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Local, in-title OSI transport for AC2. The game owns an OVERLAPPED server
  * endpoint; this DLL owns its client peer and pumps it from Orbit Update.
- * No worker, socket, remote service, success event or fake handle is used.
- * Application operations not implemented here stay explicitly unsupported.
- * No application replies or successful operations are fabricated. */
+ * No worker, socket, remote service or fake handle is used. AC2 mission gates
+ * resolve active steps and acknowledge the original pair; other operations
+ * remain unsupported. No callback table or game instructions are patched. */
 #ifndef ORBIT_OSI_H
 #define ORBIT_OSI_H
 #include <stdio.h>
 #include <wchar.h>
 #include "orbit_osi_frame.h"
+#include "orbit_osi_mission.h"
 typedef struct osi_service {
     HANDLE peer;
     osi_frames decoder;
@@ -19,6 +20,7 @@ static DWORD osi_serial;
 
 static void osi_close(void)
 {
+    osi_mission_stop(osi.peer);
     if (osi.peer != INVALID_HANDLE_VALUE) CloseHandle(osi.peer);
     osi.peer = INVALID_HANDLE_VALUE;
 }
@@ -30,11 +32,8 @@ static void osi_stop(void)
 }
 static int osi_receive(void *unused, uint16_t id, unsigned char flags, const unsigned char *body, size_t length)
 {
-    (void)unused; (void)id; (void)flags; (void)body; (void)length;
-    /* No application semantics have yet been validated. Keep the real
-     * connection, but never answer a request with a fabricated success.
-     * Only validate and consume the frame, without recording its payload. */
-    return 1;
+    (void)unused;
+    return osi_mission_queue(id, flags, body, length);
 }
 static HANDLE osi_open(void)
 {
@@ -56,7 +55,8 @@ static HANDLE osi_open(void)
                            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                            1, 65536, 65536, 0, NULL);
     if (game == INVALID_HANDLE_VALUE) goto failed;
-    peer = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    peer = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                      FILE_FLAG_OVERLAPPED, NULL);
     if (peer == INVALID_HANDLE_VALUE) goto failed;
     event = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!event) goto failed;
@@ -75,6 +75,7 @@ static HANDLE osi_open(void)
     CloseHandle(event); event = NULL;
     memset(&osi.decoder, 0, sizeof(osi.decoder));
     osi.peer = peer;
+    ubi_log("OSI policy=ac2-active-mission serial=%lu reply_ids=2,4",(unsigned long)serial);
     InterlockedExchange(&osi_busy, 0);
     return game;
 failed: {
@@ -92,6 +93,7 @@ static void osi_tick(void)
 {
     if (InterlockedCompareExchange(&osi_busy, 1, 0)) return;
     if (osi.peer != INVALID_HANDLE_VALUE) {
+        if (!osi_mission_flush(osi.peer)) { osi_close(); goto done; }
         BYTE bytes[4096];
         for (unsigned chunk = 0; chunk < 16; chunk++) {
             DWORD available = 0, got = 0;
@@ -100,12 +102,25 @@ static void osi_tick(void)
             }
             if (!available) break;
             if (available > sizeof(bytes)) available = sizeof(bytes);
-            if (!ReadFile(osi.peer, bytes, available, &got, NULL) || !got) { osi_close(); break; }
+            OVERLAPPED read_ov={0};
+            read_ov.hEvent=CreateEventW(NULL,TRUE,FALSE,NULL);
+            if (!read_ov.hEvent) { osi_close(); break; }
+            BOOL read_ok=ReadFile(osi.peer,bytes,available,&got,&read_ov);
+            if (!read_ok && GetLastError()==ERROR_IO_PENDING) {
+                /* Peek guarantees available bytes and this is the only reader.
+                 * Still cancel rather than wait on an unexpected pending read. */
+                CancelIoEx(osi.peer,&read_ov);
+                read_ok=GetOverlappedResult(osi.peer,&read_ov,&got,TRUE);
+            }
+            CloseHandle(read_ov.hEvent);
+            if (!read_ok || !got) { osi_close(); break; }
             if (!osi_feed(&osi.decoder, bytes, got, osi_receive, NULL)) {
                 ubi_log("OSI malformed_frame=1 closed=1"); osi_close(); break;
             }
+            if (!osi_mission_flush(osi.peer)) { osi_close(); break; }
         }
     }
+done:
     InterlockedExchange(&osi_busy, 0);
 }
 #endif

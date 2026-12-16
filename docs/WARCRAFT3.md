@@ -45,7 +45,7 @@ On host Wine, `RenderFile` succeeded on the same movie, the video decoded at rea
 
 Evidence: `reports/wine-hardware-w303/physical/20261117T171642Z/` (local, not in Git).
 
-- The first 04.15 start still crashed. The console merges new keys from the build's `system.reg` into the prefix only once per build ID (marker `/data/orbisdesk/w303/system-reg-merged.txt`). That merge had already run for W303 with an earlier release, so the splitter's registration was not there. After that marker was deleted, the next start merged 110 keys (`system_reg_merge … added=110 … rc=0x00000000`).
+- The first 04.15 start still crashed. The console merges new keys from the build's `system.reg` into the prefix only once per build ID (marker `/data/orbisdesk/w303/system-reg-merged.txt`). That merge had already run for W303 with an earlier release, so the splitter's registration was not there. After that marker was deleted, the next start merged 110 keys (`system_reg_merge … added=110 … rc=0x00000000`). Later releases name the marker per app version (`system-reg-merged-<version>.txt`), so each new version merges its keys without deleting anything.
 - On that start:
   - `PWAVI open size=103433e streams=2 indexed=1`: both streams parsed, video `BLZ0` and audio MP3 (format tag `0x55`).
   - Both streams delivered (`first_sample hr=0`). The intro played with picture and sound until it was stopped: 2137 video and 1723 audio samples, about 89 s of the 135 s movie. The movie window was presented at about 24 frames per second, the movie's rate.
