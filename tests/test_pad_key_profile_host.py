@@ -97,6 +97,16 @@ int main(void) {
  pw_hw_pad_profile("sample.exe");
  assert(!profile_buttons && !profile_active && rstick_mouse);
  assert(!strcmp(title_program,"sample.exe"));
+ /* punctuation keys by name and by their character, US layout codes as the USB keyboard's (Duke Nukem 3D's ,.[]) */
+ const char *names[]={"grave","minus","equals","bracket_left","bracket_right","backslash","semicolon","quote","comma","period","slash"};
+ const char *chars[]={"`","-","=","[","]","\\",";","'",",",".","/"};
+ const uint32_t codes[]={0xc0,0xbd,0xbb,0xdb,0xdd,0xdc,0xba,0xde,0xbc,0xbe,0xbf};
+ for(unsigned i=0;i<11;i++) assert(profile_vk(names[i])==codes[i] && profile_vk(chars[i])==codes[i]);
+ assert(profile_vk("lctrl")==0xa2 && profile_vk("rctrl")==0xa3 && profile_vk("ralt")==0xa5 && profile_vk("ctrl")==VK_CONTROL);
+ assert(profile_vk("capslock")==0x14 && profile_vk("SEMICOLON")==0xba && !profile_vk("~") && !profile_vk("dash"));
+ reset_profile();write_profile("l1 = bracket_left\nr1 = ]\nstick_left = comma\n");
+ pw_hw_pad_profile("sample.exe");
+ assert(profile_count==6 && profile_keys[0].vk==0xdb && profile_keys[1].vk==0xdd && profile_keys[2].vk==0xbc);
 
  /* Steam layouts skip XInput games: <exe, lower case>.xinput, written once, the folder made when missing */
  struct stat st;
@@ -105,7 +115,7 @@ int main(void) {
  assert(mark && fgets(text,sizeof(text),mark) && !strcmp(text,"odxinput 1\n"));fclose(mark);
  assert(xinput_game_mark("tq.EXE")==0);
  assert(xinput_game_mark("")==-1 && xinput_game_mark(NULL)==-1 && xinput_game_mark("a/b.exe")==-1);
- puts("PASS: production profile loader assigns WASD defaults, honors explicit directions, preserves stick=mouse and lists mapped buttons and named stick directions; marks XInput games for the Steam layouts");
+ puts("PASS: production profile loader assigns WASD defaults, honors explicit directions, preserves stick=mouse and lists mapped buttons and named stick directions; punctuation keys; marks XInput games for the Steam layouts");
  return 0;
 }
 '''.replace('PROFILE_PATH',str(directory / 'sample.exe.ini')).replace('LAYOUT_DIR',str(directory / 'layouts'))

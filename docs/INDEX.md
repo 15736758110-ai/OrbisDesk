@@ -239,11 +239,13 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [OVERLAY_MENU.md](OVERLAY_MENU.md) — The L3+R3 overlay menu (04.31)
 - [POP_SEPARATE_PROCESS.md](POP_SEPARATE_PROCESS.md) — Separate Windows processes (PoP phases B–D)
 - [PROCESS_FAMILY_PROBES.md](PROCESS_FAMILY_PROBES.md) — Process-family probes for fixed-base launchers
+- [PS4_PRO_NEO.md](PS4_PRO_NEO.md) — PS4 Pro (Neo) mode
 - [RELEASES.md](RELEASES.md) — Product builds, releases and the development branch
 - [RELEASE_LICENSES.md](RELEASE_LICENSES.md) — Release licenses (alpha-1)
 - [RELEASE_TRACES.md](RELEASE_TRACES.md) — Release traces: one switch for alpha-1
 - [RELEASE_UPDATES.md](RELEASE_UPDATES.md) — OrbisDesk release updates
 - [RUNTIME_SIZE.md](RUNTIME_SIZE.md) — Runtime size
+- [SCALING.md](SCALING.md) — Scaling (experimental)
 - [SEAMONKEY_DESCRIPTORS.md](SEAMONKEY_DESCRIPTORS.md) — SeaMonkey and the title's file descriptors
 - [SEAMONKEY_FILE_LOCKS.md](SEAMONKEY_FILE_LOCKS.md) — SeaMonkey, SQLite and byte-range file locks
 - [SEAMONKEY_FLEXIBLE_MEMORY.md](SEAMONKEY_FLEXIBLE_MEMORY.md) — SeaMonkey and the flexible memory pool

@@ -3,8 +3,8 @@
 """W303 (W001 kept in reports/wine-hardware-w001/release-w001): real Wine boot objects, automatic PE32 launch, file logs and packaged host UI."""
 import argparse,hashlib,json,os,pathlib,shutil,struct,subprocess,sys,tarfile
 from wine_prefix import validate_package
-from wine_fonts import stage_fonts
-from orbis_package import package_app
+from wine_fonts import stage_fonts,stage_liberation_serif
+from orbis_package import package_app,SFO_ATTRIBUTE_NEO
 from orbis_self import set_exec_type
 from project_brand import normalize_marker
 # W217: the eboot is linked here and made ET_SCE_EXEC, which the kernel loads at its link
@@ -13,6 +13,10 @@ from project_brand import normalize_marker
 EBOOT_BASE=0x1100000000
 ROOT=pathlib.Path(__file__).resolve().parents[1];sdk=ROOT/'.deps/sdk/OpenOrbis/PS4Toolchain'
 parser=argparse.ArgumentParser()
+# #354: the param.sfo Neo bit is on by default: a PS4 Pro runs the title in Neo mode and the overlay's PS4 PRO MODE
+# picks 4 or 2 shader engines; a base PS4 has no Neo mode (docs/PS4_PRO_NEO.md). --no-neo builds without the bit.
+parser.add_argument('--no-neo',dest='neo',action='store_false',
+                    help='leave the param.sfo PS4 Pro (Neo) bit off: a Pro runs the title in base mode')
 parser.add_argument('--app-version',default='04.02',help='SFO and boot-selector version (NN.NN)')
 parser.add_argument('--runtime-outside-package',action='store_true',
                     help='development builds only: a package without the runtime (upload it with upload-hardware.py)')
@@ -136,6 +140,10 @@ for stage in ('vert','frag'):
 # with FLAT instructions (hw_sink_gpu.c pipeline_init)
 run([vk/'host-tools/bin/glslang','-V','--target-env','vulkan1.1','-DPOOL_ONLY','--vn','screen_frag_pool',
      '-o',shader_dir/'screen_frag_pool.h',sink_gpu_dir/'screen.frag'])
+# ESCALADO: and with the overlay's filters for image layers (bilinear, FSR1 EASU, EASU with RCAS), a pipeline of its own
+# that hw_sink_gpu.c checks for FLAT apart, so nearest keeps the shader above
+run([vk/'host-tools/bin/glslang','-V','--target-env','vulkan1.1','-DFILTERS','--vn','screen_frag_filter',
+     '-o',shader_dir/'screen_frag_filter.h',sink_gpu_dir/'screen.frag'])
 # Frame generation (docs/FRAME_GENERATION.md): its compute passes, precompiled like the sink's shaders (no GLSL
 # compiler at run time); hw_sink_gpu.c includes framegen.inc.c, which includes these headers
 for fg_pass in ('capture','coarse','fine','blend'):
@@ -579,6 +587,10 @@ for e in gui['modules'].values():
 for name in ('gui-window64.exe','gui-text64.exe'):
     copy_verified(ROOT/gui['targets'][name]['path'],prefix/'drive_c/orbis'/name,gui['targets'][name]['sha256'])
 stage_fonts(ROOT,ROOT/'out/wine-gui',gui['fonts'],prefix)
+# 2026-12-14: Times New Roman's metric twin, Liberation Serif 2.1.5 (tools/wine_fonts.py stage_liberation_serif;
+# GOG Diablo's menus). Pinned in product-assets.lock.json; SIL OFL 1.1, its LICENSE to Fonts\licenses.
+liberation_spec=json.loads((ROOT/'product-assets.lock.json').read_text())['downloads']['liberation-fonts']
+liberation_fonts=stage_liberation_serif(ROOT/liberation_spec['path'],liberation_spec['sha256'],prefix)
 # W116: the same window fixture as a PE32 (i386), the first 32-bit GUI program under WoW64
 # (wowprospero) on hardware; opened from the desktop it relaunches the title (kernelbase).
 gui32=work/'gui-window32.exe'
@@ -1803,8 +1815,9 @@ if home_manifest.is_file():
     home_tiles['generator_files']=forwarders['generator_files']
 elif args.home_forwarder=='build':
     raise SystemExit('--home-forwarder build: tools/build-home-forwarder.py left no out/home-forwarder/manifest.json')
-pkg=package_app(ROOT,app,out,'OrbisDesk','ORBW00002',content,version=args.app_version,filename='OrbisDesk.pkg',extra=embedded)
-manifest={'build':'W303','app_version':args.app_version,'title_id':'ORBW00002','package':str(pkg.relative_to(ROOT)),'package_sha256':sha(pkg),
+pkg=package_app(ROOT,app,out,'OrbisDesk','ORBW00002',content,version=args.app_version,filename='OrbisDesk.pkg',extra=embedded,
+                attribute=SFO_ATTRIBUTE_NEO if args.neo else 0)  # #354: PS4 Pro Neo mode unless --no-neo
+manifest={'build':'W303','app_version':args.app_version,'sfo_neo':args.neo,'title_id':'ORBW00002','package':str(pkg.relative_to(ROOT)),'package_sha256':sha(pkg),
     'package_bytes':pkg.stat().st_size,'eboot_sha256':sha(app/'eboot.bin'),'base_wine_elf_sha256':base['bootstrap_sha256'],
     'wine_commit':wine_commit,'prefix_package':verified,'hardware_status':'pending','Wine_booted':False,
     'runtime_root':str(data.relative_to(ROOT)),

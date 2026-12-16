@@ -165,6 +165,11 @@
       "path": ".deps/downloads/generaluser-gs-2.0.3/LICENSE.txt",
       "url": "https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/684543d5e5efaef08d02be50dcda8d552478fa60/documentation/LICENSE.txt",
       "sha256": "7b32efefdf95ce38a043799f0659853ddc00fbaa14d8c50f0aca16b9b8b405be"
+    },
+    "liberation-fonts": {
+      "path": ".deps/downloads/liberation-fonts-2.1.5/liberation-fonts-ttf-2.1.5.tar.gz",
+      "url": "https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz",
+      "sha256": "7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0"
     }
   }
 }
