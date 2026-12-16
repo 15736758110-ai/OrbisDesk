@@ -1004,8 +1004,12 @@ unaligned_replace = '''    if ((UINT_PTR)*addr_ptr & host_page_mask)
             return STATUS_MAPPED_ALIGNMENT;
         }
     }'''
-text = substitute(text, unaligned_guard, unaligned_replace, 'NtMapViewOfSection')
-text = substitute(text, unaligned_guard, unaligned_replace, 'NtMapViewOfSectionEx')
+unaligned_guard_count = text.count(unaligned_guard)
+if unaligned_guard_count != 2:
+    raise SystemExit(f'Unexpected context in NtMapViewOfSection variants: found {unaligned_guard_count} alignment guards')
+# Wine has the same host-page guard in both NtMapViewOfSection and
+# NtMapViewOfSectionEx. Apply the Orbis-only replacement rule to both.
+text = text.replace(unaligned_guard, unaligned_replace)
 # Capture the exact view pair that trips Wine's overlap invariant on the console.
 text = substitute(text, '''        TRACE( "overlapping view %p-%p for %p-%p\\n",
                view->base, (char *)view->base + view->size, base, (char *)base + size );
