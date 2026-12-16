@@ -159,6 +159,12 @@ replacement=r'''    {
              * CreateProcessW (05.67: Silksong and a probe's cmd read none) */
             pw_launch_env_set(launch->environment, &saved_env);
             pw_play_confirmed_set(launch->play);  /* a relaunch needs no second confirmation (pw_shell_open.h) */
+            {   /* 06.95: the direct memory programs that ended left kept, back before the next one starts
+                 * (ntdll class 1101, pw_direct_reclaim_all in tools/build-audio-ps4.py) */
+                static LONG (WINAPI *set_info)(HANDLE, ULONG, void *, ULONG);
+                if (!set_info) set_info = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtSetInformationProcess");
+                if (set_info) set_info(GetCurrentProcess(), 1101, NULL, 0);
+            }
             ok = CreateProcessW(launch->image, launch->command, NULL, NULL, FALSE, 0, NULL,
                                 launch->directory[0] ? launch->directory : NULL, &si, &pi);
             error = ok ? 0 : GetLastError();

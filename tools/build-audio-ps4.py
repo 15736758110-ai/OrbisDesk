@@ -417,6 +417,7 @@ static unsigned int pw_direct_kept;     /* decommits that kept direct memory sin
 static char *pw_commit_lo, *pw_commit_hi;  /* the commit in progress (pw_commit_backing); NULL outside one */
 static unsigned int pw_direct_release_failures;  /* sceKernelReleaseDirectMemory refusals (pw_direct_release) */
 
+static unsigned int pw_direct_reclaim_quiet;  /* 06.95: set by pw_direct_reclaim_all, which logs once itself */
 static size_t pw_direct_reclaim( size_t want )
 {
     static unsigned int logged;
@@ -450,10 +451,46 @@ static size_t pw_direct_reclaim( size_t want )
     /* collected first: pw_rereserve (pw_direct_release) reorders and splits the records */
     for (i = 0; i < count; i++) pw_rereserve( runs[i].base, runs[i].size );
     if (count == ARRAY_SIZE(runs)) pw_direct_kept = 1;  /* more may be left for the next failure */
-    if (logged++ < 16)
+    if (!pw_direct_reclaim_quiet && logged++ < 16)
         ERR( "PWVM direct reclaim want=%#zx kept=%#zx runs=%u records %u->%u release_refused=%u\\n", want, freed,
              count, records, pw_direct_count, pw_direct_release_failures - refused );
     return pw_direct_release_failures == refused ? freed : 0;  /* a refused release: no retry on uncertain memory */
+}
+
+/* OrbisDesk 06.95: before explorer starts a program (NtSetInformationProcess class 1101, tools/patch-explorer-open.py),
+ * give back the direct memory every decommit kept, not only when one of Wine's commits fails. A game that ended left
+ * its heaps' decommitted pages holding direct memory, which only Wine's own failing commits took back: RADV's buffers
+ * (Skyrim SE after seven programs in one session, run-0540: "radv/ps4: allocating 33554432 bytes of direct memory
+ * failed") and the next program found less each time, 0.9 GB after Skyrim alone (run-0544). With virtual_mutex held
+ * no commit is in progress, so every kept page may go; the reclaim's own limit of 4096 runs is taken in rounds. */
+__attribute__((visibility("default"))) void pw_direct_reclaim_all( void )
+{
+    extern int pw_wine_memory_info( unsigned long long *total, unsigned long long *available );
+    unsigned long long total = 0, free_before = 0, free_after = 0, wine_before, wine_after;
+    unsigned int runs_before, runs_after, rounds = 0;
+    size_t freed = 0, got;
+    sigset_t sigset;
+
+    pw_wine_memory_info( &total, &free_before );
+    server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+    wine_before = 0;
+    for (runs_before = 0; runs_before < pw_direct_count; runs_before++) wine_before += pw_directs[runs_before].size;
+    pw_commit_lo = pw_commit_hi = (char *)1;  /* no commit in progress: no page is left alone */
+    pw_direct_reclaim_quiet = 1;
+    do
+    {
+        pw_direct_kept = 1;  /* scan even when no decommit was counted since the last reclaim */
+        got = pw_direct_reclaim( 0 );
+        freed += got;
+    } while (got && pw_direct_kept && ++rounds < 64);
+    pw_direct_reclaim_quiet = 0;
+    pw_commit_lo = pw_commit_hi = NULL;
+    wine_after = 0;
+    for (runs_after = 0; runs_after < pw_direct_count; runs_after++) wine_after += pw_directs[runs_after].size;
+    server_leave_uninterrupted_section( &virtual_mutex, &sigset );
+    pw_wine_memory_info( &total, &free_after );
+    ERR( "PWVM launch_reclaim freed=%zu rounds=%u wine_direct=%llu->%llu runs=%u->%u free=%llu->%llu total=%llu\\n",
+         freed, rounds + 1, wine_before, wine_after, runs_before, runs_after, free_before, free_after, total );
 }
 
 static int pw_direct_map( char *addr, size_t size, int unix_prot )
