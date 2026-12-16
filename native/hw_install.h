@@ -11,6 +11,11 @@
  *   - user.reg is merged, never copied: the console keeps its blocks under the console-owned keys
  *     (tools/console_state.py), and a build-only block the user deleted stays deleted (the ledger
  *     /data/orbisdesk/user-reg-delivered.json, shared with the uploader);
+ *   - system.reg and user.reg keep the keys made on the console (2026-12-07): a key in the console's copy that
+ *     neither this build nor the last one installed shipped was made by a program the user installed (its
+ *     Add/Remove Programs entry, the game's own keys) and is kept after the build's keys. The keys each build
+ *     shipped are recorded in /data/orbisdesk/registry-shipped-{system,user}.txt; without a record, the last
+ *     build's system.reg.build stands for system.reg (docs/REGISTRY_ACROSS_UPDATES.md);
  *   - a console-owned file (P lines, tools/console_state.py CONSOLE_OWNED_FILES: MangoHud.conf, which
  *     MangoJuice edits) is copied only when it is missing; the user's copy is never replaced;
  *   - a Visual C++ runtime DLL of system32/syswow64 (V lines, tools/console_state.py is_vcrt_file) that is not a
@@ -42,6 +47,10 @@
 #define HW_INSTALL_RECORD HW_INSTALL_DATA "/orbisdesk/runtime-installed.txt"
 #define HW_INSTALL_LEDGER HW_INSTALL_DATA "/orbisdesk/user-reg-delivered.json"
 #define HW_INSTALL_USER_REG "wine-prefix/user.reg"
+#define HW_INSTALL_SYSTEM_REG "wine-prefix/system.reg"
+#define HW_INSTALL_SYSTEM_REG_BUILD "wine-prefix/system.reg.build"
+#define HW_INSTALL_SHIPPED_SYSTEM HW_INSTALL_DATA "/orbisdesk/registry-shipped-system.txt"
+#define HW_INSTALL_SHIPPED_USER HW_INSTALL_DATA "/orbisdesk/registry-shipped-user.txt"
 
 /* ---- SHA-256 (FIPS 180-4) ---- */
 typedef struct {uint32_t h[8];uint64_t bytes;uint8_t block[64];size_t used;} hw_sha256;
@@ -339,6 +348,111 @@ static int hw_ledger_has(char **keys,unsigned count,const char *key,size_t len)
     for(unsigned i=0;i<count;i++)if(hw_reg_ieq(keys[i],strlen(keys[i]),key,len))return 1;
     return 0;
 }
+/* ---- the keys made on the console (2026-12-07, docs/REGISTRY_ACROSS_UPDATES.md) ---- */
+/* a set of registry keys, lower case, in .reg spelling (double backslashes) */
+struct hw_keyset {char **key;size_t slots,count;};
+static uint64_t hw_keyset_hash(const char *key,size_t len)
+{
+    uint64_t h=1469598103934665603ull;
+    for(size_t i=0;i<len;i++)h=(h^(unsigned char)tolower((unsigned char)key[i]))*1099511628211ull;
+    return h;
+}
+static int hw_keyset_init(struct hw_keyset *s,size_t expected)
+{
+    s->count=0;s->slots=16;
+    while(s->slots<expected*2+16)s->slots<<=1;
+    s->key=calloc(s->slots,sizeof(*s->key));
+    return s->key?0:-1;
+}
+static void hw_keyset_free(struct hw_keyset *s)
+{
+    for(size_t i=0;s->key&&i<s->slots;i++)free(s->key[i]);
+    free(s->key);s->key=NULL;s->slots=s->count=0;
+}
+static int hw_keyset_has(const struct hw_keyset *s,const char *key,size_t len)
+{
+    if(!s->key)return 0;
+    for(size_t i=(size_t)hw_keyset_hash(key,len)&(s->slots-1);s->key[i];i=(i+1)&(s->slots-1))
+        if(hw_reg_ieq(s->key[i],strlen(s->key[i]),key,len))return 1;
+    return 0;
+}
+static int hw_keyset_add(struct hw_keyset *s,const char *key,size_t len)
+{
+    if(hw_keyset_has(s,key,len))return 0;
+    if((s->count+1)*2>s->slots)return -1;  /* sized by hw_keyset_init for every key it is given */
+    char *copy=malloc(len+1);if(!copy)return -1;
+    for(size_t i=0;i<len;i++)copy[i]=(char)tolower((unsigned char)key[i]);
+    copy[len]=0;
+    size_t i=(size_t)hw_keyset_hash(key,len)&(s->slots-1);
+    while(s->key[i])i=(i+1)&(s->slots-1);
+    s->key[i]=copy;s->count++;return 0;
+}
+/* the keys of a registry file's text; -1 when it is not one */
+static int hw_keyset_of_reg(struct hw_keyset *s,const char *text,size_t size)
+{
+    if(!text||size<23||memcmp(text,"WINE REGISTRY Version 2",23))return -1;
+    size_t head;unsigned n;struct hw_reg_block *b=hw_reg_blocks(text,size,&head,&n);
+    if(!b||hw_keyset_init(s,n)){free(b);return -1;}
+    for(unsigned i=0;i<n;i++)if(hw_keyset_add(s,b[i].key,b[i].key_len)){free(b);hw_keyset_free(s);return -1;}
+    free(b);return 0;
+}
+/* a record: one key per line; -1 when it is absent or unreadable */
+static int hw_keyset_read(struct hw_keyset *s,const char *path)
+{
+    size_t size=0;char *text=read_whole(path,&size);
+    if(!text)return -1;
+    size_t lines=1;for(size_t i=0;i<size;i++)lines+=text[i]=='\n';
+    if(hw_keyset_init(s,lines)){free(text);return -1;}
+    for(size_t pos=0;pos<size;){
+        const char *nl=memchr(text+pos,'\n',size-pos);size_t len=nl?(size_t)(nl-(text+pos)):size-pos;
+        if(len&&hw_keyset_add(s,text+pos,len)){free(text);hw_keyset_free(s);return -1;}
+        pos+=len+1;
+    }
+    free(text);return 0;
+}
+/* the record of the keys a build's registry file ships; a failure is noted, not fatal: without a record the
+ * next install falls back as on a first one */
+static int hw_keyset_record(const char *text,size_t size,const char *path)
+{
+    hw_install_mkdirs(HW_INSTALL_DATA "/orbisdesk",0777);
+    size_t head;unsigned n=0;struct hw_reg_block *b=hw_reg_blocks(text,size,&head,&n);
+    char *out=b?malloc(size+n+1):NULL;size_t used=0;
+    if(!out){free(b);note(HW_BUILD " PWINSTALL failed registry_record no_memory\n");return -1;}
+    for(unsigned i=0;i<n;i++){
+        for(size_t k=0;k<b[i].key_len;k++)out[used++]=(char)tolower((unsigned char)b[i].key[k]);
+        out[used++]='\n';
+    }
+    int rc=hw_install_write(NULL,out,used,path,NULL,0644);
+    if(rc)note(HW_BUILD " PWINSTALL failed registry_record %s errno=%d\n",path,errno);
+    free(out);free(b);return rc;
+}
+/* merged (the build's file, as the installer made it) followed by the console's blocks that are neither in the
+ * build nor in what the last build shipped (previous) nor under a root in skip: the keys made on the console. A
+ * new buffer, or NULL when there is no memory; *kept counts the blocks */
+static char *hw_reg_keep_console(const char *merged,size_t merged_size,const char *build,size_t build_size,
+                                 const char *live,size_t live_size,const struct hw_keyset *previous,
+                                 const char *const *skip,unsigned nskip,size_t *out_size,unsigned *kept)
+{
+    *kept=0;*out_size=0;
+    struct hw_keyset shipped={0};
+    size_t bh,lh;unsigned bn=0,ln=0;
+    struct hw_reg_block *bb=hw_reg_blocks(build,build_size,&bh,&bn),*lb=hw_reg_blocks(live,live_size,&lh,&ln);
+    char *out=bb&&lb&&!hw_keyset_init(&shipped,bn)?malloc(merged_size+live_size+2*ln+2):NULL;
+    for(unsigned i=0;out&&i<bn;i++)if(hw_keyset_add(&shipped,bb[i].key,bb[i].key_len)){free(out);out=NULL;}
+    if(!out){free(bb);free(lb);hw_keyset_free(&shipped);return NULL;}
+    memcpy(out,merged,merged_size);size_t used=merged_size;
+    for(unsigned j=0;j<ln;j++){
+        if(hw_keyset_has(&shipped,lb[j].key,lb[j].key_len)||hw_keyset_has(previous,lb[j].key,lb[j].key_len))continue;
+        if(nskip&&hw_reg_owner(lb[j].key,lb[j].key_len,skip,nskip)>=0)continue;
+        if(used&&out[used-1]!='\n')out[used++]='\n';
+        if(used<2||out[used-2]!='\n')out[used++]='\n';  /* a blank line before each key, as Wine writes them */
+        memcpy(out+used,lb[j].start,lb[j].len);used+=lb[j].len;
+        (*kept)++;
+    }
+    if(used&&out[used-1]!='\n')out[used++]='\n';
+    free(bb);free(lb);hw_keyset_free(&shipped);
+    *out_size=used;return out;
+}
 static int hw_install_user_reg(const struct hw_install_list *l,const char *build_sha)
 {
     static const char build_path[]=HW_INSTALL_ROOT "/" HW_INSTALL_USER_REG,live_path[]=HW_INSTALL_DATA "/" HW_INSTALL_USER_REG;
@@ -384,12 +498,27 @@ static int hw_install_user_reg(const struct hw_install_list *l,const char *build
     }
     for(unsigned i=0;i<ledger_count;i++)free(ledger[i]);
     free(ledger);
+    /* 2026-12-07: the keys programs made on the console (not under the console-owned roots, handled above) */
+    unsigned made=0;
+    if(build&&strcmp(source,"merged")==0){
+        struct hw_keyset previous={0};
+        const char *const *owned=(const char *const *)l->owned;
+        int recorded=!hw_keyset_read(&previous,HW_INSTALL_SHIPPED_USER);
+        size_t out_size=0;
+        char *out=hw_reg_keep_console(merged,merged_size,build,build_size,live,live_size,&previous,owned,l->owneds,&out_size,&made);
+        hw_keyset_free(&previous);
+        if(!out){free(merged);free(build);free(live);note(HW_BUILD " PWINSTALL failed user_reg no_memory\n");return -1;}
+        free(merged);merged=out;merged_size=out_size;
+        if(!recorded)note(HW_BUILD " PWINSTALL user_reg no_record (every console key not in the build is kept)\n");
+    }
     int rc=hw_install_write(NULL,merged,merged_size,live_path,NULL,0666);
     int e=errno;
-    note(HW_BUILD " PWINSTALL user_reg source=%s kept=%u added=%u left_deleted=%u build_sha=%.16s rc=%d errno=%d\n",
-         source,kept,added,left_deleted,build_sha,rc,rc?e:0);
+    note(HW_BUILD " PWINSTALL user_reg source=%s kept=%u added=%u left_deleted=%u console_made=%u build_sha=%.16s rc=%d errno=%d\n",
+         source,kept,added,left_deleted,made,build_sha,rc,rc?e:0);
     free(merged);free(live);
     if(rc){free(build);return -1;}
+    if(!build)build=read_whole(build_path,&build_size);
+    if(build)hw_keyset_record(build,build_size,HW_INSTALL_SHIPPED_USER);
     /* the ledger: the build's blocks under every console-owned key, lower case (tools/upload-hardware.py W207) */
     if(!build)build=read_whole(build_path,&build_size);
     size_t bh;unsigned bn=0;
@@ -415,6 +544,33 @@ static int hw_install_user_reg(const struct hw_install_list *l,const char *build
     rc=hw_install_write(NULL,json,n,HW_INSTALL_LEDGER,NULL,0644);
     note(HW_BUILD " PWINSTALL ledger keys=%u rc=%d errno=%d\n",written,rc,rc?errno:0);
     free(json);free(bb);free(build);
+    return rc;
+}
+
+/* ---- system.reg (2026-12-07): the build's, with the keys made on the console ----
+ * previous: the keys the last build shipped (its record, else its system.reg.build, read before this install
+ * copied the new one); NULL: none known, every console key not in the build is kept */
+static int hw_install_system_reg(const struct hw_keyset *previous,const char *previous_from)
+{
+    static const char build_path[]=HW_INSTALL_ROOT "/" HW_INSTALL_SYSTEM_REG,live_path[]=HW_INSTALL_DATA "/" HW_INSTALL_SYSTEM_REG;
+    size_t build_size=0,live_size=0;
+    char *build=read_whole(build_path,&build_size),*live=read_whole(live_path,&live_size);
+    if(!build||build_size<23||memcmp(build,"WINE REGISTRY Version 2",23)){
+        free(build);free(live);note(HW_BUILD " PWINSTALL failed system_reg read_build errno=%d\n",errno);return -1;}
+    char *out=build;size_t out_size=build_size;unsigned made=0;const char *source="build (console copy absent)";
+    if(live&&live_size>=23&&!memcmp(live,"WINE REGISTRY Version 2",23)){
+        struct hw_keyset none={0};
+        out=hw_reg_keep_console(build,build_size,build,build_size,live,live_size,previous?previous:&none,NULL,0,&out_size,&made);
+        if(!out){free(build);free(live);note(HW_BUILD " PWINSTALL failed system_reg no_memory\n");return -1;}
+        source="merged";
+    } else if(live)source="build (console copy not a registry file)";
+    int rc=hw_install_write(NULL,out,out_size,live_path,NULL,0666);
+    int e=errno;
+    note(HW_BUILD " PWINSTALL system_reg source=%s console_made=%u previous=%s bytes=%zu rc=%d errno=%d\n",
+         source,made,previous_from,out_size,rc,rc?e:0);
+    if(!rc)hw_keyset_record(build,build_size,HW_INSTALL_SHIPPED_SYSTEM);
+    if(out!=build)free(out);
+    free(build);free(live);
     return rc;
 }
 
@@ -575,12 +731,20 @@ static int hw_install_runtime(char *detail,size_t detail_size)
     uint64_t start=sceKernelGetProcessTime();
     /* pass 1: what must be copied (missing, other size), what is trusted (same size and the same sha the
      * last successful install wrote), what must be hashed */
-    enum {HW_SKIP,HW_HASH,HW_COPY,HW_USER_REG};
+    enum {HW_SKIP,HW_HASH,HW_COPY,HW_USER_REG,HW_SYSTEM_REG};
+    /* 2026-12-07: the keys the last build shipped in system.reg, read before its system.reg.build is replaced */
+    struct hw_keyset system_previous={0};const char *system_previous_from="record";
+    if(hw_keyset_read(&system_previous,HW_INSTALL_SHIPPED_SYSTEM)){
+        size_t old_size=0;char *old=read_whole(HW_INSTALL_DATA "/" HW_INSTALL_SYSTEM_REG_BUILD,&old_size);
+        system_previous_from=old&&!hw_keyset_of_reg(&system_previous,old,old_size)?"system.reg.build":"none";
+        free(old);
+    }
     uint64_t copy_bytes=0,hash_bytes=0;unsigned to_copy=0,to_hash=0,trusted=0,kept=0;
     for(unsigned i=0;i<list.files;i++){
         struct hw_install_file *f=&list.file[i];char target[PATH_MAX];struct stat st;
         snprintf(target,sizeof(target),HW_INSTALL_DATA "/%s",f->path);
         if(!strcmp(f->path,HW_INSTALL_USER_REG)){f->action=HW_USER_REG;continue;}
+        if(!strcmp(f->path,HW_INSTALL_SYSTEM_REG)){f->action=HW_SYSTEM_REG;continue;}
         /* pw_wine_stat, not stat (2026-11-20): the SDK's struct stat is not the kernel's layout (32-bit mode_t), so
          * st_size came from the wrong bytes and every update copied the whole runtime again (copy=3742 of 3749) */
         if(hw_install_kept(&list,f->path)&&!pw_wine_stat(target,&st)){f->action=HW_SKIP;kept++;continue;}  /* the user's copy */
@@ -623,7 +787,7 @@ static int hw_install_runtime(char *detail,size_t detail_size)
         char source[PATH_MAX],target[PATH_MAX];
         snprintf(source,sizeof(source),HW_INSTALL_ROOT "/%s",f->path);snprintf(target,sizeof(target),HW_INSTALL_DATA "/%s",f->path);
         if(f->action==HW_SKIP&&hw_install_is_prx(f->path))chmod(target,hw_install_mode(&list,f->path));
-        if(f->action==HW_SKIP||f->action==HW_USER_REG){present+=f->action==HW_SKIP;continue;}
+        if(f->action==HW_SKIP||f->action==HW_USER_REG||f->action==HW_SYSTEM_REG){present+=f->action==HW_SKIP;continue;}
         if(f->action==HW_HASH){
             char got[65];
             if(!hw_install_hash(target,got)&&!strcmp(got,f->sha)){if(hw_install_is_prx(f->path))chmod(target,hw_install_mode(&list,f->path));present++;done+=f->bytes;goto progress;}
@@ -652,6 +816,10 @@ static int hw_install_runtime(char *detail,size_t detail_size)
     }
     for(unsigned i=0;i<list.files&&!failed;i++)
         if(list.file[i].action==HW_USER_REG&&hw_install_user_reg(&list,list.file[i].sha)){failed=1;snprintf(detail,detail_size,"USER REGISTRY MERGE FAILED");}
+    for(unsigned i=0;i<list.files&&!failed;i++)
+        if(list.file[i].action==HW_SYSTEM_REG&&hw_install_system_reg(strcmp(system_previous_from,"none")?&system_previous:NULL,system_previous_from)){
+            failed=1;snprintf(detail,detail_size,"SYSTEM REGISTRY MERGE FAILED");}
+    hw_keyset_free(&system_previous);
     unsigned deleted=0;
     for(unsigned i=0;i<list.obsoletes&&!failed;i++){
         const char *p=list.obsolete[i];char target[PATH_MAX];

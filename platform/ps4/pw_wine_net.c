@@ -268,6 +268,7 @@ ssize_t pw_wine_sendmsg(int fd,const struct msghdr *source,int flags)
     if(result<0 && saved!=EAGAIN) trace("sendmsg","kernel",saved,&wire);
     free(buffer);errno=saved;return result;
 }
+void pw_wine_fs_disc_received(int) __attribute__((weak));  /* pw_wine_fs.c, where it is linked */
 ssize_t pw_wine_recvmsg(int fd,struct msghdr *destination,int flags)
 {
     int kernel=kernel_flags(flags&~MSG_CMSG_CLOEXEC);
@@ -310,6 +311,15 @@ ssize_t pw_wine_recvmsg(int fd,struct msghdr *destination,int flags)
                     }
                     destination->msg_controllen=0;
                 }
+            }
+        }
+    }
+    /* disc images read in place (05.18, platform/ps4/pw_wine_fs.c): a received descriptor of a file of M: */
+    if(result>=0 && pw_wine_fs_disc_received) {
+        for(struct cmsghdr *header=CMSG_FIRSTHDR(destination);header;header=CMSG_NXTHDR(destination,header)) {
+            if(header->cmsg_level!=SOL_SOCKET || header->cmsg_type!=SCM_RIGHTS) continue;
+            for(size_t n=0;n+sizeof(int)<=header->cmsg_len-CMSG_LEN(0);n+=sizeof(int)) {
+                int received;memcpy(&received,CMSG_DATA(header)+n,sizeof(received));pw_wine_fs_disc_received(received);
             }
         }
     }

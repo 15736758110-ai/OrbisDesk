@@ -67,9 +67,70 @@ replace('''        TRACE( "ignoring file %s\\n", debugstr_a(names->unix_name) );
 # devices unknown. Characteristics stay 0: no removable, remote or read-only flag is claimed.
 # DVD (J002): except on the optical disc (the device of /mnt/disc, L: in pw_wine_fs.c): a CD-ROM
 # file system on removable read-only media, so GetDriveType gives DRIVE_CDROM.
+# Disc images (docs/DISC_IMAGES.md): M:, the files C:\orbis\disc-image.exe copied out of an image
+# (pw_wine_fs_disc_image_fd), is one too.
 # W133: GetFileType returned FILE_TYPE_UNKNOWN (ERROR_NOT_SUPPORTED) for every file, and an MSVC
 # C runtime then closes what it opened (_open_osfhandle): Blitz3D (SuperMarioKart.exe) never read
 # its PNG and drew a NULL image.
+# Disc images (docs/DISC_IMAGES.md): mountmgr does not run here, so get_mountmgr_fs_info answers for M:
+# itself, as mountmgr answers for a CD-ROM (dlls/mountmgr.sys/device.c): DRIVE_CDROM, the file system
+# (CDFS or UDF: FileFsAttributeInformation), the disc's label and serial number (FileFsVolumeInformation,
+# GetVolumeInformation), from the description disc-image.exe wrote next to the drive's folder.
+replace('''static NTSTATUS get_mountmgr_fs_info( HANDLE handle, int fd, struct mountmgr_unix_drive *drive, ULONG size )
+{''','''#ifdef __ORBIS__
+extern int pw_wine_fs_disc_image_fd( int fd, char *info, size_t size );
+
+/* M: of a mounted disc image: TRUE with drive filled from its description (label=, serial=, fs= lines) */
+static BOOL pw_disc_image_drive( int fd, struct mountmgr_unix_drive *drive, ULONG size )
+{
+    char path[1024], text[2048], label[256] = "", *line, *next;
+    unsigned int serial = 0, udf = 0;
+    ssize_t got;
+    int file;
+
+    if (size < sizeof(*drive) || !pw_wine_fs_disc_image_fd( fd, path, sizeof(path) )) return FALSE;
+    if ((file = open( path, O_RDONLY )) < 0) return FALSE;
+    got = read( file, text, sizeof(text) - 1 );
+    close( file );
+    if (got <= 0) return FALSE;
+    text[got] = 0;
+    for (line = text; line && *line; line = next)
+    {
+        if ((next = strchr( line, '\\n' ))) *next++ = 0;
+        if (!strncmp( line, "label=", 6 )) snprintf( label, sizeof(label), "%s", line + 6 );
+        else if (!strncmp( line, "serial=", 7 )) serial = strtoul( line + 7, NULL, 16 );
+        else if (!strncmp( line, "fs=", 3 )) udf = !strcmp( line + 3, "UDF" );
+    }
+    memset( drive, 0, size );
+    drive->size = sizeof(*drive);
+    drive->type = 5;  /* DRIVE_CDROM */
+    drive->fs_type = udf ? MOUNTMGR_FS_TYPE_UDF : MOUNTMGR_FS_TYPE_ISO9660;
+    drive->serial = serial;
+    drive->letter = 'm';
+    if (size >= sizeof(*drive) + sizeof(WCHAR))
+    {
+        WCHAR *labelW = (WCHAR *)(drive + 1);
+        DWORD room = (size - sizeof(*drive)) / sizeof(WCHAR) - 1, len;
+
+        len = ntdll_umbstowcs( label, strlen(label), labelW, room );
+        labelW[len] = 0;
+        drive->label_offset = sizeof(*drive);
+        drive->size = sizeof(*drive) + (len + 1) * sizeof(WCHAR);
+    }
+    return TRUE;
+}
+#endif
+
+static NTSTATUS get_mountmgr_fs_info( HANDLE handle, int fd, struct mountmgr_unix_drive *drive, ULONG size )
+{''')
+replace('''    int letter = -1;
+
+    if (!server_get_unix_name( handle, &unix_name ))''','''    int letter = -1;
+
+#ifdef __ORBIS__
+    if (pw_disc_image_drive( fd, drive, size )) return STATUS_SUCCESS;
+#endif
+    if (!server_get_unix_name( handle, &unix_name ))''')
 replace('''#ifdef __ORBIS__
     /* Mount/device characteristics have not been implemented for PS4.
      * Preserve output instead of inventing read-only/local/device flags. */
@@ -86,8 +147,8 @@ replace('''#ifdef __ORBIS__
         struct stat disc, mnt;
 
         info->DeviceType = FILE_DEVICE_DISK_FILE_SYSTEM;
-        if (!stat( "/mnt/disc", &disc ) && !stat( "/mnt", &mnt ) && disc.st_dev != mnt.st_dev &&
-            disc.st_dev == st.st_dev)
+        if ((!stat( "/mnt/disc", &disc ) && !stat( "/mnt", &mnt ) && disc.st_dev != mnt.st_dev &&
+             disc.st_dev == st.st_dev) || pw_wine_fs_disc_image_fd( fd, NULL, 0 ))
         {
             info->DeviceType = FILE_DEVICE_CD_ROM_FILE_SYSTEM;
             info->Characteristics = FILE_REMOVABLE_MEDIA | FILE_READ_ONLY_DEVICE;

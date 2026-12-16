@@ -27,5 +27,11 @@ int pw_wine_closedir(DIR *);
 void pw_wine_rewinddir(DIR *);
 int pw_wine_dirfd(DIR *);
 int pw_wine_fs_drive_mounts(const char *);
+int pw_wine_fs_disc_image_fd(int,char *,size_t);
 ssize_t pw_wine_readlink(int,const char *,char *,size_t);
+/* disc images read in place (05.18): reads of M:'s files come from the image (pw_wine_posix.h) */
+ssize_t pw_wine_pread(int,void *,size_t,off_t);
+ssize_t pw_wine_read(int,void *,size_t);
+void *pw_wine_mmap(void *,size_t,int,int,int,off_t);
+void pw_wine_fs_disc_received(int);
 #endif

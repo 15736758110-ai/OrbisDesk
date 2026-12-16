@@ -1196,6 +1196,33 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
         if (allocated) FreeConsole();
         return FALSE;
     }
+#ifndef _WIN64
+    /* 05.13 (run-0261: Vampire - Bloodlines' GOG installer, "Access violation ... in module 'ntdll.dll'", then
+     * EAccessViolation in the setup itself reading 0x006C006F, UTF-16 text): Inno Setup's second stage, setup_*.tmp,
+     * wants 0x400000, which its own setup_*.exe holds here. It has relocations, so it was moved (0x08D50000) and ran,
+     * and both heaps went bad. On Windows it always gets its base in a process of its own, so that relocated run is
+     * never tried. Moved, it is refused as a program without relocations is (W262): ERROR_INVALID_ADDRESS, and the
+     * starter relaunches it alone, as Far Cry's (run-0250, which has none) was. */
+    {
+        const WCHAR *dot = wcsrchr( app_name, '.' );
+
+        if ((ULONG_PTR)guest->module != (ULONG_PTR)nt->OptionalHeader.ImageBase && dot && !wcsicmp( dot, L".tmp" ))
+        {
+            ERR( "PWWOW guest32 tmp_moved app=%s module=%p preferred=%#lx: refused, relaunched alone\\n",
+                 debugstr_w(app_name), guest->module, (unsigned long)nt->OptionalHeader.ImageBase );
+            FreeLibrary( guest->module );
+            guest->module = NULL;
+            if (guest_actctx != INVALID_HANDLE_VALUE)
+            {
+                DeactivateActCtx( 0, guest_actctx_cookie );
+                ReleaseActCtx( guest_actctx );
+            }
+            if (allocated) FreeConsole();
+            SetLastError( ERROR_INVALID_ADDRESS );
+            return FALSE;
+        }
+    }
+#endif
     guest->entry = (char *)guest->module + nt->OptionalHeader.AddressOfEntryPoint;
     /* W184: CreateThread gives a new thread the guest of the thread creating it. A guest started
      * from a guest thread (winecfg from rundll32's applet) is not a thread of that guest: in W179
@@ -1701,6 +1728,25 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
             parsed = image_parsed;
             ERR( "PWSEP base_taken started=%s parsed=%d draws=%d folder_dlls=%lu last=%s\\n", debugstr_w(app_name), parsed,
                  draws, dlls, debugstr_w(scan) );
+            /* 05.14 (05.13, W303 run-0005 on the new drive: Bloodlines' GOG installer): an Inno Setup second stage (.tmp)
+             * stays out of the separate process. GOG's get_hw_caps.dll, unpacked after this scan, opens Vulkan from
+             * the wizard, and the separate process has none: the .tmp ended with 0xc000000d as its wizard appeared.
+             * It goes on to the starter's move below, so it runs in the title, with the GPU. */
+            {
+                const WCHAR *dot = wcsrchr( app_name, '.' );
+
+                if (dot && !wcsicmp( dot, L".tmp" )) draws = TRUE;
+            }
+            /* 05.25 (05.24, W303 run-0030: Soul Reaver's InstallShield setup from an in-place M:): _ISDel.exe,
+             * InstallShield's helper that deletes the setup's files, wants the base its installer (_INS5576._MP, in the
+             * title) holds. The folder scan above counted the disc root's DLLs (the game's Winplay.dll draws), so it was
+             * relaunched alone and the installer ended with the title. It imports nothing that draws: it goes to the
+             * separate process, and the installer goes on. */
+            {
+                const WCHAR *slash = wcsrchr( app_name, '\\\\' );
+
+                if (parsed && !wcsicmp( slash ? slash + 1 : app_name, L"_ISDel.exe" )) draws = FALSE;
+            }
             if (parsed && !draws && ps4_execution_mode( app_name ) == PW_EXEC_AUTO)
             {
                 BOOL started;
@@ -5785,7 +5831,10 @@ revise('kernelbase','process','''        for (k = 0; k < live_dir_count; k++)
 # for it either ("PWOVERLAY mangohud in_front=0 ... excluded=1"), so ESTADISTICAS turns on the overlay's own readout and
 # Shift+F12 is not sent. Every other program keeps MangoHud, MangoJuice's settings and the show/hide.
 # 05.71 (PR 147, MDK run-0147, 04.97): MDKD3D.EXE presented frames, then faulted at libMangoHud.dll+0x9352 in the 32-bit
-# layer; it is on the list too. A program that runs alone (a relaunch) is the title's main program, not a guest: the
+# layer; it is on the list too. Inno Setup's second stage, setup_*.tmp, is too (Far Cry's GOG installer, run-0251): a
+# Delphi program, which unmasks x87 exceptions; GOG's get_hw_caps.dll creates a Vulkan instance in it, and the 32-bit
+# layer's parse_overlay_config converted 1/0 to an integer there: "Invalid floating point operation", setup ended.
+# A program that runs alone (a relaunch) is the title's main program, not a guest: the
 # list is then checked against the main image, so the same answer reaches its Vulkan loader.
 # Titan Quest (issue 210, 05.22): with the i386 layer, TQ.exe's DXVK entered MangoHud's vkCreateInstance hook and did
 # not return (run 0023); without it the game ran (run 0024, DISABLE_MANGOHUD=1). It is on the list too.
@@ -5803,17 +5852,21 @@ static BOOL ps4_guest_no_hud( struct ps4_guest *guest )
     static const WCHAR *const excluded[] = { '''+', '.join('L"%s"'%n for n in NO_HUD)+''' };
     void *module = guest ? guest->module : NtCurrentTeb()->Peb->ImageBaseAddress;  /* alone: the main program */
     LDR_DATA_TABLE_ENTRY *mod;
+    const WCHAR *dot;
     UINT i;
 
     if (!module || LdrFindEntryForAddress( module, &mod ) || !mod->BaseDllName.Buffer)
         return FALSE;
     for (i = 0; i < ARRAY_SIZE(excluded); i++)
         if (!wcsicmp( mod->BaseDllName.Buffer, excluded[i] )) return TRUE;
-    return FALSE;
+    /* Inno Setup's second stage (setup_*.tmp, a Delphi program: x87 exceptions unmasked); GOG's get_hw_caps.dll
+     * makes a Vulkan instance in it, and the 32-bit layer's config parse trapped there (Far Cry, run-0251) */
+    dot = wcsrchr( mod->BaseDllName.Buffer, '.' );
+    return dot && !wcsicmp( dot, L".tmp" );
 }
 
 #ifdef _WIN64
-/* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','MangoHud is never shown for seamonkey.exe, mdkd3d.exe or tq.exe (04.26, 05.71, issue 210).')
+/* W242: MangoHud counts for the program in front only (W240: one 64-bit program loaded it, and the''','MangoHud is never shown for seamonkey.exe, mdkd3d.exe, tq.exe or an Inno Setup .tmp (04.26, 05.71, issue 210).')
 revise('kernelbase','process','''    HWND hwnd = front ? front() : NULL, presented = NULL;
     const char *at = reply;
     int loaded = ps4_overlay_mangohud_loaded(), guest64 = 0, loaded32, hud;
@@ -8889,8 +8942,39 @@ revise('ntdll','loader','''    RtlLeaveCriticalSection( &loader_section );
 /***********************************************************************
  *           RtlImageDirectoryEntryToData''', 'Load the process startup addon (05.84: and pwregworker.dll alone) after releasing the loader lock.')
 
-# 04.78: programs built like the DLLs (their folder and file); 64-bit only, the i386 guests start none of them
-PROGRAMS={'services':('programs/services','services.exe')}
+# 04.78: programs built like the DLLs (their folder and file); 64-bit only, the i386 guests start none of them.
+# Disc images: also Add/Remove Programs (appwiz.cpl), which the Control Panel runs in the 64-bit rundll32.
+PROGRAMS={'services':('programs/services','services.exe'),'appwiz.cpl':('dlls/appwiz.cpl','appwiz.cpl')}
+# Disc images (docs/DISC_IMAGES.md): Add/Remove Programs' Install... lists disc images with the installers. An
+# image it is given (.iso, .cue, .img; 05.18) opens like any file, through its association: C:\orbis\disc-image.exe
+# mounts it as drive M: and offers the disc's setup program (tools/build-wine-hardware.py). A .bin is left out of the
+# list (most are not discs; a .bin with no .cue still mounts from All files).
+revise('appwiz.cpl','appwiz','''L"%s%c*instal*.exe;*setup*.exe;*.msi%c%s%c*.exe%c%s%c*.*%c"''',
+       '''L"%s%c*instal*.exe;*setup*.exe;*.msi;*.iso;*.cue;*.img%c%s%c*.exe%c%s%c*.*%c"''',
+       'Install... lists disc images (.iso, .cue, .img), which open as drive M:.')
+# 05.20 (docs/STEAM_REGISTRY_SEEDS.md, "Seeds written after an install"): Install... notes the registry before the
+# installer starts (C:\orbis\registry-seed.exe /snapshot, waited for up to a minute); when Big Picture then adds the
+# games it installed, the values the install wrote go into each game's registry.seed (registry-seed.exe /capture).
+revise('appwiz.cpl','appwiz','''        sei.lpFile = ofn.lpstrFile;
+
+        ShellExecuteExW(&sei);''','''        sei.lpFile = ofn.lpstrFile;
+
+        {
+            WCHAR command[] = L"\\"C:\\\\orbis\\\\registry-seed.exe\\" /snapshot";
+            STARTUPINFOW si;
+            PROCESS_INFORMATION pi;
+
+            memset(&si, 0, sizeof(si));
+            si.cb = sizeof(si);
+            if (CreateProcessW(NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+            {
+                WaitForSingleObject(pi.hProcess, 60000);
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+            }
+        }
+        ShellExecuteExW(&sei);''',
+       'Install... notes the registry first, for the installed games\' registry.seed.')
 # 05.48 (Valve Steam host in a separate process, 05.47 run-0152: EXCEPTION_ACCESS_VIOLATION reading NULL+8 at
 # cryptnet+0x6B2A, then the process ended): checking a certificate, Steam asked for a revocation list with no timeout.
 # cryptnet then opens a synchronous wininet session and keeps no InetContext, yet wininet answered ERROR_IO_PENDING
@@ -9340,7 +9424,9 @@ def build(arch,work,out):
         for line in dry.splitlines():
             if f'{base}/' not in line:continue
             for u in units:
-                line=line.replace(f'../../source/{sources[module][u]}',str(overlay/module/(u+'.c')))
+                # the unit's path only, not a longer one it begins (dlls/appwiz.cpl/appwiz.c and appwiz.cpl.spec)
+                line=re.sub(re.escape(f'../../source/{sources[module][u]}')+r'(?![\w.])',
+                            lambda _:str(overlay/module/(u+'.c')),line)
                 line=re.sub(r'(?<![\w/.])%s/%s-windows/%s\.o\b'%(re.escape(base),arch,u),str(work/module/(u+'.o')),line)
             line=re.sub(r'(?<![\w/.])%s(?![\w.])'%re.escape(target),str(work/module/name),line)
             commands.append(line)

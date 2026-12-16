@@ -26,13 +26,18 @@ static char current[2][PATH_BYTES]={"/","/"};
  * refused (PS4 applications get EPERM from dup, W010 on hardware). */
 static struct {int used,fd,directory,flags,side,duplicated;char path[PATH_BYTES];} records[FD_RECORDS];
 static int directory_path(int fd,const struct stat *st,char *out);
+/* disc images read in place (05.18): at the end of this file */
+static void disc_opened(int fd,const char *full,const struct stat *st);
+static void disc_copy_mark(int from,int to);
+static void disc_forget(int fd);
 /* PS4 applications cannot read or create symbolic links (readlink: ENOSYS on
  * hardware). The prefix's DOS drive links are a fixed mount table instead: every
  * path through <prefix>/dosdevices/c: or z: is rewritten to its target directory,
  * and pw_wine_readlink reports the link text Wine's own prefix would hold. A
  * missing target fails with the real error of the target path. */
-/* phase 10: plus D:..K:, the USB disks at /mnt/usb0..7; DVD (J002): L:, the disc at /mnt/disc */
-enum {DRIVE_MOUNTS=11,USB_SLOTS=9};
+/* phase 10: plus D:..K:, the USB disks at /mnt/usb0..7; DVD (J002): L:, the disc at /mnt/disc;
+ * disc images (docs/DISC_IMAGES.md): M:, image_dir */
+enum {DRIVE_MOUNTS=12,USB_SLOTS=9};
 static struct {size_t length;char link[PATH_BYTES],target[PATH_BYTES];const char *text;} mounts[DRIVE_MOUNTS];
 static unsigned mount_count;
 /* Separate from `lock`: pw_wine_open resolves paths while holding it. */
@@ -53,6 +58,11 @@ static const char *disc_kind(void)
     return "data";
 }
 static char mount_prefix[PATH_BYTES];  /* the prefix of the table, for the hot-plug refresh */
+/* Disc images (docs/DISC_IMAGES.md): M: is the folder C:\orbis\disc-image.exe copies an image's files
+ * to, <the prefix's parent>/orbisdesk/discs/mounted (Z:\orbisdesk\discs\mounted); always in the table,
+ * so the letter is there while the folder exists (GetLogicalDrives tests each root, W105) and goes when
+ * it is ejected. image_info describes the disc (label, serial, file system) for ntdll. Set once. */
+static char image_dir[PATH_BYTES],image_info[PATH_BYTES];
 static unsigned usb_mask;              /* the slots in the table */
 /* The slots with a disk (J001: /mnt/usbN is seen only after GoldHEN's jailbreak,
  * native/wine_hardware.c; an empty slot is a directory on /mnt's own device). No lock held. */
@@ -78,6 +88,12 @@ static void usb_apply_locked(unsigned mask)
         mounts[count].length=strlen(mounts[count].link);
         ++count;
     }
+    if(image_dir[0]) {
+        snprintf(mounts[count].link,PATH_BYTES,"%s/dosdevices/m:",mount_prefix);
+        snprintf(mounts[count].target,PATH_BYTES,"%s",image_dir);mounts[count].text=image_dir;
+        mounts[count].length=strlen(mounts[count].link);
+        ++count;
+    }
     mount_count=count;usb_mask=mask;
 }
 int pw_wine_fs_drive_mounts(const char *prefix)
@@ -96,9 +112,26 @@ int pw_wine_fs_drive_mounts(const char *prefix)
     memcpy(mounts[1].target,prefix,parent);mounts[1].target[parent]=0;mounts[1].text="../..";
     for(unsigned i=0;i<2;++i) mounts[i].length=strlen(mounts[i].link);
     memcpy(mount_prefix,prefix,n+1);
+    snprintf(image_dir,PATH_BYTES,"%.*s/orbisdesk/discs/mounted",(int)(parent>1?parent:0),prefix);
+    snprintf(image_info,PATH_BYTES,"%s.txt",image_dir);
     usb_apply_locked(mask);
     pthread_mutex_unlock(&mount_lock);
     return 0;
+}
+/* Disc images: 1 when fd is a file or folder of M: (its record's path is under image_dir), with the
+ * description file's path in info; for ntdll's CD-ROM answers (tools/build-wine-directory-ps4.py) */
+int pw_wine_fs_disc_image_fd(int fd,char *info,size_t size)
+{
+    size_t n=strlen(image_dir);int found=0;
+    if(!n || fd<0) return 0;
+    pthread_mutex_lock(&lock);
+    for(unsigned i=0;i<FD_RECORDS;++i) if(records[i].used && records[i].fd==fd) {
+        found=!strncmp(records[i].path,image_dir,n) && (!records[i].path[n] || records[i].path[n]=='/');
+        break;
+    }
+    pthread_mutex_unlock(&lock);
+    if(found && info && size) snprintf(info,size,"%s",image_info);
+    return found;
 }
 /* Phase 10 hot plug: the slots again, while Wine runs (the launcher's watcher, every 2 s in ROOT).
  * Returns the slot mask; before the table is built it changes nothing. */
@@ -368,8 +401,8 @@ int pw_wine_open(int side,const char *path,int flags,...)
     if(resolve(side,path,full)) return -1;
     pthread_mutex_lock(&lock);
     int fd=open(full,flags,mode);open_trace(side,full,flags,fd);if(fd<0) {pthread_mutex_unlock(&lock);return -1;}
-    struct stat st;
-    if(!pw_wine_fstat(fd,&st) && S_ISDIR(st.st_mode)) {
+    struct stat st;int have_stat=!pw_wine_fstat(fd,&st);
+    if(have_stat && S_ISDIR(st.st_mode)) {
         char canonical[PATH_BYTES];
         if(!pw_wine_realpath(side,full,canonical)) {int saved=errno;close(fd);pthread_mutex_unlock(&lock);errno=saved;return -1;}
         int stored=0;
@@ -387,7 +420,10 @@ int pw_wine_open(int side,const char *path,int flags,...)
             records[i].flags=flags&~(O_CREAT|O_EXCL|O_TRUNC);strcpy(records[i].path,full);break;
         }
     }
-    pthread_mutex_unlock(&lock);return fd;
+    pthread_mutex_unlock(&lock);
+    if(have_stat) disc_opened(fd,full,&st);
+    else disc_forget(fd);
+    return fd;
 }
 static void forget_locked(int fd)
 {
@@ -395,7 +431,7 @@ static void forget_locked(int fd)
 }
 int pw_wine_close(int fd)
 {
-    pthread_mutex_lock(&lock);int rc=close(fd);if(!rc) forget_locked(fd);
+    pthread_mutex_lock(&lock);int rc=close(fd);if(!rc) {forget_locked(fd);disc_forget(fd);}
     pthread_mutex_unlock(&lock);return rc;
 }
 /* fcntl byte-range locks (F_GETLK, F_SETLK, F_SETLKW) for wineserver's LockFile/LockFileEx
@@ -511,6 +547,7 @@ int pw_wine_dup(int fd)
         }
         if(!stored && records[found].directory) {close(copy);copy=-1;errno=EMFILE;}
     }
+    if(copy>=0) disc_copy_mark(fd,copy);
     pthread_mutex_unlock(&lock);return copy;
 }
 int pw_wine_openat(int side,int directory,const char *path,int flags,...)
@@ -659,10 +696,12 @@ int pw_wine_rename(int side,const char *old,const char *new)
     strcpy(target+length,base+1);
     size_t before=strlen(source),after=strlen(target);
     if(!strcmp(source,"/")) {errno=EBUSY;return -1;}
-    /* Keep mount roots stable; normal directory moves below them are real renames. */
+    /* Keep mount roots stable; normal directory moves below them are real renames. M:'s folder is the exception:
+     * the letter is there while it exists, and disc-image.exe ejects by renaming it away (05.20 run-0022: the
+     * refusal, ERROR_LOCK_VIOLATION, left an old disc on M: and the new one could not take its place). */
     pthread_mutex_lock(&mount_lock);
     int mount_root=0;
-    for(unsigned i=0;i<mount_count;++i) if(!strcmp(source,mounts[i].target)) mount_root=1;
+    for(unsigned i=0;i<mount_count;++i) if(!strcmp(source,mounts[i].target) && strcmp(source,image_dir)) mount_root=1;
     pthread_mutex_unlock(&mount_lock);
     if(mount_root) {errno=EBUSY;return -1;}
     pthread_mutex_lock(&lock);
@@ -835,4 +874,272 @@ int pw_wine_closedir(DIR *value)
     pthread_mutex_lock(&lock);int fd=dirfd(value);int result=closedir(value);if(!result) forget_locked(fd);
     pthread_mutex_unlock(&lock);return result;
 #endif
+}
+
+/* ---- Disc images read in place (05.18, docs/DISC_IMAGES.md) --------------------------------------------------
+ * Mounting no longer copies a disc's files: C:\orbis\disc-image.exe makes M:'s folders, and for each file a
+ * read-only sparse file of the same size (no space taken), then writes <image_dir>.map (discs/mounted.map): the
+ * image's path, its sector layout (2048-byte sectors of an .iso; 2352- or 2336-byte raw sectors of a .bin, with
+ * the data's offset in each sector and the data track's start) and, per file, where its bytes are in the image.
+ * A descriptor of one of those files is marked here when it is opened (pw_wine_open), duplicated (pw_wine_dup) or
+ * received from the in-process server (pw_wine_recvmsg, which every handle of a client goes through); the mark goes
+ * at close. Reads of a marked descriptor (pread, read: platform/ps4/pw_wine_posix.h turns Wine's calls into these)
+ * come from the image, and its mmap fails with ENODEV, so ntdll and the server read it instead (map_pe_header,
+ * map_file_into_view). Sizes, dates and folder listings are the sparse files' own. The marks carry the map's
+ * generation: after an eject or another mount an old descriptor reads nothing (EIO), never another file. */
+#undef read
+#undef pread
+#undef mmap
+#include <sys/mman.h>
+enum {DISC_FDS=16384,DISC_RAW_BATCH=32};
+struct disc_extent {uint64_t offset,length;int zero;};
+struct disc_file {uint64_t ino,size;size_t first,count;};
+static int64_t disc_marks[DISC_FDS];  /* (generation << 32) | (file index + 1); 0 when not a disc file */
+static struct {
+    pthread_rwlock_t lock;
+    int loaded;unsigned generation;
+    unsigned long long map_ino;long long map_mtime,map_size;
+    int image;unsigned sector,data;uint64_t start;
+    struct disc_file *files;size_t file_count;
+    struct disc_extent *extents;size_t extent_count;
+} disc={.lock=PTHREAD_RWLOCK_INITIALIZER,.image=-1};
+
+static int disc_file_order(const void *a,const void *b)
+{
+    const struct disc_file *x=a,*y=b;
+    return x->ino<y->ino?-1:x->ino>y->ino;
+}
+/* write lock held */
+static void disc_unload_locked(void)
+{
+    if(disc.image>=0) close(disc.image);
+    free(disc.files);free(disc.extents);
+    disc.image=-1;disc.files=NULL;disc.extents=NULL;disc.file_count=disc.extent_count=0;
+    disc.loaded=0;disc.map_ino=0;disc.map_mtime=disc.map_size=0;
+    ++disc.generation;
+}
+/* write lock held: the map as it is on disk now; 0 when a disc is described */
+static int disc_refresh_locked(void)
+{
+    char map[PATH_BYTES];struct stat st;
+    if(!image_dir[0] || snprintf(map,sizeof(map),"%s.map",image_dir)>=(int)sizeof(map) || pw_wine_stat(map,&st)) {
+        if(disc.loaded) disc_unload_locked();
+        return -1;
+    }
+    if(disc.loaded && disc.map_ino==(unsigned long long)st.st_ino && disc.map_mtime==(long long)st.st_mtime &&
+       disc.map_size==(long long)st.st_size) return 0;
+    if(disc.loaded || disc.image>=0) disc_unload_locked();
+    if(st.st_size<=0 || st.st_size>(256ll<<20)) return -1;
+    int fd=open(map,O_RDONLY);if(fd<0) return -1;
+    char *text=malloc((size_t)st.st_size+1);size_t got=0;
+    while(text && got<(size_t)st.st_size) {ssize_t n=pread(fd,text+got,(size_t)st.st_size-got,(off_t)got);if(n<=0) break;got+=(size_t)n;}
+    close(fd);
+    if(!text || got!=(size_t)st.st_size) {free(text);return -1;}
+    text[got]=0;
+    size_t lines=0;for(size_t i=0;i<got;++i) if(text[i]=='\n') ++lines;
+    struct disc_file *files=calloc(lines+1,sizeof(*files));
+    size_t extent_capacity=lines+16,extent_count=0,file_count=0;
+    struct disc_extent *extents=malloc(extent_capacity*sizeof(*extents));
+    char image[PATH_BYTES]="";unsigned sector=0,data=0;uint64_t start=0;int header=0;
+    for(char *line=text,*next;files && extents && line && *line;line=next) {
+        next=strchr(line,'\n');if(next) *next++=0;
+        if(!strncmp(line,"OrbisDiscMap 1",14)) header=1;
+        else if(!strncmp(line,"image\t",6)) snprintf(image,sizeof(image),"%s",line+6);
+        else if(!strncmp(line,"format\t",7)) {
+            unsigned long long s=0;
+            if(sscanf(line+7,"%u\t%u\t%llu",&sector,&data,&s)!=3) sector=0;
+            start=s;
+        }
+        else if(!strncmp(line,"f\t",2)) {
+            /* f <size> <count> <offset>:<length>[:z] ... <path relative to the drive> */
+            char *p=line+2,*end;
+            unsigned long long size=strtoull(p,&end,10);if(*end!='\t') continue;
+            unsigned long count=strtoul(end+1,&end,10);if(*end!='\t') continue;
+            size_t first=extent_count;int bad=0;
+            for(unsigned long i=0;i<count && !bad;++i) {
+                p=end+1;
+                struct disc_extent e={0,0,0};
+                e.offset=strtoull(p,&end,10);if(*end!=':') {bad=1;break;}
+                e.length=strtoull(end+1,&end,10);
+                if(*end==':' && end[1]=='z') {e.zero=1;end+=2;}
+                if(*end!='\t') {bad=1;break;}
+                if(extent_count==extent_capacity) {
+                    struct disc_extent *more=realloc(extents,extent_capacity*2*sizeof(*extents));
+                    if(!more) {bad=1;break;}
+                    extents=more;extent_capacity*=2;
+                }
+                extents[extent_count++]=e;
+            }
+            if(bad) {extent_count=first;continue;}
+            char path[PATH_BYTES];struct stat placeholder;
+            if(snprintf(path,sizeof(path),"%s/%s",image_dir,end+1)>=(int)sizeof(path) || pw_wine_stat(path,&placeholder) ||
+               !S_ISREG(placeholder.st_mode) || (unsigned long long)placeholder.st_size!=size) {extent_count=first;continue;}
+            files[file_count].ino=(uint64_t)placeholder.st_ino;files[file_count].size=size;
+            files[file_count].first=first;files[file_count].count=extent_count-first;++file_count;
+        }
+    }
+    free(text);
+    int image_fd=-1;char resolved[PATH_BYTES];
+    if(header && image[0] && (sector==2048 || sector==2336 || sector==2352) && data+2048<=sector && !resolve(0,image,resolved))
+        image_fd=open(resolved,O_RDONLY);
+    if(!files || !extents || image_fd<0) {
+        fprintf(stderr,"PWDISCIMG map refused header=%d image=%s sector=%u data=%u open=%d errno=%d\n",header,image,sector,
+                data,image_fd>=0,errno);
+        if(image_fd>=0) close(image_fd);
+        free(files);free(extents);return -1;
+    }
+    qsort(files,file_count,sizeof(*files),disc_file_order);
+    disc.files=files;disc.file_count=file_count;disc.extents=extents;disc.extent_count=extent_count;
+    disc.image=image_fd;disc.sector=sector;disc.data=data;disc.start=start;
+    disc.map_ino=(unsigned long long)st.st_ino;disc.map_mtime=(long long)st.st_mtime;disc.map_size=(long long)st.st_size;
+    disc.loaded=1;++disc.generation;
+    fprintf(stderr,"PWDISCIMG map loaded image=%s sector=%u data=%u start=%llu files=%zu extents=%zu generation=%u\n",image,
+            sector,data,(unsigned long long)start,file_count,extent_count,disc.generation);
+    return 0;
+}
+/* lock held: the file index for a placeholder's identity, or -1 */
+static long disc_lookup_locked(const struct stat *st)
+{
+    if(!disc.loaded || !S_ISREG(st->st_mode)) return -1;
+    size_t low=0,high=disc.file_count;
+    while(low<high) {
+        size_t middle=low+(high-low)/2;
+        if(disc.files[middle].ino<(uint64_t)st->st_ino) low=middle+1;
+        else high=middle;
+    }
+    if(low<disc.file_count && disc.files[low].ino==(uint64_t)st->st_ino &&
+       disc.files[low].size==(uint64_t)st->st_size) return (long)low;
+    return -1;
+}
+static void disc_mark(int fd,const struct stat *st,int refresh)
+{
+    if(fd<0 || fd>=DISC_FDS) return;
+    __atomic_store_n(&disc_marks[fd],0,__ATOMIC_RELAXED);
+    if(!S_ISREG(st->st_mode)) return;
+    int saved=errno;
+    pthread_rwlock_wrlock(&disc.lock);
+    if(refresh) disc_refresh_locked();
+    long index=disc_lookup_locked(st);
+    if(index>=0) __atomic_store_n(&disc_marks[fd],((int64_t)disc.generation<<32)|(int64_t)(index+1),__ATOMIC_RELAXED);
+    pthread_rwlock_unlock(&disc.lock);
+    errno=saved;
+}
+/* pw_wine_open: a file under M:'s folder; the map is read again when it changed */
+static void disc_opened(int fd,const char *full,const struct stat *st)
+{
+    size_t n=strlen(image_dir);
+    if(fd<0 || fd>=DISC_FDS) return;
+    if(!n || strncmp(full,image_dir,n) || full[n]!='/') {__atomic_store_n(&disc_marks[fd],0,__ATOMIC_RELAXED);return;}
+    disc_mark(fd,st,1);
+}
+/* pw_wine_recvmsg: a descriptor from the server (or the title's bridge); checked only while a disc is described */
+void pw_wine_fs_disc_received(int fd)
+{
+    if(fd<0 || fd>=DISC_FDS) return;
+    __atomic_store_n(&disc_marks[fd],0,__ATOMIC_RELAXED);
+    if(!__atomic_load_n(&disc.loaded,__ATOMIC_RELAXED)) return;
+    int saved=errno;struct stat st;
+    if(!pw_wine_fstat(fd,&st) && S_ISREG(st.st_mode)) {
+        pthread_rwlock_rdlock(&disc.lock);
+        long index=disc_lookup_locked(&st);
+        pthread_rwlock_unlock(&disc.lock);
+        if(index>=0) disc_mark(fd,&st,1);   /* a hit: the map is checked again (an eject frees its inodes) */
+    }
+    errno=saved;
+}
+static void disc_copy_mark(int from,int to)
+{
+    if(to<0 || to>=DISC_FDS) return;
+    int64_t mark=from>=0 && from<DISC_FDS?__atomic_load_n(&disc_marks[from],__ATOMIC_RELAXED):0;
+    __atomic_store_n(&disc_marks[to],mark,__ATOMIC_RELAXED);
+}
+static void disc_forget(int fd)
+{
+    if(fd>=0 && fd<DISC_FDS) __atomic_store_n(&disc_marks[fd],0,__ATOMIC_RELAXED);
+}
+/* read lock held: bytes of the 2048-byte-sector image at offset */
+static int disc_image_read_locked(uint64_t offset,unsigned char *out,size_t length)
+{
+    if(disc.sector==2048 && !disc.data) {
+        while(length) {
+            ssize_t n=pread(disc.image,out,length,(off_t)(disc.start+offset));
+            if(n<=0) {if(!n) errno=EIO;return -1;}
+            out+=n;length-=(size_t)n;offset+=(uint64_t)n;
+        }
+        return 0;
+    }
+    unsigned char *raw=malloc((size_t)disc.sector*DISC_RAW_BATCH);
+    if(!raw) {errno=ENOMEM;return -1;}
+    while(length) {
+        uint64_t sector=offset/2048;size_t within=(size_t)(offset%2048);
+        size_t sectors=(within+length+2047)/2048;if(sectors>DISC_RAW_BATCH) sectors=DISC_RAW_BATCH;
+        size_t want=sectors*disc.sector,got=0;
+        while(got<want) {
+            ssize_t n=pread(disc.image,raw+got,want-got,(off_t)(disc.start+sector*disc.sector+got));
+            if(n<=0) break;
+            got+=(size_t)n;
+        }
+        if(got<(size_t)disc.sector) {free(raw);errno=EIO;return -1;}
+        sectors=got/disc.sector;
+        for(size_t i=0;i<sectors && length;++i) {
+            size_t take=2048-within;if(take>length) take=length;
+            memcpy(out,raw+i*disc.sector+disc.data+within,take);
+            out+=take;length-=take;offset+=take;within=0;
+        }
+    }
+    free(raw);
+    return 0;
+}
+static ssize_t disc_read(int64_t mark,void *buffer,size_t bytes,uint64_t offset)
+{
+    unsigned generation=(unsigned)(mark>>32);size_t index=(size_t)(mark&0xffffffff)-1;
+    pthread_rwlock_rdlock(&disc.lock);
+    if(!disc.loaded || disc.generation!=generation || index>=disc.file_count) {
+        pthread_rwlock_unlock(&disc.lock);errno=EIO;return -1;
+    }
+    const struct disc_file *file=&disc.files[index];
+    if(offset>=file->size || !bytes) {pthread_rwlock_unlock(&disc.lock);return 0;}
+    if(bytes>file->size-offset) bytes=(size_t)(file->size-offset);
+    if(bytes>(size_t)SSIZE_MAX) bytes=(size_t)SSIZE_MAX;
+    unsigned char *out=buffer;size_t done=0;uint64_t position=0;
+    for(size_t i=0;i<file->count && done<bytes;++i) {
+        const struct disc_extent *e=&disc.extents[file->first+i];
+        uint64_t at=offset+done;
+        if(at>=position+e->length) {position+=e->length;continue;}
+        uint64_t into=at-position;size_t take=(size_t)(e->length-into);
+        if(take>bytes-done) take=bytes-done;
+        if(e->zero) memset(out+done,0,take);
+        else if(disc_image_read_locked(e->offset+into,out+done,take)) {
+            int saved=errno;pthread_rwlock_unlock(&disc.lock);
+            if(done) return (ssize_t)done;
+            errno=saved;return -1;
+        }
+        done+=take;position+=e->length;
+    }
+    if(done<bytes) memset(out+done,0,bytes-done);   /* past the recorded extents: not recorded, zeros */
+    pthread_rwlock_unlock(&disc.lock);
+    return (ssize_t)bytes;
+}
+ssize_t pw_wine_pread(int fd,void *buffer,size_t bytes,off_t offset)
+{
+    int64_t mark=fd>=0 && fd<DISC_FDS?__atomic_load_n(&disc_marks[fd],__ATOMIC_RELAXED):0;
+    if(!mark) return pread(fd,buffer,bytes,offset);
+    if(offset<0) {errno=EINVAL;return -1;}
+    return disc_read(mark,buffer,bytes,(uint64_t)offset);
+}
+ssize_t pw_wine_read(int fd,void *buffer,size_t bytes)
+{
+    int64_t mark=fd>=0 && fd<DISC_FDS?__atomic_load_n(&disc_marks[fd],__ATOMIC_RELAXED):0;
+    if(!mark) return read(fd,buffer,bytes);
+    off_t at=lseek(fd,0,SEEK_CUR);if(at<0) return -1;
+    ssize_t n=disc_read(mark,buffer,bytes,(uint64_t)at);
+    if(n>0 && lseek(fd,at+n,SEEK_SET)<0) return -1;
+    return n;
+}
+void *pw_wine_mmap(void *address,size_t length,int prot,int flags,int fd,off_t offset)
+{
+    if(fd>=0 && fd<DISC_FDS && !(flags&MAP_ANON) && __atomic_load_n(&disc_marks[fd],__ATOMIC_RELAXED)) {
+        errno=ENODEV;return MAP_FAILED;   /* a disc file's bytes are in the image: callers read it instead */
+    }
+    return mmap(address,length,prot,flags,fd,offset);
 }

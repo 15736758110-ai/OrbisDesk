@@ -1138,7 +1138,7 @@ static char program_cwd[400],program_dir_env[430];
 /* Phase 10: a Windows path as a Unix one: C: is the prefix's drive_c, D:..K: the USB disks at
  * /mnt/usb0..7 and L: the optical disc at /mnt/disc (platform/ps4/pw_wine_fs.c, seen after the
  * jailbreak); S5: Z: is the prefix's parent, /data, where the Steam title (ORBS00001) installs games
- * as Z:\orbisdesk\steam-games\<app>\. 0 for any other drive. */
+ * as Z:\orbisdesk\steam-games\<app>; M: a mounted disc image. 0 for any other drive. */
 static int windows_unix_path(const char *windows_path,char *out,size_t size)
 {
     char drive=(char)(windows_path[0]|0x20);size_t n;
@@ -1147,6 +1147,7 @@ static int windows_unix_path(const char *windows_path,char *out,size_t size)
     else if(drive>='d' && drive<='k') n=(size_t)snprintf(out,size,"/mnt/usb%d",drive-'d');
     else if(drive=='l') n=(size_t)snprintf(out,size,"/mnt/disc");
     else if(drive=='z') n=(size_t)snprintf(out,size,"/data");
+    else if(drive=='m') n=(size_t)snprintf(out,size,"/data/orbisdesk/discs/mounted");   /* a disc image (DISC_IMAGES.md) */
     else return 0;
     for(const char *at=windows_path+2;*at && n<size-1;++at) out[n++]=*at=='\\'?'/':*at;
     out[n]=0;return 1;
@@ -1183,7 +1184,7 @@ static const char *pw_hw_guest_cpu(char *argument,size_t argument_size,const cha
     return backend;
 }
 
-/* W116: the PE machine of a program given by its Windows path on drive C: (phase 10: or D:..K:),
+/* W116: the PE machine of a program given by its Windows path on drive C: (phase 10: or D:..K:, Z:, M:),
  * or 0 with the reason in the log (not found, not a PE). */
 static int pe_machine(const char *windows_path)
 {
@@ -1191,15 +1192,18 @@ static int pe_machine(const char *windows_path)
     if(!windows_unix_path(windows_path,path,sizeof(path))) {
         note(HW_BUILD " pe_machine unsupported_path=%s\n",windows_path);return 0;
     }
-    int fd=open(path,O_RDONLY);
+    /* through Wine's file layer: a program on M: is a placeholder whose bytes are in the disc image (pw_wine_fs.c),
+     * which knows M: once the drive table is made (platform_probes makes it only with traces on) */
+    if((windows_path[0]|0x20)=='m') pw_wine_fs_drive_mounts("/data/wine-prefix");
+    int fd=pw_wine_open(0,path,O_RDONLY);
     if(fd<0) {note(HW_BUILD " pe_machine open_failed path=%s errno=%d\n",path,errno);return 0;}
     unsigned char header[64],signature[6];uint32_t offset=0;int machine=0;
-    if(read(fd,header,sizeof(header))==(ssize_t)sizeof(header) && header[0]=='M' && header[1]=='Z') {
+    if(pw_wine_pread(fd,header,sizeof(header),0)==(ssize_t)sizeof(header) && header[0]=='M' && header[1]=='Z') {
         memcpy(&offset,header+60,4);
-        if(lseek(fd,offset,SEEK_SET)==(off_t)offset && read(fd,signature,sizeof(signature))==(ssize_t)sizeof(signature) &&
+        if(pw_wine_pread(fd,signature,sizeof(signature),(off_t)offset)==(ssize_t)sizeof(signature) &&
            !memcmp(signature,"PE\0\0",4)) machine=signature[4]|signature[5]<<8;
     }
-    close(fd);
+    pw_wine_close(fd);
     note(HW_BUILD " pe_machine path=%s machine=0x%x\n",path,(unsigned)machine);
     return machine;
 }

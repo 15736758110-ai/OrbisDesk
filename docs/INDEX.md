@@ -226,6 +226,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [CI.md](CI.md) — Running CI and measuring the platform matrix
 - [COMPATIBILITY_REPORTS.md](COMPATIBILITY_REPORTS.md) — Compatibility reports and site
 - [DESKTOP_BACKGROUND.md](DESKTOP_BACKGROUND.md) — Desktop background dialog: your own pictures as wallpaper (draft)
+- [DISC_IMAGES.md](DISC_IMAGES.md) — Disc images and Add/Remove Programs
 - [FILE_DATES.md](FILE_DATES.md) — File dates before 1980
 - [FPS_LIMIT.md](FPS_LIMIT.md) — FPS limit (per program)
 - [FRAME_GENERATION.md](FRAME_GENERATION.md) — Frame generation (experimental)
@@ -240,6 +241,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [POP_SEPARATE_PROCESS.md](POP_SEPARATE_PROCESS.md) — Separate Windows processes (PoP phases B–D)
 - [PROCESS_FAMILY_PROBES.md](PROCESS_FAMILY_PROBES.md) — Process-family probes for fixed-base launchers
 - [PS4_PRO_NEO.md](PS4_PRO_NEO.md) — PS4 Pro (Neo) mode
+- [REGISTRY_ACROSS_UPDATES.md](REGISTRY_ACROSS_UPDATES.md) — Installed programs' registry across updates
 - [RELEASES.md](RELEASES.md) — Product builds, releases and the development branch
 - [RELEASE_LICENSES.md](RELEASE_LICENSES.md) — Release licenses (alpha-1)
 - [RELEASE_TRACES.md](RELEASE_TRACES.md) — Release traces: one switch for alpha-1

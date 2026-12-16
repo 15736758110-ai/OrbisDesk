@@ -402,7 +402,8 @@ static char job_token[16];
 static char job_cwd[1024];
 
 /* Windows path -> console path, for the drives OrbisDesk mounts (platform/ps4/pw_wine_fs.c): C: is the
- * prefix's drive_c, Z: is /data, D:-K: USB drives, L: the disc. 0 when the drive is not one of those. */
+ * prefix's drive_c, Z: is /data, D:-K: USB drives, L: the disc, M: a mounted disc image. 0 when the drive is
+ * not one of those. */
 static int dos_to_unix(const char *dos, char *out, size_t cap){
     if(!strncmp(dos, "\\\\?\\", 4) || !strncmp(dos, "\\??\\", 4)) dos += 4;
     if(!dos[0] || dos[1] != ':') return 0;
@@ -413,6 +414,7 @@ static int dos_to_unix(const char *dos, char *out, size_t cap){
     else if(drive == 'z') root = "/data";   /* Z: is /data (hardware 2026-11-12: "" sent Z:\orbisdesk to /orbisdesk) */
     else if(drive >= 'd' && drive <= 'k'){ snprintf(usb, sizeof(usb), "/mnt/usb%d", drive - 'd'); root = usb; }
     else if(drive == 'l') root = "/mnt/disc";
+    else if(drive == 'm') root = "/data/orbisdesk/discs/mounted";   /* a disc image (docs/DISC_IMAGES.md) */
     else return 0;
     int n = snprintf(out, cap, "%s/%s", root, dos[2] == '\\' || dos[2] == '/' ? dos + 3 : dos + 2);
     if(n < 0 || (size_t)n >= cap) return 0;
@@ -422,17 +424,43 @@ static int dos_to_unix(const char *dos, char *out, size_t cap){
     return 1;
 }
 
-/* the PE machine of an image (0 when unreadable) */
-static unsigned pe_machine(const char *unix_path){
-    int fd = open(unix_path, O_RDONLY);
-    if(fd < 0) return 0;
+/* the PE machine of an image (0 when unreadable). Through Wine's file layer: a program on M: is a placeholder whose
+ * bytes are in the disc image, and a plain read gave zeros (05.23 run-0029: M:\Setup.exe, machine 0000, started
+ * without the WoW64 CPU and ended at once with c0000005) */
+static unsigned pe_machine_once(const char *unix_path, int *open_errno, int *got){
+    int fd = pw_wine_open(0, unix_path, O_RDONLY);
+    *got = -1;
+    if(fd < 0){ *open_errno = errno; return 0; }
+    *open_errno = 0;
     unsigned char dos[64], nt[6]; unsigned machine = 0;
-    if(read(fd, dos, sizeof(dos)) == (ssize_t)sizeof(dos) && dos[0] == 'M' && dos[1] == 'Z'){
+    ssize_t n = pw_wine_pread(fd, dos, sizeof(dos), 0);
+    *got = (int)n;
+    if(n == (ssize_t)sizeof(dos) && dos[0] == 'M' && dos[1] == 'Z'){
         unsigned lfanew = dos[0x3c] | dos[0x3d] << 8 | dos[0x3e] << 16 | (unsigned)dos[0x3f] << 24;
-        if(lseek(fd, lfanew, SEEK_SET) == (off_t)lfanew && read(fd, nt, sizeof(nt)) == (ssize_t)sizeof(nt) &&
-           nt[0] == 'P' && nt[1] == 'E') machine = nt[4] | nt[5] << 8;
+        if(pw_wine_pread(fd, nt, sizeof(nt), (off_t)lfanew) == (ssize_t)sizeof(nt) && nt[0] == 'P' && nt[1] == 'E')
+            machine = nt[4] | nt[5] << 8;
     }
-    close(fd);
+    pw_wine_close(fd);
+    return machine;
+}
+
+/* 05.36: retried. 05.34 run-0073: GOG's __redist\ISI\scriptInterpreter.exe (Soul Reaver 1&2 Remastered), which
+ * makes the Start menu shortcuts, read machine 0000 here although Wine read the same file as i386 a moment later;
+ * it started without the WoW64 CPU and ended with c0000135, so no shortcut was made and Big Picture found nothing.
+ * The file had just been written by the setup in another process. Up to 10 tries, 100 ms apart. */
+static unsigned pe_machine(const char *unix_path){
+    int open_errno = 0, got = -1, tries = 0;
+    unsigned machine = 0;
+    while(tries < 10){
+        machine = pe_machine_once(unix_path, &open_errno, &got);
+        tries++;
+        if(machine) break;
+        if(!open_errno && got == 64) break;   /* read whole and not a PE image: retrying does not change that */
+        usleep(100 * 1000);
+    }
+    if(!machine || tries > 1)
+        clog("{\"build\":\"P033\",\"event\":\"pe_machine\",\"machine\":\"%04x\",\"tries\":%d,\"open_errno\":%d,\"got\":%d}",
+             machine, tries, open_errno, got);
     return machine;
 }
 

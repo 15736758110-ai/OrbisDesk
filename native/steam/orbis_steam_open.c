@@ -201,7 +201,10 @@ static int seed_parse(const WCHAR *path, struct seed_value values[SEED_MAX_VALUE
             memcpy(value->key, current_key, sizeof(current_key));
             char name[512], text[4096];
             p = seed_trim(line);
-            if (!seed_quoted(&p, name, sizeof(name)) || !name[0] || *p++ != '=' || !seed_wide(name, value->name, 256)) {
+            /* @ is the key's default value, as in a .reg file (American McGee's Alice keeps its CD key in ergc's) */
+            if (*p == '@') { name[0] = 0; p++; }
+            else if (!seed_quoted(&p, name, sizeof(name)) || !name[0]) { *bad_line = number; return ERROR_INVALID_DATA; }
+            if (*p++ != '=' || !seed_wide(name, value->name, 256)) {
                 *bad_line = number; return ERROR_INVALID_DATA;
             }
             if (!strncmp(p, "string:", 7)) {

@@ -376,6 +376,56 @@ bool SaveNonSteamGames(const std::string& path, const std::vector<NonSteamGame>&
   return true;
 }
 
+namespace {
+// `text` to `path` through `path`.tmp, 0600
+bool WritePrivate(const std::string& path, const std::string& text) {
+  const std::string temp = path + ".tmp";
+  const int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return false;
+  std::size_t done = 0;
+  bool ok = true;
+  while (ok && done < text.size()) {
+    const ssize_t wrote = write(fd, text.data() + done, text.size() - done);
+    if (wrote <= 0) ok = false;
+    else done += static_cast<std::size_t>(wrote);
+  }
+  ok = ok && fsync(fd) == 0;
+  close(fd);
+  if (!ok || rename(temp.c_str(), path.c_str()) != 0) {
+    unlink(temp.c_str());
+    return false;
+  }
+  return true;
+}
+}  // namespace
+
+std::set<std::string> LoadProgramSet(const std::string& path) {
+  std::set<std::string> programs;
+  FILE* file = fopen(path.c_str(), "rb");
+  if (!file) return programs;
+  std::string text;
+  char chunk[4096];
+  for (std::size_t got; (got = fread(chunk, 1, sizeof(chunk), file)) > 0 && text.size() < (1u << 20);) text.append(chunk, got);
+  fclose(file);
+  std::size_t start = 0;
+  while (start < text.size()) {
+    auto end = text.find('\n', start);
+    if (end == std::string::npos) end = text.size();
+    std::string line = text.substr(start, end - start);
+    start = end + 1;
+    while (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.size() >= 4 && line[0] != '#') programs.insert(LowerAscii(line));
+  }
+  return programs;
+}
+
+bool SaveProgramSet(const std::string& path, const std::set<std::string>& programs) {
+  std::string text = "# OrbisDesk: programs removed from the library, never added again from a shortcut\n";
+  for (const auto& program : programs)
+    if (program.find('\n') == std::string::npos) text += program + "\n";
+  return WritePrivate(path, text);
+}
+
 NonSteamRoots& Roots() {
   static NonSteamRoots roots = [] {
     NonSteamRoots r;
@@ -535,6 +585,45 @@ LinkTarget ReadLink(const std::string& unix_path) {
   return link;
 }
 
+std::vector<std::string> ListNames(const std::string& unix_dir) { return Names(unix_dir); }
+
+// A path with DOS short names (Wine's "ORBI~G50", "SOUL~DXJ") as its real long names: each part that is not
+// there and has a "~" is the one name in its folder that starts with the part's letters before the "~" and has its
+// extension (05.26: Soul Reaver's InstallShield shortcut named z:\ORBI~G50\import\SOUL~DXJ\kain2.exe, and the game
+// was never added). The path itself when a part cannot be matched to one name.
+std::string LongPath(const std::string& unix_path) {
+  std::string out;
+  std::size_t at = 0;
+  while (at < unix_path.size()) {
+    std::size_t end = unix_path.find('/', at);
+    if (end == std::string::npos) end = unix_path.size();
+    const std::string part = unix_path.substr(at, end - at);
+    at = end + 1;
+    if (part.empty()) continue;
+    std::string next = out + "/" + part;
+    const std::size_t tilde = part.find('~');
+    if (tilde != std::string::npos && !IsDir(next) && !IsFile(next)) {
+      const std::string prefix = LowerAscii(part.substr(0, tilde));
+      const std::size_t dot = part.find('.');
+      const std::string ext = dot == std::string::npos ? "" : LowerAscii(part.substr(dot));
+      std::string match;
+      int matches = 0;
+      for (const auto& name : Names(out.empty() ? "/" : out)) {
+        std::string squeezed;
+        for (const char c : LowerAscii(name))
+          if (c != ' ' && c != '.') squeezed += c;
+        const std::size_t name_dot = name.rfind('.');
+        const std::string name_ext = name_dot == std::string::npos ? "" : LowerAscii(name.substr(name_dot));
+        if (squeezed.rfind(prefix, 0) == 0 && (ext.empty() || name_ext == ext)) match = name, ++matches;
+      }
+      if (matches != 1) return unix_path;
+      next = out + "/" + match;
+    }
+    out = next;
+  }
+  return out.empty() ? unix_path : out;
+}
+
 bool ExcludedProgram(const std::string& file_name) {
   static const char* const kWords[] = {"setup",   "unins",    "install", "update",  "patch",  "crash",  "report",
                                        "redist",  "vcredist", "dxsetup", "directx", "dotnet", "config", "helper",
@@ -548,7 +637,8 @@ bool ExcludedProgram(const std::string& file_name) {
   return false;
 }
 
-std::vector<Candidate> FindNonSteamGames(const std::set<std::string>& known, const std::vector<std::string>& skip_unix) {
+std::vector<Candidate> FindNonSteamGames(const std::set<std::string>& known, const std::vector<std::string>& skip_unix,
+                                         bool shortcuts_only) {
   std::vector<Candidate> found;
   std::set<std::string> seen = known;
   std::set<std::string> shortcut_folders;  // a game a shortcut already found is not offered again by its folder
@@ -582,7 +672,8 @@ std::vector<Candidate> FindNonSteamGames(const std::set<std::string>& known, con
       ++looked;
       const auto link = ReadLink(path);
       if (!link.ok || ExcludedProgram(WindowsBasename(link.target))) continue;
-      const std::string program = WindowsToUnix(link.target);
+      std::string program = WindowsToUnix(link.target);
+      if (!program.empty() && !IsFile(program)) program = LongPath(program);
       if (program.empty() || !IsFile(program)) continue;
       const auto exe = ReadExeInfo(program);
       if (!exe.pe) continue;
@@ -596,6 +687,10 @@ std::vector<Candidate> FindNonSteamGames(const std::set<std::string>& known, con
       shortcut_folders.insert(LowerAscii(WindowsFolder(c.program)));
       take(std::move(c), program);
     }
+  }
+  if (shortcuts_only) {
+    last_search_folders = looked;
+    return found;
   }
   // 2: game folders, looked for recursively (2026-11-29: games in E:\PC\<group>\<game>\ were missed by the old
   // one-or-two-folders search). Under Program Files, Program Files (x86), C:\Games and each USB drive's top,

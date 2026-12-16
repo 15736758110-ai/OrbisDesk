@@ -57,6 +57,15 @@ int pw_wine_sigaltstack(const stack_t *,stack_t *);
 #define poll(fds,count,timeout) pw_wine_poll(fds,count,timeout)
 #define sendmsg(fd,message,flags) pw_wine_sendmsg(fd,message,flags)
 #define recvmsg(fd,message,flags) pw_wine_recvmsg(fd,message,flags)
+/* 05.18 (docs/DISC_IMAGES.md): disc images read in place. A file of M: is a sparse placeholder whose bytes are in
+ * the image; pw_wine_fs.c serves its reads and refuses its maps (ENODEV: ntdll and the server then read it). Not
+ * read() in the server, whose fd_ops have a member of that name (server/fd.c); the server only preads files. */
+#include <sys/mman.h>
+#define pread(fd,buffer,bytes,offset) pw_wine_pread(fd,buffer,bytes,offset)
+#define mmap(address,length,prot,flags,fd,offset) pw_wine_mmap(address,length,prot,flags,fd,offset)
+#ifndef PW_WINE_SERVER_SIDE
+#define read(fd,buffer,bytes) pw_wine_read(fd,buffer,bytes)
+#endif
 #define sigaction(signal,action,old) pw_wine_sigaction(signal,action,old)
 #define sigprocmask(how,set,old) pw_wine_sigprocmask(how,set,old)
 #define pthread_sigmask(how,set,old) pw_wine_pthread_sigmask(how,set,old)

@@ -100,6 +100,10 @@ MULTIMEDIA=[('DVD Player',VLC,'Play the DVD in drive L: (VLC, Direct3D 9 video)'
             ('VLC media player',VLC,'Play video and music files (VLC)',VLC_OPTIONS+' --vout=direct3d9,wingdi',VLC),
             ('VLC plugin cache',VLC_DIR+'vlc-cache-gen.exe','Optional, once after each update: VLC then starts faster',
              '"'+VLC_DIR+'plugins"',VLC)]
+# Disc images (docs/DISC_IMAGES.md): System Tools, C:\orbis\disc-image.exe (built by build-wine-hardware.py)
+# mounts a disc image (.iso, .img, .cue/.bin) as drive M: and ejects it.
+DISC_IMAGES=[('Mount Disc Image',ORBIS+'disc-image.exe','Mount a disc image (.iso, .cue/.bin, .img) as drive M:','',None),
+             ('Eject Disc Image',ORBIS+'disc-image.exe','Eject the disc image in drive M:','/eject',None)]
 LINK_CLSID=bytes.fromhex('0114020000000000c000000000000046')  # {00021401-0000-0000-C000-000000000046}
 HAS_LINK_INFO,HAS_NAME,HAS_WORKING_DIR,HAS_ARGUMENTS,HAS_ICON_LOCATION,IS_UNICODE=0x2,0x4,0x10,0x20,0x40,0x80
 def string(text):return struct.pack('<H',len(text))+text.encode('utf-16-le')
@@ -137,5 +141,9 @@ for name,program,description,arguments,icon in MULTIMEDIA:
     target=out/'Programs/Multimedia'/(name+'.lnk');target.parent.mkdir(parents=True,exist_ok=True)
     target.write_bytes(shortcut(program,description,arguments,icon,program.rsplit('\\',1)[0]+'\\'))
     entries['Programs/Multimedia/'+name+'.lnk']={'target':program,'sha256':hashlib.sha256(target.read_bytes()).hexdigest()}
+for name,program,description,arguments,icon in DISC_IMAGES:
+    target=out/'System Tools'/(name+'.lnk');target.parent.mkdir(parents=True,exist_ok=True)
+    target.write_bytes(shortcut(program,description,arguments,icon,program.rsplit('\\',1)[0]+'\\'))
+    entries['System Tools/'+name+'.lnk']={'target':program,'sha256':hashlib.sha256(target.read_bytes()).hexdigest()}
 (out/'manifest.json').write_text(json.dumps({'schema_version':1,'generator':'tools/make-start-menu.py','shortcuts':entries},indent=2)+'\n')
 print(json.dumps({'shortcuts':len(entries)}))

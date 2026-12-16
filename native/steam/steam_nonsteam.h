@@ -62,6 +62,8 @@ struct LinkTarget {
 };
 LinkTarget ReadLink(const std::string& unix_path);
 LinkTarget ParseLink(const std::string& bytes);
+// A unix path whose DOS short-name parts (ORBI~G50) are put back as their long names; the path when not found.
+std::string LongPath(const std::string& unix_path);
 
 // The redistributable installers in an imported game's folder (steam_nonsteam_redist.h): the game's folder is the
 // program's, or the one above its bin/Win64 run (`root` gets it, a console path), and the walk goes four folders
@@ -72,6 +74,9 @@ std::vector<std::string> FindRedistInstallers(const std::string& program, std::s
 
 // Setup, uninstall, updater, crash reporter and redistributable programs: never offered as a game.
 bool ExcludedProgram(const std::string& file_name);
+
+// The names in a folder (files and folders, without . and ..); empty when it cannot be read.
+std::vector<std::string> ListNames(const std::string& unix_dir);
 
 // Games found on the console: Desktop and Start shortcuts first (their target, arguments and folder), then game
 // folders found recursively (since 2026-11-29: E:\PC\<group>\<game>\ was missed) up to six folders under
@@ -84,7 +89,9 @@ struct Candidate {
   std::string name, program, folder, options, arch;
   bool shortcut = false;
 };
-std::vector<Candidate> FindNonSteamGames(const std::set<std::string>& known, const std::vector<std::string>& skip_unix);
+// `shortcuts_only` (2026-12-05, games installed from the desktop: docs/DISC_IMAGES.md): the shortcuts alone, no folder walk.
+std::vector<Candidate> FindNonSteamGames(const std::set<std::string>& known, const std::vector<std::string>& skip_unix,
+                                         bool shortcuts_only = false);
 // folders the last FindNonSteamGames looked at (for its log line)
 int LastSearchFolders();
 
@@ -148,6 +155,11 @@ std::vector<WikiCover> ParseWikipediaCovers(const std::string& body, const std::
                                             bool named, const std::string& term = "");
 // Wikimedia asks automated clients to name themselves
 constexpr char kWikimediaUserAgent[] = "OrbisDesk/1.0 (PlayStation 4 homebrew; non-Steam game covers)";
+
+// A set of programs (lower-case Windows paths), one per line (0600, written to a temporary file and renamed): the
+// ones the user removed from the library, which a shortcut doesn't add again. A missing file is an empty set.
+std::set<std::string> LoadProgramSet(const std::string& path);
+bool SaveProgramSet(const std::string& path, const std::set<std::string>& programs);
 
 // a name that has no characters the list or the screens can't carry (tabs, line breaks, the UI's marks)
 std::string CleanName(const std::string& name);

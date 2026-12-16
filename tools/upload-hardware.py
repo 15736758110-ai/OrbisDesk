@@ -75,6 +75,10 @@ def put(local,remote,expected):
 # W172/W175/W292: the user.reg keys the console keeps (tools/console_state.py, shared with the
 # first-run installer's install.json)
 USER_REG='wine-prefix/user.reg';REG_HEADER=b'WINE REGISTRY Version 2'
+# 2026-12-07 (docs/REGISTRY_ACROSS_UPDATES.md): system.reg is merged too, and both keep the keys made on the console;
+# the keys each build shipped, as the launcher's installer records them (native/hw_install.h)
+SYSTEM_REG='wine-prefix/system.reg';SYSTEM_REG_BUILD='wine-prefix/system.reg.build'
+SHIPPED_SYSTEM='/data/orbisdesk/registry-shipped-system.txt';SHIPPED_USER='/data/orbisdesk/registry-shipped-user.txt'
 from console_state import CONSOLE_OWNED,CONSOLE_OWNED_FILES,is_vcrt_file,is_wine_builtin
 reset=[key.lower() for key in manifest.get('user_reg_reset',[])]
 if not set(reset)<=set(CONSOLE_OWNED):raise SystemExit('user_reg_reset names keys the console does not own: %r'%reset)
@@ -118,6 +122,20 @@ def merge_user_reg(build,console,roots,delivered):
         if root not in inserted:merged+=kept[root]
     return ('\n'.join(head+[line for _,lines in merged for line in lines]).encode('latin-1'),
             {r:len(b) for r,b in kept.items()},added,deleted)
+def keep_console(merged,build,console,previous,skip=()):
+    """merged (the build's file as the merge made it) followed by the console's blocks whose keys are neither in the
+    build nor in previous (what the last build shipped, lower case) nor under a root in skip: the keys programs
+    made on the console (an Add/Remove Programs entry, a game's keys). Returns the file and how many were kept."""
+    shipped={key.lower() for key,_ in reg_blocks(build.decode('latin-1'))[1]}
+    text=merged.decode('latin-1');kept=0
+    for key,lines in reg_blocks(console.decode('latin-1'))[1]:
+        if key.lower() in shipped or key.lower() in previous or (skip and owner(key,skip)):continue
+        if not text.endswith('\n'):text+='\n'
+        if not text.endswith('\n\n'):text+='\n'
+        text+='\n'.join(lines).rstrip('\n')+'\n\n';kept+=1
+    return text.encode('latin-1'),kept
+def shipped_keys(text):
+    return '\n'.join(key.lower() for key,_ in reg_blocks(text.decode('latin-1'))[1]).encode('latin-1')+b'\n'
 def fetch(path):
     data=io.BytesIO()
     try:ftp.retrbinary('RETR '+path,data.write)
@@ -165,6 +183,15 @@ if not args.skip_runtime:
         remote='/data/'+d;retrying(ensure_dir,remote)
         if d.split('/')[0] in WRITABLE:retrying(chmod,remote,0o777)
     counts={'present':0,'uploaded':0};chmod_failed=[]
+    # what the last build shipped, read before this upload replaces system.reg.build (its record, else that copy)
+    def previous_keys(record,fallback=None):
+        data=retrying(fetch,record)
+        if data is not None:return {line.lower() for line in data.decode('latin-1').split('\n') if line},'record'
+        data=retrying(fetch,fallback) if fallback else None
+        if data is not None and data.startswith(REG_HEADER):
+            return {key.lower() for key,_ in reg_blocks(data.decode('latin-1'))[1]},'system.reg.build'
+        return set(),'none'
+    previous_system=previous_keys(SHIPPED_SYSTEM,'/data/'+SYSTEM_REG_BUILD);previous_user=previous_keys(SHIPPED_USER)
     for index,(name,entry) in enumerate(manifest['runtime_files'].items(),1):
         remote='/data/'+name
         if name==USER_REG:
@@ -180,7 +207,10 @@ if not args.skip_runtime:
                 source='build (console copy %s)'%('absent' if console_reg is None else 'not a registry file')
             else:
                 data,kept,added,deleted=merge_user_reg(build_reg,console_reg,roots,delivered);source='merged'
+                data,made=keep_console(data,build_reg,console_reg,previous_user[0],CONSOLE_OWNED)
+                record['user_reg_console_made']={'kept':made,'previous':previous_user[1]}
             state=retrying(put_bytes,data,remote);counts[state]+=1
+            retrying(ensure_dir,LEDGER_DIR);retrying(put_bytes,shipped_keys(build_reg),SHIPPED_USER)
             owned=sorted({key.lower() for key,_ in reg_blocks(build_reg.decode('latin-1'))[1] if owner(key,CONSOLE_OWNED)})
             retrying(ensure_dir,LEDGER_DIR)
             ledger_state=retrying(put_bytes,(json.dumps({'schema_version':1,'build':args.build,'keys':owned},indent=1)+'\n').encode(),LEDGER)
@@ -191,6 +221,21 @@ if not args.skip_runtime:
                                           'keys':len(owned),'state':ledger_state}}
             print(index,state,name,source,'console_blocks_kept=%d'%sum(kept.values()),'reset=%s'%','.join(reset),
                   'added=%d'%len(added),'left_deleted=%d'%len(deleted),'ledger=%s'%('found' if ledger else 'absent'),flush=True)
+            if not retrying(chmod,remote,0o666):chmod_failed.append(name)
+            continue
+        if name==SYSTEM_REG:
+            # 2026-12-07: the build's system.reg with the keys programs made on the console (native/hw_install.h)
+            build_reg=(runtime/name).read_bytes()
+            if sha(build_reg)!=entry['sha256']:raise SystemExit('runtime file differs from manifest: '+name)
+            console_reg=retrying(fetch,remote)
+            made=0;source='build (console copy absent)' if console_reg is None else 'build (console copy not a registry file)'
+            data=build_reg
+            if console_reg is not None and console_reg.startswith(REG_HEADER):
+                data,made=keep_console(build_reg,build_reg,console_reg,previous_system[0]);source='merged'
+            state=retrying(put_bytes,data,remote);counts[state]+=1
+            retrying(ensure_dir,LEDGER_DIR);retrying(put_bytes,shipped_keys(build_reg),SHIPPED_SYSTEM)
+            record['system_reg']={'source':source,'console_made':made,'previous':previous_system[1],'uploaded_sha256':sha(data)}
+            print(index,state,name,source,'console_made=%d'%made,'previous=%s'%previous_system[1],flush=True)
             if not retrying(chmod,remote,0o666):chmod_failed.append(name)
             continue
         if name in CONSOLE_OWNED_FILES and retrying(remote_hash,remote) is not None:

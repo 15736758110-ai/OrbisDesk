@@ -37,6 +37,9 @@ valor de cadena o DWORD. Se ignoran las líneas vacías y las que comienzan con 
 
 [HKLM32\Software\Bethesda Softworks\Fallout3]
 "Installed Path"=string:"D:\\orbisdesk\\Import\\Fallout 3\\"
+
+[HKLM32\Software\Electronic Arts\EA Games\American McGee's Alice\ergc]
+@=string:"replace locally with your own CD key"
 ```
 
 La sección de Half-Life y el nombre del valor coinciden con el prefijo de Wine actual. El valor es solo un marcador de
@@ -45,7 +48,9 @@ posición; no publique ni comparta una clave real.
 Se admiten las secciones `HKCU`, `HKLM`, `HKCU32` y `HKLM32`. Las ramas sin sufijo usan la vista de registro de 64 bits;
 el sufijo `32` selecciona la vista de 32 bits (la que los editores de registro de Windows de 64 bits muestran como
 `WOW6432Node`). Las cadenas van entre comillas; los escapes permitidos son `\\`, `\"`,
-`\n`, `\r` y `\t`. Los DWORD pueden ser decimales o hexadecimales (`dword:0x2a`). El archivo completo se analiza antes
+`\n`, `\r` y `\t`. Los DWORD pueden ser decimales o hexadecimales (`dword:0x2a`). `@` en lugar de un nombre entre
+comillas establece el valor predeterminado de la clave, como `@=` en un archivo `.reg`; algunos juegos guardan ahí una
+clave de CD (`ergc`). El archivo completo se analiza antes
 de escribir valores; la sintaxis no admitida y los archivos mal formados se rechazan con el número de línea. El
 importador solo crea claves y establece valores; no elimina datos ni ejecuta comandos.
 
@@ -82,6 +87,32 @@ importador solo crea claves y establece valores; no elimina datos ni ejecuta com
   prefijo diga menos que la sección. Volver a prepararla aplica la semilla entera, incluidas las líneas del usuario.
 - La desinstalación elimina la semilla y su estado junto con la carpeta del juego. Una instalación limpia posterior
   puede volver a aplicar la semilla.
+
+## Semillas escritas después de una instalación
+
+Un programa instalado en el propio OrbisDesk (Panel de control → Agregar o quitar programas → **Install...**, o
+**Install a program or disc image** de Big Picture) recibe su `registry.seed` escrito automáticamente:
+
+1. Antes de que empiece el instalador, `C:\orbis\registry-seed.exe /snapshot` anota el registro en
+   `Z:\orbisdesk\registry\install-snapshot.txt`. Una instantánea sin usar de menos de una semana se conserva, así que
+   dos instalaciones seguidas quedan cubiertas.
+2. Cuando Big Picture añade los juegos instalados a la biblioteca (después de una instalación desde Big Picture, o la
+   siguiente vez que se abre el cliente después de una instalación desde el escritorio), `registry-seed.exe /capture`
+   compara el registro con la instantánea y escribe los valores añadidos o cambiados en el `registry.seed` de la
+   carpeta de cada juego nuevo (la carpeta de su ejecutable). Después la instantánea se descarta.
+
+Qué se compara: `HKCU\Software`, `HKLM\Software` y la vista de 32 bits de HKLM (escrita como `HKLM32`), sin
+`Software\Classes`, `Software\Wine`, `Wow6432Node` ni `Policies`, y sin `Software\Microsoft` salvo sus entradas
+`CurrentVersion\Uninstall` y `App Paths`. La semilla de cada juego nuevo recibe los valores que nombran su carpeta y los demás valores de las claves del mismo fabricante (por ejemplo todo lo que está bajo `Software\Crystal Dynamics` cuando uno de sus valores es la carpeta del juego, y su entrada de `Uninstall`). Los demás valores de la instalación se añaden solo cuando ese juego es el único añadido y uno de sus valores nombra su carpeta: si unos accesos directos antiguos entran en la biblioteca a la vez, no reciben nada que no sea suyo. Solo se guarda lo que una semilla admite: valores de tipo cadena
+(`REG_SZ`, y `REG_EXPAND_SZ` como cadena) y DWORD, con nombre o el valor predeterminado de una clave (escrito `@=`),
+dentro de los límites anteriores. Si hay más de 64 valores, van
+primero los que nombran la carpeta del juego, luego los demás valores de las claves del mismo fabricante, luego el
+resto, y al final Uninstall / App Paths.
+
+Un `registry.seed` existente conserva todas sus líneas: solo se añaden los valores que todavía no establece, bajo un
+comentario `; Added by OrbisDesk after an install on <fecha> ...`. Edite o borre el archivo como cualquier
+semilla escrita a mano. Como toda semilla, puede contener una clave de CD: `Z:\orbisdesk\registry\registry-seed.txt`
+y las líneas `PWREGSEED` del registro dan cantidades y nombres de claves, nunca valores.
 
 Esto registra el estado por título, pero no aísla el registro. Los títulos siguen compartiendo un prefijo, por lo que
 una semilla puede afectar a otro título si ambos usan la misma clave. Trate las semillas como datos privados: pueden
