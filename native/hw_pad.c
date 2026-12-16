@@ -407,8 +407,7 @@ static void profile_restore_caps(void)
 {
     if(!profile_caps_toggled) return;
     profile_caps_toggled=0;profile_send(VK_CAPITAL,1);profile_send(VK_CAPITAL,0);
-    fprintf(stderr,"PWPAD profile caps lock restored
-");
+    fprintf(stderr,"PWPAD profile caps lock restored\n");
 }
 static const struct {const char *name;uint32_t button,stick;} profile_sources[]={
     {"cross",ORBIS_PAD_BUTTON_CROSS,0},{"circle",ORBIS_PAD_BUTTON_CIRCLE,0},{"square",ORBIS_PAD_BUTTON_SQUARE,0},

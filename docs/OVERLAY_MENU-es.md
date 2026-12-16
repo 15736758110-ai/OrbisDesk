@@ -18,7 +18,7 @@ FPS, generación de cuadros, estirar, cursor, tipo de control y mapeo de teclas 
 
 Estadísticas, emulación de mouse de la sesión, teclado común y Cerrar el programa siguen actuando sobre la sesión/ventana actual, independientemente del perfil elegido; el idioma sigue siendo global. Para comparar renderers de Portal, elegí/agregá `hl2.exe`, guardá GRÁFICOS → RENDERER → WINED3D + OPENGL y volvé a iniciar el juego. Esto no establece la causa del cierre.
 
-Validación: las pruebas de host ejercitan el aislamiento del overlay real, persistencia, fallos de guardado, respuestas del renderer para un EXE cerrado durante el cierre de otro, filtrado interno, conservación de arquitectura, navegación, teclado local de nombres y mapeo inactivo. Las vistas previas en inglés/español usan las funciones nativas reales de dibujo y la compilación para PS4 pasa. La interacción física y la compatibilidad de Portal quedan pendientes de pruebas en consola.
+Validación: las pruebas de host ejercitan el aislamiento del overlay real, persistencia, fallos de guardado, respuestas del renderer para un EXE cerrado durante el cierre de otro, filtrado interno, conservación de arquitectura, navegación, teclado local de nombres y mapeo inactivo. Las vistas previas en cada idioma del overlay usan las funciones nativas reales de dibujo y la compilación para PS4 pasa. La interacción física y la compatibilidad de Portal quedan pendientes de pruebas en consola.
 
 ### Inicio y recuperación del renderer (04.58)
 
@@ -75,7 +75,7 @@ Los colores son los del cliente de Steam: página `#1b2838`, franja `#171a21`, r
 | | CURSOR AL BOTÓN DEL DIÁLOGO: al abrirse un mensaje o diálogo, el cursor salta a su botón predeterminado (Aceptar, Sí; si no, el primer botón) y uno modal lo devuelve al cerrarse, si sigue sobre el diálogo. Encendido por defecto, para todos los programas, por encima del SPI_SETSNAPTODEFBUTTON de cada programa; se lee al abrirse cada diálogo (#215) | interruptor | `snaptobutton=off` (encendido no escribe línea) |
 | | MODO PS4 PRO: en una PS4 Pro, los juegos y programas usan la GPU completa de la Pro (4 motores de shaders, 36 CU); apagado, 2 motores como en una PS4 base, mientras la consola sigue en modo Neo. Encendido por defecto en una Pro; gris y apagado en una PS4 base. Se lee al crearse el dispositivo Vulkan de cada programa ([modo PS4 Pro](PS4_PRO_NEO-es.md)) (#354) | interruptor | `ps4pro=off` (encendido no escribe línea) |
 | | COMPARTIR AJUSTES | acción: un código QR con los ajustes del perfil elegido para un reporte de compatibilidad | `C:\orbis\compat\<exe>.txt` (solo lectura) |
-| | IDIOMA: español, inglés, al pie de la sección | deslizador | `lang=` |
+| | IDIOMA: español, inglés, portugués, francés, alemán, italiano, turco, al pie de la sección | deslizador | `lang=` |
 | STEAM (05.83) | MODO DE INICIO: directo, emulador de Steam API, emulación completa, ColdClient + SteamStub, Steam de Valve (Online) | deslizador | por juego de Steam, `.orbisdesk-launch-mode.txt` en su carpeta, que escribe el cliente de Steam al cerrar el juego |
 | | STEAM BIG PICTURE (05.86: solo acá) | acción | no |
 | SALIR | CERRAR EL PROGRAMA (VOLVER AL ESCRITORIO para un programa que corre solo) | acción | no |
@@ -104,6 +104,20 @@ RENDERIZADO sólo se aplica a programas de 32 bits, así que queda en gris para 
 - Muestra `SOLO 32 BITS`, sin deslizador. La línea de botones es `O: VOLVER`, y X sólo muestra el aviso `RENDERIZADO: SOLO PROGRAMAS DE 32 BITS`.
 - Cómo sabe el menú de qué mundo es un programa: el lanzamiento de invitados de kernelbase avisa de cada programa por la biblioteca Unix de xinput. Un invitado de 64 bits llama por su tabla de 64 bits y uno de 32 por la de WoW64 (`tools/build-xinput-hw.py`). El overlay guarda la respuesta de los últimos 16 programas y registra `PWOVERLAY program <exe> bits=64|32`.
 - Un programa del que no se sabe el mundo mantiene RENDERIZADO habilitado, como antes.
+
+## Idiomas
+
+SISTEMA → IDIOMA ofrece español (`lang=es`), inglés (`en`), portugués (`pt`, con redacción de Brasil), francés
+(`fr`), alemán (`de`), italiano (`it`) y turco (`tr`). Se aplica en el momento y se guarda en `C:\orbis\overlay.ini`; sin una línea
+`lang=` el menú está en inglés. El valor del ítem muestra el nombre completo del idioma pendiente (`ESPAÑOL`,
+`PORTUGUÊS`, `FRANÇAIS`...), y el deslizador de abajo muestra un código corto por posición: `ES EN PT FR DE IT TR`.
+
+Todos los textos del menú, los nombres de los botones de MAPEO DE TECLAS y la etiqueta `SALIDA` de las estadísticas
+salen de una tabla por idioma. La fuente de 5×7 dibuja las letras acentuadas que necesitan estos idiomas como una letra
+base más una marca: agudo, grave, circunflejo, tilde y diéresis arriba de la letra, y la cedilla (`Ç`, `ç`) debajo de
+la línea base. La `ß` alemana tiene su propio glifo; en mayúsculas se escribe `SS`. El turco suma `Ğ ğ` (breve), `İ` (punto), `Ş ş` (cedilla) y la `ı` sin punto. Cada traducción mantiene cada texto
+dentro del largo de la más larga de sus versiones en español e inglés, y cada aviso dentro de su búfer de 47 bytes,
+así entran en los diseños existentes.
 
 ## Navegación
 
