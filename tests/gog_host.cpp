@@ -915,8 +915,9 @@ void NonSteamRedists() {
     std::fputs(text, f);
     std::fclose(f);
   };
+  const char* ms = "MZ....This program cannot be run in DOS mode";
   put(windows + "/system32/vcruntime140.dll", "MZ....Wine builtin DLL....");  // Wine's x64
-  put(windows + "/syswow64/vcruntime140.dll", "MZ....This program cannot be run in DOS mode");  // Microsoft's x86
+  for (const char* dll : {"vcruntime140.dll", "msvcp140.dll"}) put((windows + "/syswow64/" + dll).c_str(), ms);  // Microsoft's x86
   std::optional<og::RedistDone> done = og::RedistDone{};
   done->results["MSVC2015_x64"] = {"ok", 0};
   done->results["MSVC2015"] = {"ok", 0};
@@ -924,7 +925,26 @@ void NonSteamRedists() {
   done->results["PHYSX"] = {"ok", 0};
   CHECK(orbisdesk::ForgetUninstalledMsvc(&done, windows) == 2);
   CHECK(done->results.size() == 2 && done->results.count("MSVC2015") && done->results.count("PHYSX"));
-  put(windows + "/system32/vcruntime140.dll", "MZ....This program cannot be run in DOS mode");
+  // Microsoft's vcruntime140.dll beside Wine's msvcp140.dll and vcruntime140_1.dll: still not done
+  put(windows + "/system32/vcruntime140.dll", ms);
+  put(windows + "/system32/msvcp140.dll", "MZ....Wine builtin DLL....");
+  put(windows + "/system32/vcruntime140_1.dll", "MZ....Wine placeholder DLL....");
+  put(windows + "/system32/vcomp140.dll", "MZ....Wine builtin DLL....");
+  done->results["MSVC2015_x64"] = {"ok", 0};
+  CHECK(orbisdesk::ForgetUninstalledMsvc(&done, windows) == 1 && done->results.size() == 2);
+
+  // before the x64 package runs, Wine's copies go and Microsoft's stay; the x86 folder is left alone
+  put(windows + "/syswow64/vcomp140.dll", "MZ....Wine builtin DLL....");
+  std::vector<og::RedistStep> pending(1);
+  pending[0].id = "MSVC2015_x64";
+  CHECK(orbisdesk::RemoveWineMsvcCopies(pending, windows) == 3);
+  CHECK(fs::exists(windows + "/system32/vcruntime140.dll") && !fs::exists(windows + "/system32/msvcp140.dll") &&
+        !fs::exists(windows + "/system32/vcruntime140_1.dll") && !fs::exists(windows + "/system32/vcomp140.dll") &&
+        fs::exists(windows + "/syswow64/vcomp140.dll"));
+  pending[0].id = "PHYSX";
+  CHECK(orbisdesk::RemoveWineMsvcCopies(pending, windows) == 0);
+  put(windows + "/system32/msvcp140.dll", ms);
+  put(windows + "/system32/vcruntime140_1.dll", ms);
   done->results["MSVC2015_x64"] = {"ok", 0};
   CHECK(orbisdesk::ForgetUninstalledMsvc(&done, windows) == 0 && done->results.size() == 3);
   std::optional<og::RedistDone> no_done;

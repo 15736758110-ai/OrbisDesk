@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -320,31 +321,50 @@ bool SetMicrosoftVc(const std::string& path, std::uint32_t id, bool on) {
   return WriteSynced(path, text);
 }
 
+namespace {
+
+// Wine's DLLs say so in their DOS stub; a missing or unreadable file counts as Wine's (not Microsoft's either)
+bool WineOwnDll(const std::string& path) {
+  const int fd = open(path.c_str(), O_RDONLY);
+  if (fd < 0) return true;
+  char head[1024];
+  const ssize_t got = read(fd, head, sizeof(head));
+  close(fd);
+  if (got <= 0) return true;
+  const std::string text(head, static_cast<std::size_t>(got));
+  return text.find("Wine builtin DLL") != std::string::npos || text.find("Wine placeholder DLL") != std::string::npos;
+}
+
+// "MSVC2015_x64" -> {"MSVC2015", true}
+std::pair<std::string, bool> MsvcBase(const std::string& id) {
+  const bool x64 = id.size() > 4 && id.compare(id.size() - 4, 4, "_x64") == 0;
+  return {x64 ? id.substr(0, id.size() - 4) : id, x64};
+}
+
+// The files of Microsoft's Visual C++ 2015-2022 runtime package (vc_runtimeMinimum, 14.44)
+const char* const kMsvc2015Files[] = {"concrt140.dll",        "msvcp140.dll",         "msvcp140_1.dll",
+                                      "msvcp140_2.dll",       "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll",
+                                      "vcamp140.dll",         "vccorlib140.dll",      "vcomp140.dll",
+                                      "vcruntime140.dll",     "vcruntime140_1.dll",   "vcruntime140_threads.dll"};
+
+}  // namespace
+
 std::size_t ForgetUninstalledMsvc(std::optional<gog::RedistDone>* done, const std::string& windows_dir) {
   if (!done || !*done || windows_dir.empty()) return 0;
-  static const std::pair<const char*, const char*> kRuntimes[] = {
-      {"MSVC2010", "msvcr100.dll"}, {"MSVC2012", "msvcr110.dll"}, {"MSVC2013", "msvcr120.dll"}, {"MSVC2015", "vcruntime140.dll"}};
-  // Wine's DLLs say so in their DOS stub
-  const auto wines = [](const std::string& path) {
-    const int fd = open(path.c_str(), O_RDONLY);
-    if (fd < 0) return true;  // missing: not installed either
-    char head[1024];
-    const ssize_t got = read(fd, head, sizeof(head));
-    close(fd);
-    if (got <= 0) return true;
-    const std::string text(head, static_cast<std::size_t>(got));
-    return text.find("Wine builtin DLL") != std::string::npos || text.find("Wine placeholder DLL") != std::string::npos;
-  };
   std::size_t forgotten = 0;
   auto& results = (*done)->results;
   for (auto it = results.begin(); it != results.end();) {
-    const std::string& id = it->first;
-    const bool x64 = id.size() > 4 && id.compare(id.size() - 4, 4, "_x64") == 0;
-    const std::string base = x64 ? id.substr(0, id.size() - 4) : id;
-    const char* dll = nullptr;
-    for (const auto& runtime : kRuntimes)
-      if (base == runtime.first) dll = runtime.second;
-    if (dll && wines(windows_dir + (x64 ? "/system32/" : "/syswow64/") + dll)) {
+    const auto [base, x64] = MsvcBase(it->first);
+    std::vector<const char*> dlls;
+    if (base == "MSVC2010") dlls = {"msvcr100.dll"};
+    else if (base == "MSVC2012") dlls = {"msvcr110.dll"};
+    else if (base == "MSVC2013") dlls = {"msvcr120.dll"};
+    else if (base == "MSVC2015") dlls = {"vcruntime140.dll", "msvcp140.dll"};
+    if (base == "MSVC2015" && x64) dlls.push_back("vcruntime140_1.dll");
+    bool wine = false;
+    for (const char* dll : dlls)
+      if (WineOwnDll(windows_dir + (x64 ? "/system32/" : "/syswow64/") + dll)) wine = true;
+    if (wine) {
       it = results.erase(it);
       ++forgotten;
     } else {
@@ -352,6 +372,23 @@ std::size_t ForgetUninstalledMsvc(std::optional<gog::RedistDone>* done, const st
     }
   }
   return forgotten;
+}
+
+std::size_t RemoveWineMsvcCopies(const std::vector<gog::RedistStep>& pending, const std::string& windows_dir) {
+  if (windows_dir.empty()) return 0;
+  std::set<std::string> dirs;
+  for (const auto& step : pending) {
+    const auto [base, x64] = MsvcBase(step.id);
+    if (base == "MSVC2015") dirs.insert(windows_dir + (x64 ? "/system32/" : "/syswow64/"));
+  }
+  std::size_t removed = 0;
+  for (const auto& dir : dirs)
+    for (const char* name : kMsvc2015Files) {
+      const std::string path = dir + name;
+      struct stat st;
+      if (stat(path.c_str(), &st) == 0 && WineOwnDll(path) && unlink(path.c_str()) == 0) ++removed;
+    }
+  return removed;
 }
 
 }  // namespace orbisdesk

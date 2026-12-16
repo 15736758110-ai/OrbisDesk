@@ -1937,6 +1937,8 @@ NonSteamSeedRoute PrepareNonSteamRegistrySeed(const Game& game, orbisdesk::Launc
   }
   for (const auto& step : pending) pending_ids.push_back(step.id);
   if (!pending.empty()) {
+    if (const auto removed = orbisdesk::RemoveWineMsvcCopies(pending, orbisdesk::WindowsToUnix("C:\\windows")))
+      note("PWSTEAM nonsteam redist wine_copies_removed=%zu", removed);
     redist_plan = orbisdesk::UnixToWindows(redist_dir + "/" + og::kRedistPlanName);
     redist_done = orbisdesk::UnixToWindows(redist_dir + "/" + og::kRedistDoneName);
   }

@@ -52,9 +52,18 @@ std::vector<gog::RedistStep> SharedMsvcRedists(const std::string& shared_dir, co
 
 // An installer can end with 0 and install nothing (Microsoft's Visual C++ bundle did, when Wine told the 32-bit
 // bundle it ran on 32-bit Windows). Forgets the "done" results of Visual C++ 2010-2022 IDs whose runtime DLL in the
-// prefix is missing or still Wine's own (msvcr100/110/120.dll, vcruntime140.dll; system32 for _x64, else syswow64),
-// so the next Play runs them again. `windows_dir`: the prefix's C:\windows as a console path. Returns how many.
+// prefix is missing or still Wine's own (msvcr100/110/120.dll; vcruntime140.dll and msvcp140.dll, and for x64
+// vcruntime140_1.dll; system32 for _x64, else syswow64), so the next Play runs them again. `windows_dir`: the prefix's
+// C:\windows as a console path. Returns how many.
 std::size_t ForgetUninstalledMsvc(std::optional<gog::RedistDone>* done, const std::string& windows_dir);
+
+// Wine's msiexec keeps a file whose version is not older than the package's, and ignores REINSTALLMODE
+// (dlls/msi/files.c calculate_install_state); Wine's msvcp140.dll and vcruntime140_1.dll say 14.50, Microsoft's 14.44.
+// Deletes Wine's own copies of the Visual C++ 2015-2022 runtime files where a `pending` MSVC2015 step installs them
+// (system32 for _x64, else syswow64), so Microsoft's package puts its own in place; an install that fails leaves them
+// missing until the next start, which restores Wine's (hw_install_vcrt_repair). Microsoft's copies are never touched.
+// Returns how many it deleted.
+std::size_t RemoveWineMsvcCopies(const std::vector<gog::RedistStep>& pending, const std::string& windows_dir);
 
 // The page's per-game choice, kept in `path` as one id per line (0600).
 bool MicrosoftVcChosen(const std::string& path, std::uint32_t id);
