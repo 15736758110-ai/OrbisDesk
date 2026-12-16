@@ -257,8 +257,8 @@ void DrawCover(Painter& p, const Cover& cover, float x, float y, float w, float 
     p.Text(chip_x + 8, y + 12, 14, kInk, cover.drive);
     chip_x += bw + 6;
   }
-  if (cover.non_steam) {
-    const std::string text = "NON-STEAM";
+  if (cover.non_steam || cover.epic || cover.gog) {
+    const std::string text = cover.epic ? "EPIC" : cover.gog ? "GOG" : "LOCAL";
     const float size = w > 150 ? 12 : 11, bw = p.Width(size, text) + 14;
     if (chip_x + bw < x + w - 30) {
       sd_round(c, chip_x, y + 8, bw, 26, 6, 0xd1050708);
@@ -341,7 +341,7 @@ void DrawLibrary(Painter& p, const LibraryView& view) {
   if (count) snprintf(range, sizeof(range), "GAMES %d\xe2\x80\x93%d OF %d", first + 1, std::min(first + 12, count), count);
   else snprintf(range, sizeof(range), "NO GAMES");
   p.Text(548, 300, 19, kDim, range);
-  p.TextRight(1776, 302, 17, kDim, "SORT  " + view.sort);
+  p.TextRight(1776, 302, 17, kDim, (view.store.empty() ? "" : "STORE  " + view.store + "     ") + "SORT  " + view.sort);
   const int cells = count + (view.add_tile ? 1 : 0);
   if (!count && !view.add_tile) p.Wrap(548, 360, 1200, 22, 32, kDim, view.empty, 3);
   for (int i = first; i < cells && i < first + 12; ++i) {
@@ -374,7 +374,7 @@ void DrawLibrary(Painter& p, const LibraryView& view) {
     p.HintBar({{kCross, "", "ADD A GAME"}, {kNoButton, kLeftRight, "VIEWS"}, {kNoButton, "L1 / R1", "SECTIONS"},
                {kNoButton, "OPTIONS", "POWER"}});
   else if (view.views_focus)  // 05.84: Triangle asks Steam for the library again
-    p.HintBar({{kCross, "", "SHOW"}, {kTriangle, "", "REFRESH LIBRARY"}, {kNoButton, kLeftRight, "VIEWS"},
+    p.HintBar({{kCross, "", "SHOW"}, {kSquare, "", "STORE"}, {kTriangle, "", "REFRESH LIBRARY"}, {kNoButton, kLeftRight, "VIEWS"},
                {kNoButton, "L1 / R1", "SECTIONS"}, {kNoButton, "OPTIONS", "POWER"}});
   else
     p.HintBar({{kCross, "", "DETAILS"}, {kSquare, "", "FAVORITE"}, {kTriangle, "", "SORT"},
@@ -569,7 +569,7 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
   p.Text(96, 166, 38, kInk, "DOWNLOADS");
   p.Text(98, 216, 16, kDim, view.subtitle);
   p.Wrap(98, 282, 360, 17, 25, kDim,
-         "Add games to the queue. Steam downloads them one at a time while the desktop and a running game keep working.", 5);
+         "Add games to the queue. They download one at a time while the desktop and a running game keep working.", 5);
   p.Panel(510, 180, 1304, 740);
   int row = 0;
   float y = 222;
@@ -635,16 +635,38 @@ void DrawStorage(Painter& p, const StorageView& view) {
     if (!view.chip.empty()) p.Chip(590 + w + 12, 232, view.chip);
     p.TextFit(592, 272, 17, kDim, view.paths, 1144);
     sd_round(p.canvas(), 590, 322, 1144, 26, 8, kBg);
-    const float other = 1144 * std::clamp(view.steam_permille + view.other_permille, 0, 1000) / 1000.0f;
-    const float steam = 1144 * std::clamp(view.steam_permille, 0, 1000) / 1000.0f;
-    if (other > 0) sd_round(p.canvas(), 590, 322, std::max(16.0f, other), 26, 8, kMuted);
-    if (steam > 0) sd_round(p.canvas(), 590, 322, std::max(16.0f, steam), 26, 8, kAccent);
-    float x = 590;
-    sd_round(p.canvas(), x, 365, 14, 14, 4, kAccent);
-    x += 24 + p.Text(x + 24, 362, 17, kDim, view.steam_label) + 36;
-    sd_round(p.canvas(), x, 365, 14, 14, 4, kMuted);
-    x += 24 + p.Text(x + 24, 362, 17, kDim, view.other_label) + 36;
-    p.Text(x, 362, 17, kInk, view.free_label);
+    const float bar_width = 1144;
+    float remaining = bar_width;
+    auto segment_width = [&](int permille) {
+      const float width = std::min(remaining, bar_width * std::clamp(permille, 0, 1000) / 1000.0f);
+      remaining -= width;
+      return width;
+    };
+    const float steam = segment_width(view.steam_permille);
+    const float epic = segment_width(view.epic_permille);
+    const float gog = segment_width(view.gog_permille);
+    const float other = segment_width(view.other_permille);
+    sd_round(p.canvas(), 590, 322, bar_width, 26, 8, kBg);
+    float used_x = 590;
+    auto draw_segment = [&](float width, std::uint32_t color) {
+      if (width <= 0) return;
+      sd_rect(p.canvas(), used_x, 324, width, 22, color);
+      used_x += width;
+    };
+    draw_segment(steam, kAccent);
+    draw_segment(epic, kWarn);
+    constexpr std::uint32_t kGogColor = 0xffe886b5;
+    draw_segment(gog, kGogColor);
+    draw_segment(other, kMuted);
+    auto legend = [&](float x, float y, std::uint32_t color, const std::string& label) {
+      sd_round(p.canvas(), x, y + 3, 14, 14, 4, color);
+      return x + 24 + p.Text(x + 24, y, 17, kDim, label) + 34;
+    };
+    float x = legend(590, 362, kAccent, view.steam_label);
+    x = legend(x, 362, kWarn, view.epic_label);
+    legend(x, 362, kGogColor, view.gog_label);
+    x = legend(590, 392, kMuted, view.other_label);
+    p.Text(x, 392, 17, kInk, view.free_label);
     p.Text(590, 430, 20, kDim, "GAMES ON THIS DRIVE");
     float gy = 466;
     const int shown = 3;
@@ -665,6 +687,8 @@ void DrawStorage(Painter& p, const StorageView& view) {
              {kSquare, "", "MAKE DEFAULT"}, {kTriangle, "", "REFRESH"}, {kNoButton, "L1 / R1", "SECTIONS"},
              {kNoButton, "OPTIONS", "POWER"}});
 }
+
+// the setting rows Settings shows at once, above the selected row's explanation
 
 void DrawSettings(Painter& p, const SettingsView& view) {
   DrawFrame(p, view.frame);
@@ -691,6 +715,12 @@ void DrawSettings(Painter& p, const SettingsView& view) {
     const float at = (track - thumb) * static_cast<float>(first) / static_cast<float>(count - kVisible);
     sd_round(p.canvas(), 1748, 268, 6, track, 3, Alpha(kDim, 60));
     sd_round(p.canvas(), 1748, 268 + at, 6, thumb, 3, kAccent);
+    // which way the rest is
+    if (first > 0) {
+      sd_icon(p.canvas(), SD_ICON_UP, 1640, 224, 20, kDim);
+      p.Text(1664, 224, 16, kDim, "MORE");
+    }
+    if (first + shown < count) More(p, 1640, y - 4);
   }
   y += 24;
   float used = 0;

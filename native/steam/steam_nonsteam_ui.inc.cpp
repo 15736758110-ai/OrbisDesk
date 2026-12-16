@@ -771,7 +771,35 @@ void AddNonSteam(Shell& shell) {
 }
 
 // ---- the game page of a non-Steam game ----
-enum NonSteamAction { kNsPlay, kNsResume, kNsCover, kNsEdit, kNsRemove, kNsCheck, kNsHomeTile };
+enum NonSteamAction { kNsPlay, kNsResume, kNsCover, kNsEdit, kNsRemove, kNsCheck, kNsHomeTile, kNsMicrosoftVc };
+
+#ifdef GOG_STORE
+// The page's look at the game's redistributables (NonSteamRedists): found once per page visit, as the folder walk
+// may be on a slow USB drive, and again after Play, Edit or the Visual C++ choice.
+std::map<std::uint32_t, std::vector<orbisdesk::gog::RedistStep>> nonsteam_redist_steps;
+const std::vector<orbisdesk::gog::RedistStep>& NonSteamRedistSteps(const Game& game) {
+  auto found = nonsteam_redist_steps.find(game.ns.id);
+  if (found == nonsteam_redist_steps.end()) found = nonsteam_redist_steps.emplace(game.ns.id, NonSteamRedists(game)).first;
+  return found->second;
+}
+
+// The page's VISUAL C++ choice: Microsoft's package for this game, or Wine's own DLLs (the default). True when changed.
+bool ChooseMicrosoftVc(Shell& shell, const Game& game) {
+  (void)shell;
+  const bool on = orbisdesk::MicrosoftVcChosen(NONSTEAM_MICROSOFT_VC, game.ns.id);
+  if (!on && !Confirm("MICROSOFT'S VISUAL C++", game.name,
+                      "The game's Visual C++ 2010-2022 installers (else those in /data/orbisdesk/redist) run at its next "
+                      "start, and Microsoft's DLLs replace "
+                      "Wine's in C:\\windows\\system32 for every game. Choose it only for a game that fails with Wine's. "
+                      "Uninstalling the redistributable from Add or Remove Programs puts Wine's back.",
+                      "USE MICROSOFT'S", "CANCEL", true, 1))
+    return false;
+  const bool saved = orbisdesk::SetMicrosoftVc(NONSTEAM_MICROSOFT_VC, game.ns.id, !on);
+  note("PWSTEAM nonsteam microsoft_vc on=%d saved=%d", !on, saved);
+  nonsteam_redist_steps.erase(game.ns.id);
+  return saved;
+}
+#endif
 
 // What PLAY starts (PlayGame): the program, its launch options, and its folder or the program's own
 orbisdesk::LaunchEntry NonSteamEntry(const Game& game) {
@@ -834,6 +862,11 @@ bp::GameView NonSteamView(Shell& shell, const Game& game, std::vector<NonSteamAc
     add("CHANGE COVER", kNsCover);
     add("EDIT", kNsEdit);
     if (InOrbisDesk() && HomeTilesAvailable()) add(HomeTileMade(game.app) ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", kNsHomeTile);
+#ifdef GOG_STORE
+    if (InOrbisDesk() && OffersMicrosoftVc(NonSteamRedistSteps(game)))
+      add(orbisdesk::MicrosoftVcChosen(NONSTEAM_MICROSOFT_VC, game.ns.id) ? "VISUAL C++: MICROSOFT'S" : "VISUAL C++: WINE'S",
+          kNsMicrosoftVc);
+#endif
     view.note = "Play starts the program through the desktop, the same way Play starts a Steam game. Big Picture comes back when "
                 "the game closes. No Steam emulator is used for a non-Steam game.";
   }
@@ -844,6 +877,14 @@ bp::GameView NonSteamView(Shell& shell, const Game& game, std::vector<NonSteamAc
   view.facts.push_back({"LAUNCH OPTIONS", game.ns.options.empty() ? "None" : game.ns.options});
   const auto played = shell.played.find(game.app);
   view.facts.push_back({"LAST PLAYED", played == shell.played.end() ? "Never from Big Picture" : PlayedWhen(played->second)});
+#ifdef GOG_STORE
+  // the installers in the game's folder: run once at the next start, or not needed in OrbisDesk's Wine
+  if (!info.offline) {
+    const std::string redist = orbisdesk::gog::RedistSummary(
+        NonSteamRedistSteps(game), NonSteamRedistDone(game), orbisdesk::RegistrySeedPrefixId());
+    if (!redist.empty()) view.facts.push_back({"REDISTRIBUTABLES", redist});
+  }
+#endif
   view.hints = {{bp::kCross, "", view.buttons.empty() ? "" : view.buttons[0]}, {bp::kNoButton, bp::kLeftRight, "ACTIONS"}};
   if (view.state == bp::kInstalled) view.hints.push_back({bp::kSquare, "", "CHANGE COVER"});
   if (view.state != bp::kRunning) view.hints.push_back({bp::kTriangle, "", "EDIT"});
@@ -954,6 +995,9 @@ void ChangeNonSteamCover(Shell& shell, const Game& game) {
 void NonSteamScreen(Shell& shell, const Game& game) {
   int focus = 0;
   trace_note("PWSTEAM bigpicture game_page open non_steam=1");
+#ifdef GOG_STORE
+  nonsteam_redist_steps.erase(game.ns.id);  // the folder may have changed since the last visit
+#endif
   for (;;) {
     std::vector<NonSteamAction> actions;
     bp::GameView view = NonSteamView(shell, game, &actions);
@@ -999,7 +1043,15 @@ void NonSteamScreen(Shell& shell, const Game& game) {
         break;
       case kNsCheck: break;
       case kNsHomeTile: NonSteamHomeTile(shell, game); break;
+      case kNsMicrosoftVc:
+#ifdef GOG_STORE
+        ChooseMicrosoftVc(shell, game);
+#endif
+        break;
     }
+#ifdef GOG_STORE
+    if (action == kNsPlay || action == kNsEdit) nonsteam_redist_steps.erase(game.ns.id);
+#endif
     RefreshGame(shell, game);
   }
 }

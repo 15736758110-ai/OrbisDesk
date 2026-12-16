@@ -68,6 +68,12 @@ values; it does not delete registry data or execute commands.
 - A parse or registry-write failure blocks that launch and records `failed`. While the seed file is there, every
   Play reads it again, for Steam installs and imported games alike, so fixing the file is enough to retry. Logs include the failing line or value index and the Windows
   error, never registry value contents.
+- An imported game whose page chose Microsoft's Visual C++ gets an OrbisDesk section at the end of its seed, between
+  `; OrbisDesk: Microsoft's Visual C++ runtime…` and `; OrbisDesk: end…` lines: the
+  `VC\Runtimes\x64` (and `x86`) values of the Microsoft `msvcp140.dll` in the prefix. OrbisDesk rewrites only that
+  section, and drops it while the prefix has Wine's runtime. An OrbisDesk update puts Wine's own value (14.42.34433)
+  back in the registry, so the seed is armed again on any Play where the prefix's registry says less than the section.
+  Re-arming applies the whole seed, the user's lines included.
 - Uninstall removes the seed and its state with the game's folder. A later clean install can seed again.
 
 This is per-title install bookkeeping, not registry isolation. The titles still share one prefix, so a seed can affect

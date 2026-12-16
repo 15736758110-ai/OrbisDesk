@@ -765,6 +765,215 @@ static DWORD create_plan_process(const char *image, const char *command, const c
     return 0;
 }
 
+/* ---- a GOG game's redistributables (native/gog/gog_redist.h) ----
+ * The plan's "redist_plan" names the packages Play wants run before the game, once per Wine prefix: Visual C++
+ * 2005/2008, PhysX, OpenAL, the .NET desktop runtimes. Each line is "run<TAB><id><TAB><program><TAB><command
+ * line><TAB><folder>"; each package starts as GOG Galaxy starts it, with its silent switches, and this program waits
+ * for it, at most GOG_REDIST_TIMEOUT_MS before it is stopped. Its outcome goes to "redist_done" at once, after the
+ * prefix's ID (seed_prefix_id), so a package that ran is not run again even if the title is closed before the game
+ * starts. A package that fails is written down and the game starts all the same. What happened also goes to
+ * Z:\orbisdesk\steam\gog-redist.txt and stderr, IDs and codes only: "PWSTEAM gog_redist id=... result=... code=...". */
+#define GOG_REDIST_TIMEOUT_MS (600u * 1000u)  /* gog_redist.h kRedistTimeoutSeconds */
+#define GOG_REDIST_PLAN_BYTES (64 * 1024)
+#define GOG_REDIST_LOG L"Z:\\orbisdesk\\steam\\gog-redist.txt"
+
+static void gog_redist_log(HANDLE log, const char *line)
+{
+    DWORD wrote = 0;
+    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    if (err && err != INVALID_HANDLE_VALUE) WriteFile(err, line, (DWORD)strlen(line), &wrote, NULL);
+    if (log != INVALID_HANDLE_VALUE) WriteFile(log, line, (DWORD)strlen(line), &wrote, NULL);
+}
+
+/* the done file, started again with this prefix's ID when it names another (or none): 1, or 0 when it can't be written */
+static int gog_redist_done_header(const WCHAR *path, const char *prefix_id)
+{
+    char expected[96], text[96] = {0};
+    snprintf(expected, sizeof(expected), "odgog-redist-done 1\nprefix=%s\n", prefix_id);
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        DWORD got = 0;
+        ReadFile(file, text, (DWORD)strlen(expected), &got, NULL);
+        CloseHandle(file);
+        if (got == strlen(expected) && !memcmp(text, expected, got)) return 1;
+    }
+    return seed_write_state(path, expected);
+}
+
+static void gog_redist_done_line(const WCHAR *path, const char *id, const char *result, DWORD code)
+{
+    char line[160];
+    const int n = snprintf(line, sizeof(line), "%s\t%s\t%lu\n", id, result, code);
+    if (n <= 0 || n >= (int)sizeof(line)) return;
+    HANDLE file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD wrote = 0;
+    WriteFile(file, line, (DWORD)n, &wrote, NULL);
+    FlushFileBuffers(file);
+    CloseHandle(file);
+}
+
+/* an installer's exit code as gog_redist.h names it */
+static const char *gog_redist_result(DWORD code)
+{
+    if (code == 0 || code == ERROR_SUCCESS_REBOOT_REQUIRED || code == ERROR_SUCCESS_REBOOT_INITIATED) return "installed";
+    if (code == ERROR_PRODUCT_VERSION || code == 5100) return "already";  /* 5100: Visual C++, a newer one is there */
+    if (code == ERROR_INSTALL_ALREADY_RUNNING) return "busy";
+    return "failed";
+}
+
+/* Microsoft's Visual C++ bundle writes HKLM\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\<arch> after its
+ * packages; its packages alone (vc_runtime*.msi, which an imported game's shared folder can hold) don't, and Unreal's
+ * launchers refuse to start below the version they want (LEGO Batman: Legacy of the Dark Knight, 14.42.34438, while
+ * Wine's own value is 14.42.34433). After a Visual C++ 2015-2022 step: the version of Microsoft's msvcp140.dll, never
+ * lower than what the key says. OrbisDesk keeps the same values in the game's registry.seed, so they come back after
+ * an update (native/steam/steam_nonsteam_redist.h, KeepMsvcSeed). 1 when written. */
+static int msvc_runtimes_key(int x64)
+{
+    const WCHAR *dll = x64 ? L"C:\\windows\\system32\\msvcp140.dll" : L"C:\\windows\\syswow64\\msvcp140.dll";
+    const WCHAR *path = x64 ? L"SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x64"
+                            : L"SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\x86";
+    const REGSAM view = x64 ? KEY_WOW64_64KEY : KEY_WOW64_32KEY;
+    HANDLE file = CreateFileW(dll, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return 0;
+    const DWORD size = GetFileSize(file, NULL);
+    unsigned char *data = size != INVALID_FILE_SIZE && size >= 64 && size < (64u << 20) ? malloc(size) : NULL;
+    DWORD got = 0;
+    const BOOL read = data && ReadFile(file, data, size, &got, NULL) && got == size;
+    CloseHandle(file);
+    DWORD major = 0, minor = 0, build = 0, rbuild = 0;
+    int found = 0, wine = 0;
+    if (read) {
+        for (DWORD at = 0; at + 4 <= 1024 && at + 16 <= got; ++at)
+            if (!memcmp(data + at, "Wine builtin DLL", 16) || !memcmp(data + at, "Wine placeholder DLL", 16)) wine = 1;
+        for (DWORD at = 0; !wine && at + 16 <= got; at += 4)
+            if (data[at] == 0xbd && data[at + 1] == 0x04 && data[at + 2] == 0xef && data[at + 3] == 0xfe) {
+                const DWORD ms = data[at + 8] | data[at + 9] << 8 | data[at + 10] << 16 | (DWORD)data[at + 11] << 24;
+                const DWORD ls = data[at + 12] | data[at + 13] << 8 | data[at + 14] << 16 | (DWORD)data[at + 15] << 24;
+                major = ms >> 16; minor = ms & 0xffff; build = ls >> 16; rbuild = ls & 0xffff;
+                found = 1;
+                break;
+            }
+    }
+    free(data);
+    if (!found || major != 14) return 0;
+    HKEY key;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE | view, NULL, &key, NULL))
+        return 0;
+    DWORD have[3] = {0, 0, 0};
+    static const WCHAR *const names[3] = {L"Major", L"Minor", L"Bld"};
+    for (int i = 0; i < 3; ++i) {
+        DWORD type = 0, bytes = sizeof(DWORD);
+        if (RegQueryValueExW(key, names[i], NULL, &type, (BYTE *)&have[i], &bytes) || type != REG_DWORD) have[i] = 0;
+    }
+    int written = 0;
+    if (have[0] < major || (have[0] == major && (have[1] < minor || (have[1] == minor && have[2] < build)))) {
+        const DWORD installed = 1, values[4] = {major, minor, build, rbuild};
+        static const WCHAR *const all[4] = {L"Major", L"Minor", L"Bld", L"Rbld"};
+        WCHAR version[32];
+        swprintf(version, 32, L"v%lu.%lu.%lu.%02lu", major, minor, build, rbuild);
+        written = !RegSetValueExW(key, L"Installed", 0, REG_DWORD, (const BYTE *)&installed, sizeof(installed));
+        for (int i = 0; i < 4; ++i)
+            written &= !RegSetValueExW(key, all[i], 0, REG_DWORD, (const BYTE *)&values[i], sizeof(DWORD));
+        written &= !RegSetValueExW(key, L"Version", 0, REG_SZ, (const BYTE *)version,
+                                   (DWORD)((wcslen(version) + 1) * sizeof(WCHAR)));
+        RegFlushKey(key);
+    }
+    RegCloseKey(key);
+    return written;
+}
+
+static void run_gog_redists(unsigned long app, const char *plan_path, const char *done_path)
+{
+    WCHAR wide_plan[MAX_PATH * 3], wide_done[MAX_PATH * 3];
+    if (!MultiByteToWideChar(CP_UTF8, 0, plan_path, -1, wide_plan, MAX_PATH * 3) ||
+        !MultiByteToWideChar(CP_UTF8, 0, done_path, -1, wide_done, MAX_PATH * 3))
+        return;
+    HANDLE log = CreateFileW(GOG_REDIST_LOG, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                             NULL);
+    char line[256];
+    /* static, not on the stack: steam-open runs one plan per process */
+    static char plan[GOG_REDIST_PLAN_BYTES + 1];
+    DWORD got = 0;
+    HANDLE file = CreateFileW(wide_plan, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        ReadFile(file, plan, GOG_REDIST_PLAN_BYTES, &got, NULL);
+        CloseHandle(file);
+    }
+    plan[got] = 0;
+    char prefix_id[24];
+    if (strncmp(plan, "odgog-redist-plan 1\n", 20) || !seed_prefix_id(prefix_id, 1) ||
+        !gog_redist_done_header(wide_done, prefix_id)) {
+        snprintf(line, sizeof(line), "PWSTEAM gog_redist app=%lu plan=%s\n", app, got ? "unusable" : "unreadable");
+        gog_redist_log(log, line);
+        if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
+        return;
+    }
+    unsigned ran = 0, ok = 0, msvc = 0;
+    for (char *at = plan + 20, *next; at && *at; at = next) {
+        next = strchr(at, '\n');
+        if (next) *next++ = 0;
+        char *field[5] = {0};
+        int count = 0;
+        for (char *p = at; count < 5 && p; ++count) {
+            field[count] = p;
+            p = strchr(p, '\t');
+            if (p) *p++ = 0;
+        }
+        if (count != 5 || strcmp(field[0], "run") || !field[1][0] || strlen(field[1]) > 64) continue;
+        static WCHAR image[MAX_PATH * 2], command[4096], directory[MAX_PATH * 2];
+        STARTUPINFOW si;
+        PROCESS_INFORMATION pi;
+        memset(&si, 0, sizeof(si));
+        si.cb = sizeof(si);
+        memset(&pi, 0, sizeof(pi));
+        const DWORD start = GetTickCount();
+        const char *result;
+        DWORD code = 0;
+        if (!MultiByteToWideChar(CP_UTF8, 0, field[2], -1, image, MAX_PATH * 2) ||
+            !MultiByteToWideChar(CP_UTF8, 0, field[3], -1, command, 4096) ||
+            !MultiByteToWideChar(CP_UTF8, 0, field[4], -1, directory, MAX_PATH * 2)) {
+            result = "not-started";
+            code = ERROR_INVALID_DATA;
+        } else if (!CreateProcessW(image, command, NULL, NULL, FALSE, 0, NULL, directory[0] ? directory : NULL, &si, &pi)) {
+            result = "not-started";
+            code = GetLastError();
+        } else {
+            CloseHandle(pi.hThread);
+            wait_pumping(pi.hProcess, GOG_REDIST_TIMEOUT_MS);
+            if (WaitForSingleObject(pi.hProcess, 0) == WAIT_TIMEOUT) {
+                /* an installer that waits for an answer nobody gives: stopped, so the game still starts */
+                TerminateProcess(pi.hProcess, ERROR_TIMEOUT);
+                WaitForSingleObject(pi.hProcess, 5000);
+                result = "timeout";
+                code = ERROR_TIMEOUT;
+            } else {
+                if (!GetExitCodeProcess(pi.hProcess, &code)) code = GetLastError();
+                result = gog_redist_result(code);
+            }
+            CloseHandle(pi.hProcess);
+        }
+        gog_redist_done_line(wide_done, field[1], result, code);
+        ++ran;
+        if (!strcmp(result, "installed") || !strcmp(result, "already")) {
+            ++ok;
+            if (!strncmp(field[1], "MSVC2015", 8)) msvc |= !strcmp(field[1], "MSVC2015_x64") ? 1 : 2;
+        }
+        snprintf(line, sizeof(line), "PWSTEAM gog_redist app=%lu id=%s result=%s code=%lu seconds=%lu\n", app, field[1],
+                 result, code, (GetTickCount() - start) / 1000);
+        gog_redist_log(log, line);
+    }
+    if (msvc) {
+        const int x64 = msvc & 1 ? msvc_runtimes_key(1) : 0, x86 = msvc & 2 ? msvc_runtimes_key(0) : 0;
+        snprintf(line, sizeof(line), "PWSTEAM gog_redist app=%lu msvc_runtimes_key x64=%d x86=%d\n", app, x64, x86);
+        gog_redist_log(log, line);
+    }
+    snprintf(line, sizeof(line), "PWSTEAM gog_redist app=%lu ran=%u ok=%u\n", app, ran, ok);
+    gog_redist_log(log, line);
+    if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
+}
+
 /* ---- Valve Steam (Online) (docs/STEAM_ONLINE.md) ----
  * The plan says "state=online": the title's Steam client holds the signed-in account, so it starts the game as its
  * Play does (the Valve client, the account handoff, the Valve Steam host, then the game through the title's launch
@@ -874,6 +1083,7 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
     }
     char state[16], message[512], image[MAX_PATH * 3], command[3072], directory[MAX_PATH * 3], ini[8];
     char seed[MAX_PATH * 3] = {0}, seed_state[MAX_PATH * 3] = {0};
+    char redist_plan[MAX_PATH * 3] = {0}, redist_done[MAX_PATH * 3] = {0};
     plan_value(plan, "state", state, sizeof(state));
     plan_value(plan, "message", message, sizeof(message));
     plan_value(plan, "image", image, sizeof(image));
@@ -882,6 +1092,8 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
     plan_value(plan, "ini", ini, sizeof(ini));
     plan_value(plan, "registry_seed", seed, sizeof(seed));
     plan_value(plan, "registry_state", seed_state, sizeof(seed_state));
+    plan_value(plan, "redist_plan", redist_plan, sizeof(redist_plan));
+    plan_value(plan, "redist_done", redist_done, sizeof(redist_done));
     imported_seed_paths(app, directory, seed, sizeof(seed), seed_state, sizeof(seed_state));
     /* Valve Steam (Online), and a Steam Cloud game in the other modes ("state=client"): prepared by the title's
      * Steam client first (start_online), after the one-time title seed below */
@@ -904,6 +1116,8 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
             return 1;
         }
     }
+    /* a GOG game's redistributables, once (run_gog_redists): whatever they come to, the game starts */
+    if (redist_plan[0] && redist_done[0]) run_gog_redists(app, redist_plan, redist_done);
     if (online) return start_online(how, app, extra);
     char app_text[16];
     /* a non-Steam game's ID (its top bit; a PS4 Home tile, native/home_link.h hl_next_files) is no Steam app: no

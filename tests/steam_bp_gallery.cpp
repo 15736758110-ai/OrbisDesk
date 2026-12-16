@@ -316,6 +316,52 @@ int main(int argc, char** argv) {
     shot("08b-settings-scroll", [&](Painter& p) { DrawSettings(p, s); }, {"OrbisDesk updates", "Steam account"});
   }
   {
+    // a long Settings list scrolls: seven rows around the selected one, a scroll bar, MORE above and below
+    SettingsView s;
+    s.frame = frame(kSettings);
+    s.subtitle = "SIGNED IN AS orbis_player";
+    s.rows = {{"Start OrbisDesk in", "STEAM BIG PICTURE", true, false}, {"Install location", "E: USB 1", true, false},
+              {"Steam language", "English", false, false}, {"Exit to desktop", "CROSS", false, true},
+              {"Add a non-Steam game", "CROSS", false, true}, {"Install a program", "CROSS", false, true},
+              {"Eject the disc image", "CROSS", false, true}, {"Create shortcuts", "CROSS", false, true},
+              {"Steam Online", "NOT RUNNING", false, true}, {"Epic Games account", "SIGN IN", false, true},
+              {"Steam account", "orbis_player", false, false}};
+    s.selected = 9;
+    s.lead = "Your Epic Games library, next to your Steam games.";
+    s.detail = "Sign in with a code: scan it with your phone, or open epicgames.com/activate in the console's browser.";
+    s.saved = "The sign-in is kept encrypted on the console in /data/orbisdesk/epic.";
+    const auto drawn = shot("08b-settings-scrolled", [&](Painter& p) { DrawSettings(p, s); },
+                            {"Epic Games account", "Steam account", "MORE", "Create shortcuts"});
+    if (drawn.find("Start OrbisDesk in") != std::string::npos) {
+      std::cerr << "FAIL 08b-settings-scrolled: the first row is still drawn\n";
+      ++failures;
+    }
+    s.selected = 0;
+    const auto top = shot("08c-settings-top", [&](Painter& p) { DrawSettings(p, s); }, {"Start OrbisDesk in", "MORE"});
+    if (top.find("Epic Games account") != std::string::npos) {
+      std::cerr << "FAIL 08c-settings-top: a row past the window is drawn\n";
+      ++failures;
+    }
+  }
+  {
+    // the store views and the store filter, with Epic games and their chip
+    LibraryView l;
+    l.frame = frame(kLibrary);
+    l.subtitle = "48 STEAM GAMES WITH WINDOWS CONTENT \xc2\xb7 48 OWNED \xc2\xb7 2 EPIC \xc2\xb7 3 LOCAL";
+    l.views = {{"All Games", 2}, {"Installed", 0}, {"Steam", 48}, {"Epic Games", 2}, {"Local", 3}, {"Favorites", 0}};
+    l.view = 0;
+    l.views_focus = true;
+    l.sort = "NAME A\xe2\x80\x93Z";
+    l.store = "EPIC";
+    for (int i = 0; i < 2; ++i) {
+      Cover c = cover(0x40000010u + static_cast<std::uint32_t>(i) * 91, i ? "Hades" : "Control", false);
+      c.epic = true;
+      l.games.push_back(c);
+    }
+    shot("02b-library-store-filter", [&](Painter& p) { DrawLibrary(p, l); },
+         {"All Games", "Epic Games", "Local", "STORE  EPIC", "EPIC", "STORE", "Hades"});
+  }
+  {
     MenuView m;
     m.home.frame = frame(kHome);
     m.home.frame.power_focus = true;
@@ -400,7 +446,7 @@ int main(int argc, char** argv) {
     l.add_tile = true;
     l.index = 3;
     shot("15-nonsteam-library", [&](Painter& p) { DrawLibrary(p, l); },
-         {"Non-Steam", "ADD A", "NON-STEAM", "GAME", "ADD A GAME", "GAMES 1"});
+         {"Non-Steam", "ADD A", "NON-STEAM", "GAME", "ADD A GAME", "GAMES 1", "LOCAL"});
     l.index = 1;
     shot("15b-nonsteam-library-game", [&](Painter& p) { DrawLibrary(p, l); }, {"DETAILS", "Worms Armageddon"});
     // Steam Games on top: the library without the non-Steam entries, and no add tile; Steam Installed below it

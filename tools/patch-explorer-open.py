@@ -166,8 +166,11 @@ replacement=r'''    {
             if (launch->play) ERR("PWLAUNCH play=1 ok=%d\n", ok);
             if (!ok) pw_launch_env_restore(&saved_env);
             if (saved_env.count) ERR("PWLAUNCH environment=%d\n", saved_env.count);
-            ERR("PWLAUNCH image=%s command=%s dir=%s ok=%d error=%lu pid=%04lx\n", debugstr_w(launch->image),
-                debugstr_w(launch->command), debugstr_w(launch->directory), ok, error, pi.dwProcessId);
+            {
+                WCHAR shown[1100];
+                ERR("PWLAUNCH image=%s command=%s dir=%s ok=%d error=%lu pid=%04lx\n", debugstr_w(launch->image),
+                    debugstr_w(pw_log_command(launch->command, shown, ARRAY_SIZE(shown))), debugstr_w(launch->directory), ok, error, pi.dwProcessId);
+            }
             if (ok)
             {
                 struct pw_title_launch_wait *wait = HeapAlloc(GetProcessHeap(), 0, sizeof(*wait));

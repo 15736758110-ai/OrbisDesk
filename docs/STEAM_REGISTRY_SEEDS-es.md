@@ -74,6 +74,12 @@ importador solo crea claves y establece valores; no elimina datos ni ejecuta com
   cada Jugar lo vuelve a leer, tanto en instalaciones de Steam como en juegos importados, así que basta con corregir
   el archivo para reintentar. Los registros incluyen la línea o el índice
   del valor que falló y el error de Windows, nunca el contenido de los valores.
+- Un juego importado cuya página eligió el Visual C++ de Microsoft recibe una sección de OrbisDesk al final de su
+  semilla, entre líneas `; OrbisDesk: Microsoft's Visual C++ runtime…` y `; OrbisDesk: end…`: los valores de
+  `VC\Runtimes\x64` (y `x86`) del `msvcp140.dll` de Microsoft en el prefijo. OrbisDesk reescribe solo esa sección y
+  la quita mientras el prefijo tenga el runtime de Wine. Una actualización de OrbisDesk vuelve a poner el valor propio
+  de Wine (14.42.34433) en el registro, así que la semilla se vuelve a preparar en cada Jugar en que el registro del
+  prefijo diga menos que la sección. Volver a prepararla aplica la semilla entera, incluidas las líneas del usuario.
 - La desinstalación elimina la semilla y su estado junto con la carpeta del juego. Una instalación limpia posterior
   puede volver a aplicar la semilla.
 

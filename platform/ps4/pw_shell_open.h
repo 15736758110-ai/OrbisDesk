@@ -71,4 +71,28 @@ static inline void pw_play_confirmed_set(BOOL play)
 }
 struct pw_shell_launch_request { WCHAR image[MAX_PATH]; WCHAR command[1024]; WCHAR directory[MAX_PATH]; DWORD token;
                                  WCHAR environment[PW_LAUNCH_ENV_CHARS]; BOOL play; };
+/* An Epic game's one-time sign-in code (-AUTH_PASSWORD=<code>, native/epic/epic_launch.h) as <hidden> in a copy
+ * of a command line, for a log line (kernelbase's ps4_log_cmdline does the same, tools/build-guest-hw.py) */
+static inline const WCHAR *pw_log_command(const WCHAR *cmd, WCHAR *out, size_t size)
+{
+    static const WCHAR secret[] = L"-AUTH_PASSWORD=", hidden[] = L"<hidden>";
+    size_t n = 0, k;
+    const WCHAR *at = cmd;
+    if (!cmd || !out || size < 2) return cmd;
+    while (*at && n + 1 < size)
+    {
+        for (k = 0; secret[k] && at[k] == secret[k]; ++k);
+        if (!secret[k])
+        {
+            for (k = 0; secret[k] && n + 1 < size; ++k) out[n++] = secret[k];
+            for (k = 0; hidden[k] && n + 1 < size; ++k) out[n++] = hidden[k];
+            at += sizeof(secret) / sizeof(secret[0]) - 1;
+            while (*at && *at != ' ' && *at != '\t' && *at != '"') ++at;
+            continue;
+        }
+        out[n++] = *at++;
+    }
+    out[n] = 0;
+    return out;
+}
 #endif

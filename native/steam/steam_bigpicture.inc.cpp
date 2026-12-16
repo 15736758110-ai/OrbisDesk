@@ -83,7 +83,7 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   if (!download || !download->done.load()) return false;
   if (download->threaded) pthread_join(download->runner, nullptr);
   const auto& result = download->result;
-  const bool steam_client = download->steam_client;
+  const bool steam_client = download->steam_client, epic = download->epic || download->gog;
   // a paused game (Pause on its page, Square in Downloads) leaves the queue waiting: the user stopped the downloads
   const bool next_game = start_queued && !steam_client && !result.canceled && !queued_installs.empty();
   const bool next_queued = start_queued && (steam_client_queued || next_game);
@@ -99,6 +99,10 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   if (steam_client)
     finished.detail = result.ok ? "INSTALLED AND VERIFIED \xc2\xb7 GAMES IN ONLINE MODE CAN START"
                       : result.canceled ? "STOPPED \xc2\xb7 PLAY ON AN ONLINE GAME DOWNLOADS THE REST"
+                                        : "NOT INSTALLED \xc2\xb7 " + Upper(result.failure);
+  else if (epic)
+    finished.detail = result.ok ? "INSTALLED ON " + download->drive + " \xc2\xb7 PLAY IT FROM ITS PAGE"
+                      : result.canceled ? "PAUSED \xc2\xb7 INSTALL AGAIN TO GO ON"
                                         : "NOT INSTALLED \xc2\xb7 " + Upper(result.failure);
   else
     finished.detail = result.ok ? "INSTALLED ON " + download->drive + " \xc2\xb7 SHORTCUTS ON THE DESKTOP AND IN START"
@@ -139,7 +143,19 @@ struct GameInfo {
 };
 
 // the library's first views (Views below adds Non-Steam, Favorites and the drives after them)
-enum LibraryViewIndex { kViewSteam, kViewSteamInstalled, kViewFixed };
+enum LibraryViewIndex { kViewAll, kViewInstalled, kViewFixed };
+
+// The stores a library game comes from: a view of its own each, and Library's store filter (Square on the views),
+// which narrows All Games, Installed, Favorites and the drives to one store. A new store is one more row here.
+enum GameStore { kStoreSteam, kStoreEpic, kStoreGog, kStoreLocal, kStores };
+struct StoreRow {
+  const char* view;    // its view in Library's column
+  const char* filter;  // its name in the store filter
+};
+constexpr StoreRow kStoreRows[kStores] = {{"Steam", "STEAM"}, {"Epic Games", "EPIC"}, {"GOG", "GOG"}, {"Local", "LOCAL"}};
+constexpr char kEpicView[] = "Epic Games";
+constexpr char kGogView[] = "GOG";
+constexpr char kLocalView[] = "Local";
 
 struct Shell {
   Shell(Context& c, const playden::StoredSession& s, Library& l, Installs* i)
@@ -151,7 +167,8 @@ struct Shell {
   bool big_picture = false;
   int tab = bp::kHome;
   int home_shelf = 0, home_index[2] = {0, 0};
-  int lib_view = kViewSteam, lib_index = 0, sort = 0;
+  int lib_view = kViewAll, lib_index = 0, sort = 0;
+  int store_filter = -1;  // Library's store filter: -1 every store, else a GameStore
   bool lib_views_focus = false;
   int dl_selected = 0;
   int st_drive = 0, st_game = 0;
@@ -178,8 +195,37 @@ struct Shell {
   bool nonsteam_dirty = false;
 };
 
+// the Epic Games Store (native/epic/epic_ui.inc.cpp, included below with the non-Steam screens)
+bool EpicAvailable();
+bool EpicListShown();
+void EpicRefresh();
+std::string EpicSubtitle();
+std::string EpicSettingValue();
+void EpicSettingText(bp::SettingsView* view);
+void EpicGameInfo(Shell& shell, const Game& game, GameInfo* info);
+void EpicResume(Shell& shell, const Game& game);
+// GOG (native/gog/gog_ui.inc.cpp, included beside Epic's)
+bool GogAvailable();
+bool GogListShown();
+void GogRefresh();
+std::string GogSubtitle();
+std::string GogSettingValue();
+void GogSettingText(bp::SettingsView* view);
+void GogGameInfo(Shell& shell, const Game& game, GameInfo* info);
+void GogResume(Shell& shell, const Game& game);
+
+GameStore StoreOf(const Game& game) {
+  return game.epic ? kStoreEpic : game.gog ? kStoreGog : game.non_steam ? kStoreLocal : kStoreSteam;
+}
+
 void RefreshGame(Shell& shell, const Game& game) {
   GameInfo info;
+  if (game.epic || game.gog) {  // installed when its drive's Epic or GOG folder holds it (epic_ui, gog_ui.inc.cpp)
+    if (game.epic) EpicGameInfo(shell, game, &info);
+    else GogGameInfo(shell, game, &info);
+    shell.info[game.app] = info;
+    return;
+  }
   if (game.non_steam) {
     // installed by definition; offline when its program (its drive) isn't there
     info.installed = true;
@@ -257,6 +303,8 @@ bp::Cover CoverFor(Shell& shell, const Game& game) {
   if (DownloadingApp(game.app)) cover.progress = download->Permille();
   cover.favorite = shell.favorites.count(game.app) != 0;
   cover.non_steam = game.non_steam;
+  cover.epic = game.epic;
+  cover.gog = game.gog;
   return cover;
 }
 
@@ -339,30 +387,47 @@ std::vector<const Game*> Sorted(Shell& shell, std::vector<const Game*> games) {
 }
 const char* SortName(int sort) { return sort == 1 ? "SIZE" : sort == 2 ? "LAST PLAYED" : "NAME A\xe2\x80\x93Z"; }
 
-// the library's views: Steam Games (every Steam app), Steam Installed, Non-Steam (in OrbisDesk, where games can be
-// added, or once one is), Favorites, then one per drive holding games
+// the library's views: All Games and Installed, then one per store (Steam always, Epic Games once signed in or while
+// its games are listed, Local in OrbisDesk or once a local game is added), Favorites, then one per drive holding
+// games. The store filter narrows the views that aren't a store's own.
 struct LibraryViews {
   std::vector<std::string> names;
   std::vector<std::vector<const Game*>> games;
   int separator = -1;
 };
+std::vector<int> FilterStores(Shell& shell) {
+  std::vector<int> stores = {-1, kStoreSteam};
+  bool has[kStores] = {};
+  for (const auto& game : shell.library.games) has[StoreOf(game)] = true;
+  if (has[kStoreEpic] || EpicListShown()) stores.push_back(kStoreEpic);
+  if (has[kStoreGog] || GogListShown()) stores.push_back(kStoreGog);
+  if (has[kStoreLocal]) stores.push_back(kStoreLocal);
+  return stores;
+}
+const char* FilterName(int store) { return store < 0 ? "ALL" : kStoreRows[store].filter; }
 LibraryViews Views(Shell& shell) {
   LibraryViews views;
-  views.names = {"Steam Games", "Steam Installed"};
+  views.names = {"All Games", "Installed"};
   views.games.resize(kViewFixed);
   std::map<std::string, std::vector<const Game*>> drives;
-  std::vector<const Game*> non_steam, favorites;
+  std::vector<const Game*> stores[kStores], favorites;
   for (const auto& game : shell.library.games) {
     const auto& info = Info(shell, game);
-    if (!game.non_steam) views.games[kViewSteam].push_back(&game);
-    if (!game.non_steam && info.installed) views.games[kViewSteamInstalled].push_back(&game);
-    if (game.non_steam) non_steam.push_back(&game);
+    const int store = StoreOf(game);
+    stores[store].push_back(&game);
+    if (shell.store_filter >= 0 && store != shell.store_filter) continue;
+    views.games[kViewAll].push_back(&game);
+    if (info.installed) views.games[kViewInstalled].push_back(&game);
     if (shell.favorites.count(game.app)) favorites.push_back(&game);
     if (info.installed && !info.drive_short.empty()) drives[info.drive_short].push_back(&game);
   }
-  if (InOrbisDesk() || !non_steam.empty()) {
-    views.names.push_back("Non-Steam");
-    views.games.push_back(non_steam);
+  const bool shown[kStores] = {true, EpicListShown() || !stores[kStoreEpic].empty(),
+                               GogListShown() || !stores[kStoreGog].empty(),
+                               InOrbisDesk() || !stores[kStoreLocal].empty()};
+  for (int store = 0; store < kStores; ++store) {
+    if (!shown[store]) continue;
+    views.names.push_back(kStoreRows[store].view);
+    views.games.push_back(stores[store]);
   }
   views.names.push_back("Favorites");
   views.games.push_back(favorites);
@@ -378,7 +443,7 @@ LibraryViews Views(Shell& shell) {
 bool AddTileShown(Shell& shell, const LibraryViews& views) {
   if (!InOrbisDesk() || shell.lib_view >= static_cast<int>(views.names.size())) return false;
   const auto& name = views.names[static_cast<std::size_t>(shell.lib_view)];
-  return name == "Non-Steam";
+  return name == kLocalView;
 }
 
 // the Home shelves: what was played last (else what is installed, else the library), and what is installed
@@ -1911,35 +1976,135 @@ bool ServeOnlineRequest(Shell& shell) {
 
 enum class NonSteamSeedRoute { kNone, kReady, kError };
 
-// Imported games use their game directory as the title root. Apply an optional registry seed
-// through the same Wine helper used for Steam installs, before the imported executable starts.
-NonSteamSeedRoute PrepareNonSteamRegistrySeed(const Game& game, orbisdesk::LaunchEntry* launch) {
+#ifdef GOG_STORE
+// An imported game's redistributables (steam_nonsteam_redist.h, on GOG's runner): the page's Visual C++ choice, and
+// where the game's plan and results are kept (never in the game's folder).
+#define NONSTEAM_MICROSOFT_VC DATA_DIR "/nonsteam-microsoft-vc.txt"
+constexpr char kNonSteamRedistDir[] = DATA_DIR "/nonsteam-redist";
+// the player's own Visual C++ installers (vc_redist.x64.exe...), for a game that chose Microsoft's and ships none
+constexpr char kSharedRedistDir[] = "/data/orbisdesk/redist";
+std::string NonSteamRedistDir(const Game& game) { return std::string(kNonSteamRedistDir) + "/" + std::to_string(game.ns.id); }
+// The game's results, without a Visual C++ "done" whose runtime the prefix still lacks (ForgetUninstalledMsvc).
+std::optional<orbisdesk::gog::RedistDone> NonSteamRedistDone(const Game& game) {
+  auto done = orbisdesk::gog::ReadRedistDone(NonSteamRedistDir(game));
+  if (const auto forgotten = orbisdesk::ForgetUninstalledMsvc(&done, orbisdesk::WindowsToUnix("C:\\windows")))
+    note("PWSTEAM nonsteam redist forgotten=%zu reason=runtime-missing", forgotten);
+  return done;
+}
+// The game's own installers, then (when it chose Microsoft's Visual C++) the shared folder's it lacks.
+std::vector<orbisdesk::gog::RedistStep> NonSteamRedists(const Game& game) {
+  const bool microsoft_vc = orbisdesk::MicrosoftVcChosen(NONSTEAM_MICROSOFT_VC, game.ns.id);
+  auto steps = orbisdesk::PlanNonSteamRedists(game.ns.program, microsoft_vc, nullptr);
+  if (microsoft_vc)
+    for (auto& step : orbisdesk::SharedMsvcRedists(kSharedRedistDir, steps)) steps.push_back(std::move(step));
+  return steps;
+}
+// Whether the page offers the Visual C++ choice: the game or the shared folder has a 2010-2022 installer.
+bool OffersMicrosoftVc(const std::vector<orbisdesk::gog::RedistStep>& steps) {
+  return orbisdesk::HasModernMsvc(steps) || !orbisdesk::SharedMsvcRedists(kSharedRedistDir, {}).empty();
+}
+#endif
+
+// Imported games use their game directory as the title root. Their registry seed, and the redistributables in
+// their folder the prefix lacks, go through steam-open --play as for Steam and GOG games, before the imported
+// executable starts. kNone: neither; the game starts by itself. `redist_run` gets the IDs steam-open runs.
+NonSteamSeedRoute PrepareNonSteamRegistrySeed(const Game& game, orbisdesk::LaunchEntry* launch,
+                                              std::vector<std::string>* redist_run = nullptr) {
   if (!game.non_steam || !launch) return NonSteamSeedRoute::kNone;
   const std::string root = orbisdesk::WindowsToUnix(
       game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program) : game.ns.folder);
   if (root.empty()) return NonSteamSeedRoute::kNone;
   const std::string seed_path = orbisdesk::RegistrySeedPath(root);
-  if (!orbisdesk::PathExists(seed_path)) return NonSteamSeedRoute::kNone;
+#ifdef GOG_STORE
+  // Microsoft's Visual C++ in the prefix: its VC\Runtimes version in this game's registry.seed, applied again
+  // whenever the prefix's registry says less (an OrbisDesk update puts Wine's 14.42 back)
+  if (orbisdesk::MicrosoftVcChosen(NONSTEAM_MICROSOFT_VC, game.ns.id)) {
+    const auto kept = orbisdesk::KeepMsvcSeed(seed_path, orbisdesk::WindowsToUnix("C:\\windows"),
+                                              "/data/wine-prefix/system.reg");
+    const bool armed = kept.rearm && orbisdesk::SetRegistrySeedState(root, "pending");
+    if (kept.written || kept.rearm || kept.failed)
+      note("PWSTEAM nonsteam msvc_seed written=%d rearm=%d armed=%d failed=%d", kept.written, kept.rearm, armed,
+           kept.failed);
+  }
+#endif
+  bool seed = false;
+  if (orbisdesk::PathExists(seed_path)) {
+    const std::string state = orbisdesk::RegistrySeedState(root);
+    if (state.empty() && !orbisdesk::SetRegistrySeedState(root, "pending")) return NonSteamSeedRoute::kError;
+    seed = RegistrySeedArmed(root);
+    if (!seed && !(state == "none" || state == "legacy" || state.rfind("applied", 0) == 0))
+      return NonSteamSeedRoute::kError;
+  }
 
-  const std::string state = orbisdesk::RegistrySeedState(root);
-  if (state.empty() && !orbisdesk::SetRegistrySeedState(root, "pending")) return NonSteamSeedRoute::kError;
-  if (!RegistrySeedArmed(root))
-    return state == "none" || state == "legacy" || state.rfind("applied", 0) == 0 ? NonSteamSeedRoute::kNone
-                                                                                  : NonSteamSeedRoute::kError;
+  std::vector<std::string> pending_ids;
+  std::string redist_plan, redist_done;
+#ifdef GOG_STORE
+  namespace og = orbisdesk::gog;
+  // the redistributables still to run in this prefix; a plan that can't be written leaves them for the next Play
+  std::string game_root;
+  const bool microsoft_vc = orbisdesk::MicrosoftVcChosen(NONSTEAM_MICROSOFT_VC, game.ns.id);
+  const auto steps = orbisdesk::PlanNonSteamRedists(game.ns.program, microsoft_vc, &game_root);
+  const std::string redist_dir = NonSteamRedistDir(game);
+  const auto done = NonSteamRedistDone(game);
+  auto pending = og::PendingRedists(steps, done, orbisdesk::RegistrySeedPrefixId());
+  // `pending` gets the shared folder's below
+  for (const auto& step : steps)
+    note("PWSTEAM nonsteam redist id=%s action=%s", step.id.c_str(), step.run ? "run" : ("skip reason=" + step.reason).c_str());
+  // a game that chose Microsoft's Visual C++ and ships none of its own: the shared folder's
+  const auto shared = microsoft_vc ? orbisdesk::SharedMsvcRedists(kSharedRedistDir, steps) : std::vector<og::RedistStep>{};
+  for (const auto& step : shared) note("PWSTEAM nonsteam redist id=%s action=run shared=1", step.id.c_str());
+  const auto pending_shared = og::PendingRedists(shared, done, orbisdesk::RegistrySeedPrefixId());
+  const std::string windows_root = game_root.empty() ? std::string() : orbisdesk::UnixToWindows(game_root);
+  const std::string shared_windows = orbisdesk::UnixToWindows(kSharedRedistDir);
+  std::string plan_text = og::RedistPlanText(pending, windows_root);
+  if (!pending_shared.empty() && !shared_windows.empty()) {
+    const std::string more = og::RedistPlanText(pending_shared, shared_windows);
+    plan_text += more.substr(more.find('\n') + 1);  // its lines, without the header
+  }
+  for (const auto& step : pending_shared) pending.push_back(step);
+  if (!pending.empty() &&
+      ((windows_root.empty() && pending.size() > pending_shared.size()) || (mkdir(kNonSteamRedistDir, 0777) && errno != EEXIST) ||
+       (mkdir(redist_dir.c_str(), 0777) && errno != EEXIST) || !og::WriteRedistPlan(redist_dir, plan_text))) {
+    note("PWSTEAM nonsteam redist plan=failed errno=%d", errno);
+    pending.clear();
+  }
+  for (const auto& step : pending) pending_ids.push_back(step.id);
+  if (!pending.empty()) {
+    if (const auto removed = orbisdesk::RemoveWineMsvcCopies(pending, orbisdesk::WindowsToUnix("C:\\windows")))
+      note("PWSTEAM nonsteam redist wine_copies_removed=%zu", removed);
+    redist_plan = orbisdesk::UnixToWindows(redist_dir + "/" + og::kRedistPlanName);
+    redist_done = orbisdesk::UnixToWindows(redist_dir + "/" + og::kRedistDoneName);
+  }
+#endif
+  if (!seed && pending_ids.empty()) return NonSteamSeedRoute::kNone;
 
-  const std::string seed = orbisdesk::UnixToWindows(seed_path);
-  const std::string seed_state = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedStatePath(root));
-  if (seed.empty() || seed_state.empty()) return NonSteamSeedRoute::kError;
   const std::string plan_dir = kLaunchPlanDir;
   const std::string plan_base = plan_dir + "/" + std::to_string(game.ns.id);
-  if (mkdir(plan_dir.c_str(), 0777) && errno != EEXIST) return NonSteamSeedRoute::kError;
   const std::string command = "\"" + game.ns.program + "\"" +
                               (game.ns.options.empty() ? "" : " " + game.ns.options);
-  const std::string plan = "state=ok\nimage=" + game.ns.program + "\ncommand=" + command +
-                           "\ndirectory=" + (game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program)
-                                                                        : game.ns.folder) +
-                           "\nini=0\nchosen=0\nregistry_seed=" + seed + "\nregistry_state=" + seed_state + "\n";
-  if (!WriteText(plan_base + ".plan", plan, 0644)) return NonSteamSeedRoute::kError;
+  std::string plan = "state=ok\nimage=" + game.ns.program + "\ncommand=" + command +
+                     "\ndirectory=" + (game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program)
+                                                                  : game.ns.folder) +
+                     "\nini=0\nchosen=0\n";
+  bool written = true;
+  if (seed) {
+    const std::string seed_windows = orbisdesk::UnixToWindows(seed_path);
+    const std::string seed_state = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedStatePath(root));
+    written = !seed_windows.empty() && !seed_state.empty();
+    plan += "registry_seed=" + seed_windows + "\nregistry_state=" + seed_state + "\n";
+  }
+  if (!pending_ids.empty()) {
+    written = written && !redist_plan.empty() && !redist_done.empty();
+    plan += "redist_plan=" + redist_plan + "\nredist_done=" + redist_done + "\n";
+  }
+  if (!written || (mkdir(plan_dir.c_str(), 0777) && errno != EEXIST) || !WriteText(plan_base + ".plan", plan, 0644)) {
+    if (seed) return NonSteamSeedRoute::kError;
+    // only redistributables: the game starts without them, and the next Play tries again
+    note("PWSTEAM nonsteam redist launch_plan=failed errno=%d", errno);
+    return NonSteamSeedRoute::kNone;
+  }
+  if (redist_run) *redist_run = pending_ids;
+  note("PWSTEAM nonsteam play registry_seed=%d redist_run=%zu", seed, pending_ids.size());
 
   launch->ok = true;
   launch->image = "C:\\orbis\\steam-open.exe";
@@ -1981,12 +2146,27 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
       if (!app) app = StoreAppByName(shell.context.ca, game.ns.name, game.ns.program, game.ns.named);
       FetchSteamLayout(shell, app, game.ns.program);
     }
-    const auto seed_route = PrepareNonSteamRegistrySeed(game, &entry);
+    std::vector<std::string> redist_run;
+    const auto seed_route = PrepareNonSteamRegistrySeed(game, &entry, &redist_run);
     if (seed_route == NonSteamSeedRoute::kError) {
       StorageMessage("PLAY\n" + game.name + "\nTHE TITLE REGISTRY SEED COULD NOT BE PREPARED.");
       return false;
     }
-    return LaunchAndWait(shell, game, entry).ended;
+    const bool ended = LaunchAndWait(shell, game, entry).ended;
+#ifdef GOG_STORE
+    // what steam-open wrote for each redistributable it ran (Z:\orbisdesk\steam\gog-redist.txt has its own lines)
+    if (!redist_run.empty()) {
+      const auto done = orbisdesk::gog::ReadRedistDone(NonSteamRedistDir(game));
+      for (const auto& id : redist_run) {
+        const orbisdesk::gog::RedistResult* result = nullptr;
+        if (done)
+          if (const auto found = done->results.find(id); found != done->results.end()) result = &found->second;
+        if (result) note("PWSTEAM nonsteam redist id=%s result=%s code=%u", id.c_str(), result->result.c_str(), result->code);
+        else note("PWSTEAM nonsteam redist id=%s result=none", id.c_str());
+      }
+    }
+#endif
+    return ended;
   }
   const std::string root = GameRoot(game.app);
   trace_note("PWSTEAM play begin app=%u mode=%s root=%d", game.app,
@@ -2096,8 +2276,10 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
     return outcome;
   }
   // the prefix names OrbisDesk as Steam again, whatever a game's emulator wrote since
-  if (claim_registration) ClaimSteamRegistration(game.non_steam ? 0 : game.app, true);
-  else ClaimSteamRegistration(game.non_steam ? 0 : game.app, true, true);
+  // an Epic game's app id is OrbisDesk's own (EpicAppId), not a Steam one: claimed as a non-Steam game is
+  const std::uint32_t steam_app = game.non_steam || game.epic ? 0 : game.app;
+  if (claim_registration) ClaimSteamRegistration(steam_app, true);
+  else ClaimSteamRegistration(steam_app, true, true);
   const int baseline = OpenPrograms();
   unsigned token = 0;
   Splash("STARTING " + Upper(game.name));
@@ -2131,13 +2313,13 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
   shell.running_token = token;
   shell.running_baseline = baseline < 0 ? 0 : baseline;
   // the overlay's SHARE SETTINGS puts a Steam game's app id and launch mode in its snippet while it runs
-  if (pw_hw_share_steam && !game.non_steam) {
+  if (pw_hw_share_steam && !game.non_steam && !game.epic) {
     const std::string root = GameRoot(game.app);
     pw_hw_share_steam(game.app, root.empty() ? "" : kModeNames[CurrentLaunchMode(root)]);
   }
   // 05.84: the overlay's STEAM tab offers the game's launch modes while it runs, those LaunchModeMenu would offer
   orbisdesk::InstalledRecord record;
-  const std::string mode_root = game.non_steam ? "" : GameRoot(game.app);
+  const std::string mode_root = game.non_steam || game.epic ? "" : GameRoot(game.app);
   const bool modes = pw_hw_steam_modes && !mode_root.empty() && orbisdesk::ReadInstallRecord(mode_root, &record);
   if (modes) {
     const int current = CurrentLaunchMode(mode_root);
@@ -2624,6 +2806,8 @@ int ApplyPendingLaunchMode(const Game& game, bool with_default) {
 }
 
 #include "steam_nonsteam_ui.inc.cpp"
+#include "epic_ui.inc.cpp"  // native/epic: the Epic Games Store
+#include "gog_ui.inc.cpp"   // native/gog: GOG
 
 // One queued game, from the queue's front or Cross in Downloads: its saved choices, no pages of its own. Whatever
 // stops it before its download starts (no plan, the drive or a move, a failed check) takes it out of the queue with
@@ -2633,7 +2817,11 @@ void RunQueuedInstall(Shell& shell, const Game& game) {
   const auto saved = queued_install_options.find(app);
   const bool has_options = saved != queued_install_options.end();  // none when its options file failed to save
   bool skipped = false;
-  if (has_options) {
+  if (has_options && game.epic) {
+    skipped = !EpicRunQueued(shell, game, saved->second.storage_id);  // epic_ui.inc.cpp: nothing asked
+  } else if (has_options && game.gog) {
+    skipped = !GogRunQueued(shell, game, saved->second.storage_id);  // gog_ui.inc.cpp: nothing asked
+  } else if (has_options) {
     const QueuedInstallOptions options = saved->second;
     InstallGame(shell.context, shell.session, shell.library, game, shell.installs, options.language, false, false,
                 &options, &skipped);
@@ -2655,6 +2843,8 @@ void StartNextQueuedInstall(Shell& shell) {
   const std::uint32_t app = queued_installs.front();
   const auto found = std::find_if(shell.library.games.begin(), shell.library.games.end(),
                                   [app](const Game& game) { return game.app == app && !game.non_steam; });
+  if (found == shell.library.games.end() && (EpicQueueWaiting(app) || GogQueueWaiting(app)))
+    return;  // Epic's or GOG's list is still being read
   queued_install_auto_start = false;
   if (found == shell.library.games.end()) RemoveQueuedInstall(app);
   else RunQueuedInstall(shell, *found);
@@ -2830,6 +3020,14 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
 void GameScreen(Shell& shell, const Game& game) {
   if (game.non_steam) {
     NonSteamScreen(shell, game);
+    return;
+  }
+  if (game.epic) {
+    EpicGameScreen(shell, game);
+    return;
+  }
+  if (game.gog) {
+    GogGameScreen(shell, game);
     return;
   }
   int focus = 0;
@@ -3058,14 +3256,14 @@ void DrawTab(Shell& shell) {
     }
     case bp::kLibrary: {
       const auto views = Views(shell);
-      if (shell.lib_view >= static_cast<int>(views.names.size())) shell.lib_view = kViewSteam;
+      if (shell.lib_view >= static_cast<int>(views.names.size())) shell.lib_view = kViewAll;
       bp::LibraryView view;
       view.frame = FrameFor(shell, bp::kLibrary);
-      std::size_t non_steam = 0;
-      for (const auto& game : shell.library.games) non_steam += game.non_steam;
-      view.subtitle = std::to_string(shell.library.games.size() - non_steam) + " GAMES WITH WINDOWS CONTENT \xc2\xb7 " +
-                      std::to_string(shell.library.owned) + " OWNED" +
-                      (non_steam ? " \xc2\xb7 " + std::to_string(non_steam) + " NON-STEAM" : "");
+      std::size_t non_steam = 0, epic = 0;
+      for (const auto& game : shell.library.games) non_steam += game.non_steam, epic += game.epic || game.gog;
+      view.subtitle = std::to_string(shell.library.games.size() - non_steam - epic) + " STEAM GAMES WITH WINDOWS CONTENT \xc2\xb7 " +
+                      std::to_string(shell.library.owned) + " OWNED" + EpicSubtitle() + GogSubtitle() +
+                      (non_steam ? " \xc2\xb7 " + std::to_string(non_steam) + " LOCAL" : "");
       if (shell.library_refresh_asked) view.subtitle += " \xc2\xb7 ASKING STEAM AGAIN...";
       else if (!shell.library_refresh_note.empty()) view.subtitle += " \xc2\xb7 " + shell.library_refresh_note;
       view.add_tile = AddTileShown(shell, views);
@@ -3090,11 +3288,15 @@ void DrawTab(Shell& shell) {
       }
       view.index = shell.lib_index;
       view.sort = SortName(shell.sort);
+      view.store = FilterName(shell.store_filter);
       const std::string& shown = views.names[static_cast<std::size_t>(shell.lib_view)];
-      view.empty = shell.lib_view == kViewSteamInstalled ? "NO STEAM GAME IS INSTALLED YET."
-                   : shell.lib_view == kViewSteam        ? "NO STEAM GAMES WITH WINDOWS CONTENT."
-                   : shown == "Favorites"                ? "NO FAVORITES YET. SQUARE ON A GAME MAKES IT ONE."
-                                                         : "NO GAMES WITH WINDOWS CONTENT.";
+      const std::string narrowed = shell.store_filter < 0 ? "" : std::string(" FROM ") + FilterName(shell.store_filter);
+      view.empty = shell.lib_view == kViewInstalled ? "NO GAME" + narrowed + " IS INSTALLED YET."
+                   : shown == "Favorites"           ? "NO FAVORITES" + narrowed + " YET. SQUARE ON A GAME MAKES IT ONE."
+                   : shown == kEpicView             ? "NO EPIC GAMES YET. SIGN IN UNDER SETTINGS \xe2\x80\xba EPIC GAMES ACCOUNT."
+                   : shown == kGogView              ? "NO GOG GAMES YET. SIGN IN UNDER SETTINGS \xe2\x80\xba GOG ACCOUNT."
+                   : shown == kLocalView            ? "NO LOCAL GAMES YET."
+                                                    : "NO GAMES" + narrowed + " WITH WINDOWS CONTENT.";
       Present([&](bp::Painter& p) { bp::DrawLibrary(p, view); });
       break;
     }
@@ -3142,7 +3344,8 @@ void DrawTab(Shell& shell) {
       for (const auto& game : shell.library.games) {
         const auto& info = Info(shell, game);
         if (!info.paused || DownloadingApp(game.app)) continue;
-        view.paused.push_back({CoverFor(shell, game), game.name, "PAUSED", "CROSS RESUMES WHERE IT STOPPED"});
+        // Square resumes the selected paused game; while a download runs, Square pauses that one instead
+        view.paused.push_back({CoverFor(shell, game), game.name, "PAUSED", download ? "" : "SQUARE RESUMES IT"});
         ++paused;
       }
       for (const auto& f : finished_downloads) view.finished.push_back({bp::Cover{}, f.name, f.detail, ""});
@@ -3179,24 +3382,32 @@ void DrawTab(Shell& shell) {
         view.name = DriveName(drive);
         if (!drive.id.empty() && drive.id == DefaultStorageId()) view.chip = "DEFAULT INSTALL LOCATION";
         view.paths = orbisdesk::StorageWindowsPath(drive.library, "") + " \xc2\xb7 " + drive.library;
-        std::uint64_t steam = 0;
+        std::uint64_t steam = 0, epic = 0, gog = 0;
         for (const auto* game : list) {
           const auto bytes = Info(shell, *game).bytes;
-          steam += bytes;
+          if (game->epic) epic += bytes;
+          else if (game->gog) gog += bytes;
+          else steam += bytes;
           view.games.push_back({game->name, Size(bytes)});
         }
         const auto total = drive.free.total_bytes, free = drive.free.bytes;
         if (drive.free.ok && total) {
           const auto used = total > free ? total - free : 0;
           view.steam_permille = static_cast<int>(std::min<std::uint64_t>(1000, steam * 1000 / total));
-          view.other_permille = static_cast<int>(std::min<std::uint64_t>(1000, (used > steam ? used - steam : 0) * 1000 / total));
-          view.other_label = "OTHER FILES " + Size(used > steam ? used - steam : 0);
+          view.epic_permille = static_cast<int>(std::min<std::uint64_t>(1000, epic * 1000 / total));
+          view.gog_permille = static_cast<int>(std::min<std::uint64_t>(1000, gog * 1000 / total));
+          const auto known_games = steam + epic + gog;
+          const auto other = used > known_games ? used - known_games : 0;
+          view.other_permille = static_cast<int>(std::min<std::uint64_t>(1000, other * 1000 / total));
+          view.other_label = "OTHER FILES " + Size(other);
           view.free_label = Size(free) + " FREE OF " + Size(total);
         } else {
           view.other_label = "OTHER FILES UNKNOWN";
           view.free_label = drive.free.ok ? Size(free) + " FREE" : "FREE SPACE UNKNOWN";
         }
         view.steam_label = "STEAM GAMES " + Size(steam);
+        view.epic_label = "EPIC GAMES " + Size(epic);
+        view.gog_label = "GOG GAMES " + Size(gog);
         if (shell.st_game >= static_cast<int>(list.size())) shell.st_game = list.empty() ? 0 : static_cast<int>(list.size()) - 1;
         view.game = shell.st_game;
         view.note = drive.external ? "Unplugging this drive marks its games DRIVE OFFLINE until it is back. Nothing is forgotten."
@@ -3217,7 +3428,7 @@ void DrawTab(Shell& shell) {
         for (const auto& drive : shell.drives)
           if (drive.id == id) location = Upper(DriveShort(drive));
       }
-      std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 4 account, 5 non-Steam, 6 shortcuts, 7 Steam Online, 10 release updates, 11 download connections (8 and 9 are other branches' rows)
+      std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 4 account, 5 non-Steam, 6 shortcuts, 7 Steam Online, 10 release updates, 11 download connections, 12 Epic account, 13 GOG account (8 and 9: #171)
       if (InOrbisDesk()) {
         view.rows.push_back({"Start OrbisDesk in", StartupBigPicture() ? "STEAM BIG PICTURE" : "DESKTOP", true, false});
         kinds.push_back(0);
@@ -3247,6 +3458,14 @@ void DrawTab(Shell& shell) {
         view.rows.push_back({"OrbisDesk updates", ReleaseUpdateValue(update), false,
                              update.phase == ReleaseUpdatePhase::kChecking || update.phase == ReleaseUpdatePhase::kDownloading});
         kinds.push_back(10);
+      }
+      if (EpicAvailable()) {
+        view.rows.push_back({"Epic Games account", EpicSettingValue(), false, true});
+        kinds.push_back(12);
+      }
+      if (GogAvailable()) {
+        view.rows.push_back({"GOG account", GogSettingValue(), false, true});
+        kinds.push_back(13);
       }
       view.rows.push_back({"Steam account", shell.session.account_name.empty() ? "SIGN OUT" : shell.session.account_name, false, false});
       kinds.push_back(4);
@@ -3301,6 +3520,12 @@ void DrawTab(Shell& shell) {
         case 10:
           DescribeReleaseUpdate(ReleaseUpdateStatus(), &view);
           break;
+        case 12:
+          EpicSettingText(&view);
+          break;
+        case 13:
+          GogSettingText(&view);
+          break;
         default:
           view.lead = "Signing out deletes the saved Steam session from this console.";
           view.detail = "Installed games and their shortcuts stay. Signing in again uses the Steam app on your phone.";
@@ -3341,6 +3566,19 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         if (button == STEAM_UI_UP && shell.lib_view > 0) --shell.lib_view, shell.lib_index = 0;
         else if (button == STEAM_UI_DOWN && shell.lib_view + 1 < static_cast<int>(views.names.size())) ++shell.lib_view, shell.lib_index = 0;
         else if ((button == STEAM_UI_RIGHT || button == STEAM_UI_CROSS) && n) shell.lib_views_focus = false;
+        else if (button == STEAM_UI_SQUARE) {
+          // the store filter: every store, then each one with games
+          const auto stores = FilterStores(shell);
+          std::size_t at = 0;
+          for (std::size_t k = 0; k < stores.size(); ++k)
+            if (stores[k] == shell.store_filter) at = k;
+          shell.store_filter = stores[(at + 1) % stores.size()];
+          shell.lib_index = 0;
+          trace_note("PWSTEAM library store_filter=%s", FilterName(shell.store_filter));
+        } else if (button == STEAM_UI_TRIANGLE && views.names[static_cast<std::size_t>(shell.lib_view)] == kEpicView)
+          EpicRefresh();
+        else if (button == STEAM_UI_TRIANGLE && views.names[static_cast<std::size_t>(shell.lib_view)] == kGogView)
+          GogRefresh();
         else if (button == STEAM_UI_TRIANGLE) AskLibraryRefresh(shell);
         else if (button == STEAM_UI_CIRCLE) return Back(shell);
       } else {
@@ -3406,7 +3644,15 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         } else if (s >= game_queue_begin && s < game_queue_end) {
           RemoveQueuedInstall(rows[static_cast<std::size_t>(s)]->app);
         } else if (DownloadRunning()) download->cancel = true;
-        else if (s < n && rows[static_cast<std::size_t>(s)] && Info(shell, *rows[static_cast<std::size_t>(s)]).paused) {
+        else if (s < n && rows[static_cast<std::size_t>(s)] && rows[static_cast<std::size_t>(s)]->epic &&
+                 Info(shell, *rows[static_cast<std::size_t>(s)]).paused) {
+          EpicResume(shell, *rows[static_cast<std::size_t>(s)]);
+          RefreshGame(shell, *rows[static_cast<std::size_t>(s)]);
+        } else if (s < n && rows[static_cast<std::size_t>(s)] && rows[static_cast<std::size_t>(s)]->gog &&
+                   Info(shell, *rows[static_cast<std::size_t>(s)]).paused) {
+          GogResume(shell, *rows[static_cast<std::size_t>(s)]);
+          RefreshGame(shell, *rows[static_cast<std::size_t>(s)]);
+        } else if (s < n && rows[static_cast<std::size_t>(s)] && Info(shell, *rows[static_cast<std::size_t>(s)]).paused) {
           InstallGame(shell.context, shell.session, shell.library, *rows[static_cast<std::size_t>(s)], shell.installs, "", false);
           RefreshGame(shell, *rows[static_cast<std::size_t>(s)]);
         }
@@ -3456,6 +3702,8 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       kinds.push_back(2);
       kinds.push_back(11);
       if (InOrbisDesk()) kinds.push_back(3), kinds.push_back(5), kinds.push_back(6), kinds.push_back(7), kinds.push_back(10);
+      if (EpicAvailable()) kinds.push_back(12);
+      if (GogAvailable()) kinds.push_back(13);
       kinds.push_back(4);
       const int n = static_cast<int>(kinds.size());
       int& row = shell.set_row;
@@ -3543,6 +3791,10 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         } else if (update.phase != ReleaseUpdatePhase::kChecking && update.phase != ReleaseUpdatePhase::kDownloading) {
           StartReleaseUpdateJob(shell.context.ca, false);
         }
+      } else if (kind == 12 && button == STEAM_UI_CROSS) {
+        EpicAccountScreen(shell);
+      } else if (kind == 13 && button == STEAM_UI_CROSS) {
+        GogAccountScreen(shell);
       } else if (kind == 4 && button == STEAM_UI_CROSS) {
         if (DownloadRunning()) StorageMessage("SIGN OUT\nPAUSE THE DOWNLOAD FIRST.");
         else if (ConfirmSignOut()) return kSignOut;
@@ -3558,9 +3810,9 @@ ShellExit TabButton(Shell& shell, unsigned button) {
 void StartCovers(Shell& shell) {
   std::vector<std::uint32_t> apps;
   for (const auto& game : shell.library.games)
-    if (!game.non_steam && Info(shell, game).installed) apps.push_back(game.app);
+    if (!game.non_steam && !game.epic && !game.gog && Info(shell, game).installed) apps.push_back(game.app);
   for (const auto& game : shell.library.games)
-    if (!game.non_steam && !Info(shell, game).installed) apps.push_back(game.app);
+    if (!game.non_steam && !game.epic && !game.gog && !Info(shell, game).installed) apps.push_back(game.app);
   shell.covers.Start(kArtDir, apps, ArtFetch(shell), [] { steam_ui_poke(); }, note);
 }
 
@@ -3574,11 +3826,13 @@ void TakeLibraryRefresh(Shell& shell) {
   if (complete) {
     std::set<std::uint32_t> before, after;
     for (const auto& game : shell.library.games)
-      if (!game.non_steam) before.insert(game.app);
+      if (!game.non_steam && !game.epic && !game.gog) before.insert(game.app);
     for (const auto& game : library_refresh->result.games) after.insert(game.app);
     for (const auto app : after) added += before.count(app) == 0;
     shell.library = std::move(library_refresh->result);
     MergeNonSteam(&shell.library);
+    MergeEpic(&shell.library);
+    MergeGog(&shell.library);
     shell.info.clear();
     Refresh(shell);
     if (before != after) StartCovers(shell);
@@ -3624,6 +3878,10 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
   ClaimSteamRegistration(0, false);
   trace_note("PWSTEAM bigpicture open mode=%s games=%zu favorites=%zu", shell.big_picture ? "bigpicture" : "client",
        library.games.size(), shell.favorites.size());
+  StartEpic(shell);
+  MergeEpic(&shell.library);
+  StartGog(shell);
+  MergeGog(&shell.library);
   Refresh(shell);
   StartCovers(shell);
   // Big Picture's own start: the client in front of a desktop without a shell
@@ -3635,9 +3893,13 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
     if (CollectDownload(installs, true)) Refresh(shell);
     StartNextQueuedInstall(shell);
     TakeLibraryRefresh(shell);
+    TakeEpic(shell);
+    TakeGog(shell);
     if (shell.nonsteam_dirty) {
       shell.nonsteam_dirty = false;
       MergeNonSteam(&shell.library);
+      MergeEpic(&shell.library);
+      MergeGog(&shell.library);
       shell.info.clear();
       Refresh(shell);
     }
@@ -3666,6 +3928,8 @@ bool BigPictureShell(Context& context, const playden::StoredSession& session, Li
   }
   if (exit == kSignOut && DownloadRunning()) PauseDownload(installs);
   shell.covers.Stop();
+  StopEpicCovers();
+  StopGogCovers();
   background_installs = false;
   picker_default_id = nullptr;
   trace_note("PWSTEAM bigpicture close reason=%s", exit == kSignOut ? "sign_out" : "leave");

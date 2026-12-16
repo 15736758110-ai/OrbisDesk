@@ -473,6 +473,8 @@ ExeInfo ReadExeInfo(const std::string& unix_path) {
       const std::string block = res.substr(data_rva - resource_rva, std::min<std::size_t>(data_size, 1u << 20));
       info.product = VersionString(block, "ProductName");
       if (info.product.empty()) info.product = VersionString(block, "FileDescription");
+      info.version = VersionString(block, "FileVersion");
+      if (info.version.empty()) info.version = VersionString(block, "ProductVersion");
       break;
     }
   }
@@ -929,6 +931,44 @@ bool CoverNameMatches(const std::string& name, const std::string& program, bool 
 }
 
 // ---- covers in the game's own folder (2026-11-29) ----
+std::vector<std::string> FindRedistInstallers(const std::string& program, std::string* root) {
+  std::vector<std::string> found;
+  std::string dir = WindowsToUnix(WindowsFolder(program));
+  if (root) root->clear();
+  if (dir.empty() || !IsDir(dir)) return found;
+  for (int up = 0; up < 3 && GenericFolder(dir.substr(dir.find_last_of('/') + 1)); ++up) {
+    const std::string parent = dir.substr(0, dir.find_last_of('/'));
+    if (parent.empty() || !IsDir(parent)) break;
+    dir = parent;
+  }
+  if (root) *root = dir;
+  static const char* const kNames[] = {"vcredist", "vc_redist", "physx", "oalinst", "dxsetup", "dxwebsetup",
+                                       "prereqsetup", "windowsdesktop-runtime", "dotnet", "ndp", "netfx", "xnafx"};
+  int folders = 0;
+  std::function<void(const std::string&, const std::string&, int)> walk = [&](const std::string& at,
+                                                                              const std::string& relative, int depth) {
+    if (++folders > 300 || found.size() >= 32) return;
+    std::vector<std::pair<std::string, std::string>> subdirs;
+    for (const auto& item : Items(at)) {
+      if (item.type == DirItem::kLink || item.name.empty() || item.name[0] == '.') continue;
+      const std::string path = relative.empty() ? item.name : relative + "/" + item.name;
+      const std::string lower = LowerAscii(item.name);
+      if (EndsWith(lower, ".exe") || EndsWith(lower, ".msi")) {
+        bool named = false;
+        for (const char* name : kNames) named = named || lower.find(name) != std::string::npos;
+        std::uint64_t bytes = 0;
+        if (named && found.size() < 32 && ItemIsFile(at, item, &bytes) && bytes) found.push_back(path);
+      } else if (depth < 4 && ItemIsDir(at, item)) {
+        subdirs.emplace_back(at + "/" + item.name, path);
+      }
+    }
+    for (const auto& [sub, sub_relative] : subdirs) walk(sub, sub_relative, depth + 1);
+  };
+  walk(dir, "", 0);
+  std::sort(found.begin(), found.end());
+  return found;
+}
+
 std::vector<std::string> FindLocalCovers(const std::string& program) {
   std::vector<std::string> found;
   std::string dir = WindowsToUnix(WindowsFolder(program));
