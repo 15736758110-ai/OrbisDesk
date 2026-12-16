@@ -983,6 +983,39 @@ text=substitute(text,'''    assert( !((UINT_PTR)base & host_page_mask) );''','''
 #else
     assert( !((UINT_PTR)base & host_page_mask) );
 #endif''','virtual.c')
+# W310: permit section replacement of a Windows-page-aligned placeholder even when its
+# address is not host-page-aligned. Wine's logical view tree owns the subpage; the host
+# mapping path still validates and reports whether it can represent the backing safely.
+unaligned_guard = '''    if ((UINT_PTR)*addr_ptr & host_page_mask)
+    {
+        ERR( "unaligned placeholder at %p\\n", *addr_ptr );
+        return STATUS_MAPPED_ALIGNMENT;
+    }'''
+unaligned_replace = '''    if ((UINT_PTR)*addr_ptr & host_page_mask)
+    {
+#ifdef __ORBIS__
+        /* PCSX2 Fastmem replaces Windows-page placeholders at 4 KiB granularity. */
+        if (alloc_type & MEM_REPLACE_PLACEHOLDER)
+            ERR( "PWVM Fastmem subpage section replace addr=%p size=%#zx\\n", *addr_ptr, *size_ptr );
+        else
+#endif
+        {
+            ERR( "unaligned placeholder at %p\\n", *addr_ptr );
+            return STATUS_MAPPED_ALIGNMENT;
+        }
+    }'''
+text = substitute(text, unaligned_guard, unaligned_replace, 'NtMapViewOfSection')
+text = substitute(text, unaligned_guard, unaligned_replace, 'NtMapViewOfSectionEx')
+# Capture the exact view pair that trips Wine's overlap invariant on the console.
+text = substitute(text, '''        TRACE( "overlapping view %p-%p for %p-%p\\n",
+               view->base, (char *)view->base + view->size, base, (char *)base + size );
+        assert( view->protect & VPROT_SYSTEM );''', '''        TRACE( "overlapping view %p-%p for %p-%p\\n",
+               view->base, (char *)view->base + view->size, base, (char *)base + size );
+#ifdef __ORBIS__
+        ERR( "PWVM create_view overlap new=%p-%p prot=%#x old=%p-%p prot=%#x\\n",
+             base, (char *)base + size, vprot, view->base, (char *)view->base + view->size, view->protect );
+#endif
+        assert( view->protect & VPROT_SYSTEM );''', 'virtual.c')
 # W308 (experimental): PCSX2 Fastmem splits a host-aligned 16 KiB placeholder at 4 KiB
 # boundaries. Wine tracks placeholders at Windows-page granularity, while Orbis mmap can
 # replace only 16 KiB host pages. Permit 4 KiB split edges and round the remap below. This can
