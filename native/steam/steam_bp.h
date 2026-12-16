@@ -320,14 +320,17 @@ struct DetailsView {  // step 2 (and Edit): name, program, folder, options, cove
 };
 void DrawDetails(Painter& p, const DetailsView& view);
 
-// The on-screen keyboard: four rows of ten characters, then SHIFT, SPACE, DELETE, DONE.
+// The on-screen keyboard: four rows of ten characters, then SHIFT, SPACE, DELETE, DONE. SHIFT steps
+// through three layers: lower case, upper case, then the symbols the other two lack (every printable
+// ASCII character can be typed, as a password may need).
 enum KeyKind { kKeyChar, kKeyShift, kKeySpace, kKeyDelete, kKeyDone };
-constexpr int kKeyRows = 5, kKeyCols = 10;
-KeyKind KeyAt(int row, int col, bool shift, std::string* text);
+constexpr int kKeyRows = 5, kKeyCols = 10, kKeyLayers = 3;
+KeyKind KeyAt(int row, int col, int layer, std::string* text);
 struct KeyboardView {
   std::string label = "ADD A NON-STEAM GAME", field, text;
   Cover cover;
-  bool shift = false;
+  int layer = 0;        // 0 lower case, 1 upper case, 2 symbols
+  bool secret = false;  // a password: one * per character
   int row = 0, col = 0;
   std::vector<Hint> hints;
 };

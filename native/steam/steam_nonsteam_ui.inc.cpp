@@ -245,8 +245,13 @@ std::string CoverSource(const CoverPick& pick) {
 }
 
 // ---- the on-screen keyboard: the new text, or false when cancelled ----
-bool Keyboard(const std::string& field, const bp::Cover& cover, std::string* text, std::size_t most) {
+// `secret`: a password, drawn as * and wiped from the keyboard's own copies; `label`: the title, else the
+// non-Steam game screen's. The Steam sign-in (steam_client.cpp) declares it before its own definition.
+bool Keyboard(const std::string& field, const bp::Cover& cover, std::string* text, std::size_t most, bool secret,
+              const char* label) {
   bp::KeyboardView view;
+  if (label) view.label = label;
+  view.secret = secret;
   view.field = field;
   view.cover = cover;
   view.text = *text;
@@ -268,7 +273,16 @@ bool Keyboard(const std::string& field, const bp::Cover& cover, std::string* tex
     std::string clean;
     for (const char c : view.text) clean += (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) ? ' ' : c;
     *text = clean.substr(0, most);
+    if (secret) steam::ZeroizeSecret(clean);
   };
+  // a password's copies on the way out
+  struct Wipe {
+    bool on;
+    std::string& text;
+    ~Wipe() {
+      if (on) steam::ZeroizeSecret(text);
+    }
+  } wipe{secret, view.text};
   for (;;) {
     Present([&](bp::Painter& p) { bp::DrawKeyboard(p, view); });
     const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_CROSS |
@@ -295,11 +309,11 @@ bool Keyboard(const std::string& field, const bp::Cover& cover, std::string* tex
       return true;
     } else if (button == STEAM_UI_CROSS) {
       std::string ch;
-      switch (bp::KeyAt(view.row, view.col, view.shift, &ch)) {
+      switch (bp::KeyAt(view.row, view.col, view.layer, &ch)) {
         case bp::kKeyChar:
           if (view.text.size() < most) view.text += ch;
           break;
-        case bp::kKeyShift: view.shift = !view.shift; break;
+        case bp::kKeyShift: view.layer = (view.layer + 1) % bp::kKeyLayers; break;
         case bp::kKeySpace:
           if (view.text.size() < most) view.text += ' ';
           break;
