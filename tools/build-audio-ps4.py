@@ -975,21 +975,35 @@ text=substitute(text,'''        view->protect = vprot | VPROT_PLACEHOLDER;
         view->protect = vprot | VPROT_PLACEHOLDER;
         set_vprot( view, base, size, vprot );''','virtual.c')
 # W308 (experimental): PCSX2 Fastmem splits a host-aligned 16 KiB placeholder at 4 KiB
-# boundaries. On Orbis, keep the required host alignment for the split base, but allow the
-# Windows-page-sized split. The ensuing fixed mmap replaces the containing host page; this
-# can overwrite neighboring 4 KiB aliases, which is the behavior this test is meant to expose.
+# boundaries. Wine tracks placeholders at Windows-page granularity, while Orbis mmap can
+# replace only 16 KiB host pages. Permit 4 KiB split edges and round the remap below. This can
+# replace adjacent 4 KiB aliases in a host page; the PCSX2 test determines whether its mapping
+# sequence safely recreates them.
 text=substitute(text,'''        if ((UINT_PTR)base & host_page_mask ||
-            ((size & host_page_mask) && base + size != (char *)view->base + view->size))''','''        if ((UINT_PTR)base & host_page_mask
-#ifndef __ORBIS__
-            || ((size & host_page_mask) && base + size != (char *)view->base + view->size)
-#endif
-           )''','virtual.c')
+            ((size & host_page_mask) && base + size != (char *)view->base + view->size))''','''#ifdef __ORBIS__
+        if (0)
+#else
+        if ((UINT_PTR)base & host_page_mask ||
+            ((size & host_page_mask) && base + size != (char *)view->base + view->size))
+#endif''','virtual.c')
 text=substitute(text,'''        status = remove_pages_from_view( view, base, size );''','''#ifdef __ORBIS__
-        if (size & host_page_mask)
+        if (((UINT_PTR)base & host_page_mask) || (size & host_page_mask))
             ERR( "PWVM Fastmem placeholder subpage split base=%p size=%#zx view=%p-%p\\n",
                  base, size, view->base, (char *)view->base + view->size );
 #endif
         status = remove_pages_from_view( view, base, size );''','virtual.c')
+text=substitute(text,'''    anon_mmap_fixed( view->base, ROUND_SIZE( 0, view->size, host_page_mask ), PROT_NONE, 0 );''','''#ifdef __ORBIS__
+    {
+        char *host_base = ROUND_ADDR( view->base, host_page_mask );
+        size_t host_size = ROUND_SIZE( view->base, view->size, host_page_mask );
+        if (host_size != view->size || host_base != view->base)
+            ERR( "PWVM Fastmem host-page remap view=%p size=%#zx map=%p size=%#zx\\n",
+                 view->base, view->size, host_base, host_size );
+        anon_mmap_fixed( host_base, host_size, PROT_NONE, 0 );
+    }
+#else
+    anon_mmap_fixed( view->base, ROUND_SIZE( 0, view->size, host_page_mask ), PROT_NONE, 0 );
+#endif''','virtual.c')
 selected=work/'virtual.c';selected.write_text(text)
 obj=work/'virtual.o'
 command=[str(selected) if arg==str(original) else str(obj) if arg==str(ROOT/'build/wine-boot/virtual.o') else arg
