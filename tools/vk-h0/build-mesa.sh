@@ -59,6 +59,8 @@ if [ "${VARIANT:-}" = wine ]; then
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-traces.py "$MESA/src/amd/common/ac_ps4_drm.c"
   # alpha-1 (run-0215): a Crema device gives back its buffers and quarantine when its winsys ends
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-release.py "$MESA/src/amd/common/ac_ps4_drm.c"
+  # 06.64 (Black Mesa, run 0430): one Crema device for the process, so address windows don't run out
+  python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-crema-shared-device.py "$MESA/src/amd/common/ac_ps4_drm.c"
   # W126: VK_EXT_map_memory_placed for Wine's 32-bit programs (DXVK x86)
   python3 ${ORBISDESK_ROOT}/tools/vk-h0/patch-mesa-placed.py "$MESA"
   # PEAK run-0084: a buffer with no free direct memory range of its size is made of pieces
