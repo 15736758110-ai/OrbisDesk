@@ -280,6 +280,43 @@ static int seed_state_done(const char *state)
     return !strncmp(state + 8, id, 16) && !strcmp(state + 24, "\n");
 }
 
+/* A seed applied to this prefix whose values went missing since (GOG Diablo, 2026-12-14: an older package's install
+ * rebuilt system.reg without the keys made on the console, and its launcher found no GOG.com\Games key): each value
+ * the registry no longer has is written again. Values still there stay as they are, so what the game changed since
+ * (Diablo's volume) is kept. Nothing is reported as a failure: the game starts as it would have. */
+static void restore_missing_seed_values(const WCHAR *seed_path)
+{
+    static struct seed_value values[SEED_MAX_VALUES]; size_t count = 0; DWORD bad_line = 0;
+    if (seed_parse(seed_path, values, &count, &bad_line)) return;
+    unsigned restored = 0, failed = 0; int touched_user = 0, touched_machine = 0;
+    for (size_t i = 0; i < count; ++i) {
+        struct seed_value *value = &values[i]; HKEY key;
+        if (!RegOpenKeyExW(value->hive, value->key, 0, KEY_QUERY_VALUE | value->view, &key)) {
+            const LONG query = RegQueryValueExW(key, value->name, NULL, NULL, NULL, NULL);
+            RegCloseKey(key);
+            if (query != ERROR_FILE_NOT_FOUND) continue;
+        }
+        LONG rc = RegCreateKeyExW(value->hive, value->key, 0, NULL, 0, KEY_SET_VALUE | value->view, NULL, &key, NULL);
+        if (!rc) {
+            const BYTE *data = value->type == REG_SZ ? (const BYTE *)value->text : (const BYTE *)&value->number;
+            DWORD size = value->type == REG_SZ ? (DWORD)((wcslen(value->text) + 1) * sizeof(WCHAR)) : sizeof(DWORD);
+            rc = RegSetValueExW(key, value->name, 0, value->type, data, size);
+            RegCloseKey(key);
+        }
+        if (rc) { failed++; continue; }
+        restored++;
+        if (value->hive == HKEY_CURRENT_USER) touched_user = 1; else touched_machine = 1;
+    }
+    if (touched_user) RegFlushKey(HKEY_CURRENT_USER);
+    if (touched_machine) RegFlushKey(HKEY_LOCAL_MACHINE);
+    if (!restored && !failed) return;
+    char line[128];
+    snprintf(line, sizeof(line), "PWSTEAM registry_seed restored values=%u failed=%u of %u\n", restored, failed,
+             (unsigned)count);
+    DWORD wrote = 0; HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    if (err && err != INVALID_HANDLE_VALUE) WriteFile(err, line, (DWORD)strlen(line), &wrote, NULL);
+}
+
 static int apply_registry_seed(const WCHAR *seed_path, const WCHAR *state_path, char *failure, size_t failure_size)
 {
     HANDLE state_file = CreateFileW(state_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
@@ -287,7 +324,10 @@ static int apply_registry_seed(const WCHAR *seed_path, const WCHAR *state_path, 
     if (state_file == INVALID_HANDLE_VALUE) { lstrcpynA(failure, "THE TITLE SEED STATE COULD NOT BE READ.", (int)failure_size); return 0; }
     char state[32] = {0}; DWORD got = 0;
     ReadFile(state_file, state, sizeof(state) - 1, &got, NULL); CloseHandle(state_file);
-    if (seed_state_done(state)) return 1;
+    if (seed_state_done(state)) {
+        if (!strncmp(state, "applied ", 8)) restore_missing_seed_values(seed_path);
+        return 1;
+    }
     /* a failed seed is read again on every Play, so fixing the file is enough to retry it; one applied to another
      * prefix is applied again */
     if (strcmp(state, "pending\n") && strcmp(state, "failed\n") && strncmp(state, "applied", 7)) {

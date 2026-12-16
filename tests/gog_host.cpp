@@ -20,6 +20,7 @@
 #include "gog_redist.h"
 #include "steam_nonsteam_redist.h"
 
+#include <fstream>
 #include <sys/stat.h>
 
 #include <atomic>
@@ -48,11 +49,16 @@ const std::string kExe = RandomBytes(150 * 1024, 21);
 const std::string kData = RandomBytes(3 * 64 * 1024 + 999, 22);
 const std::string kMusic = RandomBytes(40 * 1024, 23);
 const std::string kBig = RandomBytes(5 * 1024 * 1024 + 4321, 24);  // spans many 64 KB blocks and two batches
-// HKLM and HKCU values, with {app}: the seed carries them
+// HKLM and HKCU values, with {app}: the seed carries them. The roots are spelled both ways GOG's scripts do: Diablo's
+// (1412601690) writes "HKLM" and "HKCU", which were dropped before.
 const std::string kScript = R"({"actions":[
  {"install":{"action":"setRegistry","arguments":{"root":"HKEY_LOCAL_MACHINE","subkey":"Software\\GOG.com\\Games\\{productID}","valueName":"PATH","valueData":"{app}","valueType":"string"}},"languages":["*"],"name":"path"},
- {"install":{"action":"setRegistry","arguments":{"root":"HKEY_CURRENT_USER","subkey":"Software\\Synthetic","valueName":"Volume","valueData":"16","valueType":"dword"}},"languages":["*"],"name":"volume"}
+ {"install":{"action":"setRegistry","arguments":{"root":"HKCU","subkey":"Software\\Synthetic","valueName":"Volume","valueData":"16","valueType":"dword"}},"languages":["*"],"name":"volume"},
+ {"install":{"action":"setRegistry","arguments":{"deleteSubkeys":true,"root":"HKLM","subkey":"Software\\Blizzard Entertainment\\Archives","valueName":"DiabloCD","valueData":"{app}\\","valueType":"string"}},"languages":["*"],"name":"cd"}
 ],"productId":"1900000001"})";
+// GOG Galaxy's key (GalaxyGameKey): path, gameID, productID, gameName, buildId, langCode, and with a program exe,
+// exeFile, workingDir, launchCommand, launchParam; then the script's three
+constexpr std::size_t kSeedValues = 11 + 3;
 
 // GOG's public dependency store (content-system.gog.com/dependencies/repository?generation=2, 2026-12-13): IDs,
 // programs and switches as it lists them; the files are synthetic.
@@ -291,14 +297,38 @@ void Gen2Installs() {
   const auto record = og::ReadInstallRecord(root.string());
   CHECK(record && record->product_id == kBase && record->generation == 2 && record->language == "en-US");
   CHECK(record->launch_exe == "SyntheticLauncher.exe");
-  CHECK(record->registry_values == 2);  // one HKLM value (written to both views) and one HKCU
+  CHECK(record->registry_values == kSeedValues);
   const std::string seed = Text(root / "registry.seed");
+  // Galaxy's key, which a game's launcher reads (DiabloLauncher.exe: "PATH"), before the script's values
+  CHECK(seed.find("\"path\"=string:\"D:\\\\GOG Games\\\\1900000001\"") != std::string::npos);
+  CHECK(seed.find("\"exe\"=string:\"D:\\\\GOG Games\\\\1900000001\\\\SyntheticLauncher.exe\"") != std::string::npos);
+  CHECK(seed.find("\"gameID\"=string:\"1900000001\"") != std::string::npos);
+  CHECK(seed.find("\"path\"=string:") < seed.find("\"PATH\"=string:"));  // the script's own value wins
+  // the short roots: HKLM to both views, HKCU
+  CHECK(seed.find("[HKLM32\\Software\\Blizzard Entertainment\\Archives]\n\"DiabloCD\"=string:\"D:\\\\GOG Games\\\\1900000001\\\\\"") !=
+        std::string::npos);
+  CHECK(seed.find("[HKLM\\Software\\Blizzard Entertainment\\Archives]") != std::string::npos);
   CHECK(seed.find("[HKLM32\\Software\\GOG.com\\Games\\1900000001]") != std::string::npos);
   CHECK(seed.find("[HKLM\\Software\\GOG.com\\Games\\1900000001]") != std::string::npos);
   CHECK(seed.find("\"PATH\"=string:\"D:\\\\GOG Games\\\\1900000001\"") != std::string::npos ||
         seed.find("\"PATH\"=string:\"D:\\GOG Games\\1900000001\"") != std::string::npos);
   CHECK(seed.find("[HKCU\\Software\\Synthetic]") != std::string::npos && seed.find("\"Volume\"=dword:16") != std::string::npos);
   world.NoSecretsLogged();
+
+  // A game an older OrbisDesk installed (its seed without Galaxy's key or the short-root values, the count 0): Play's
+  // refresh writes the seed this one would, once.
+  {
+    auto old = *record;
+    old.registry_values = 0;
+    CHECK(og::WriteInstallRecord(root.string(), old));
+    { std::ofstream(root / "registry.seed", std::ios::binary | std::ios::trunc) << "; older\n"; }
+    CHECK(og::RefreshRegistrySeed(root.string(), "D:\\GOG Games\\1900000001\\", &old));
+    CHECK(old.registry_values == kSeedValues && Text(root / "registry.seed") == seed);
+    const auto saved = og::ReadInstallRecord(root.string());
+    CHECK(saved && saved->registry_values == kSeedValues);
+    CHECK(!og::RefreshRegistrySeed(root.string(), "D:\\GOG Games\\1900000001", &old));  // nothing to change now
+    CHECK(!og::RefreshRegistrySeed(root.string(), "", &old));
+  }
 
   // a sign-out forgets the saved sign-in; a new account starts signed out
   world.account->SignOut();
@@ -439,7 +469,10 @@ void CheckB(const fs::path& root) {
                                      InfoB().size() + kScript.size());
   CHECK(record->installed_at == 1900000100);
   // The script ran again on the new files: the seed still holds its values.
-  CHECK(record->registry_values == 2 && Text(root / "registry.seed").find("\"Volume\"=dword:16") != std::string::npos);
+  CHECK(record->registry_values == kSeedValues &&
+        Text(root / "registry.seed").find("\"Volume\"=dword:16") != std::string::npos);
+  // Galaxy's key follows the new build's program
+  CHECK(Text(root / "registry.seed").find("\"exeFile\"=string:\"SyntheticLauncherB.exe\"") != std::string::npos);
 }
 
 // An installed game, then a second build with a DLC bought since: the page sees the update, a stopped staging goes on

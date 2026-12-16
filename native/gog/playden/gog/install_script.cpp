@@ -494,8 +494,9 @@ std::optional<RegistrySetting> RegistryFrom(const Value& arguments, const Script
   const auto* subkey = StringArgument(arguments, "subkey");
   if (!root || !subkey) return std::nullopt;
   RegistrySetting setting;
-  if (SameIgnoringCase(*root, "HKEY_LOCAL_MACHINE")) setting.machine = true;
-  else if (!SameIgnoringCase(*root, "HKEY_CURRENT_USER")) return std::nullopt;
+  // GOG's scripts write the root either way: "HKEY_LOCAL_MACHINE", or "HKLM" as Diablo's does
+  if (SameIgnoringCase(*root, "HKEY_LOCAL_MACHINE") || SameIgnoringCase(*root, "HKLM")) setting.machine = true;
+  else if (!SameIgnoringCase(*root, "HKEY_CURRENT_USER") && !SameIgnoringCase(*root, "HKCU")) return std::nullopt;
   auto key = RegistryText(*subkey, context);
   if (!key) return std::nullopt;
   std::replace(key->begin(), key->end(), '/', '\\');
