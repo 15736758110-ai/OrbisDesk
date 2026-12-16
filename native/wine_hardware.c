@@ -1467,32 +1467,86 @@ static void merge_system_reg(void)
 #include "hw_manage.h"  /* 2026-11-20: MANAGE INSTALLATION (OPTIONS on the loading screen) */
 /* PoP D.7 (hardware 2026-11-13 and 14: forced restarts left the prefix's registry files at 0 bytes, and Wine's
  * boot stopped with "wine boot stopped"): a registry file that is empty or lost its header comes back from the
- * copy the last good start kept; a good one refreshes that copy */
+ * copy the last good start kept; a good one refreshes that copy.
+ * 06.97 (runs 0560-0565): system.reg and system.reg.good were both 0 bytes after OrbisDesk was closed during a
+ * black screen, though both had been written through an fsync'd temporary file; Wine's last save, whole, was left as
+ * reg450000.tmp (killed between its write and its rename). So the good copy is never the only one: the previous
+ * good copy moves to .good.prev before a new one is written, and a file that can't be used is looked for, in
+ * order, in .good, .good.prev, then Wine's own leftover temporary files (regNNNN.tmp) of the same branch, the
+ * largest. A file counts as whole when it has the header, its branch's line, ends with a full line, and (system.reg,
+ * as merge_system_reg checks, W230) is at least 256 KiB. */
+#define REG_PREFIX "/data/wine-prefix"
+static int registry_whole(const char *data,size_t size,const char *branch,size_t minimum)
+{
+    static const char header[]="WINE REGISTRY Version 2\n;; All keys relative to ";
+    const size_t header_len=sizeof(header)-1,branch_len=strlen(branch);
+    if(!data || size<minimum || size<header_len+branch_len+1 || data[size-1]!='\n') return 0;
+    if(strncmp(data,header,header_len) || strncmp(data+header_len,branch,branch_len)) return 0;
+    const size_t rest=size-header_len-branch_len;  /* the branch line ends within 100 bytes (user.reg: its SID) */
+    return memchr(data+header_len+branch_len,'\n',rest<100?rest:100)!=NULL;
+}
+/* data to path through path.tmp, fsync'd; 1 when written */
+static int registry_write(const char *path,const char *data,size_t size)
+{
+    char temp[128];snprintf(temp,sizeof(temp),"%s.tmp",path);
+    int fd=open(temp,O_CREAT|O_TRUNC|O_WRONLY,0666);
+    size_t done=0;
+    while(fd>=0 && done<size){ssize_t n=write(fd,data+done,size-done);if(n<=0)break;done+=(size_t)n;}
+    int ok=fd>=0 && done==size && !fsync(fd);
+    if(fd>=0) {fchmod(fd,0666);close(fd);}
+    if(ok) ok=!rename(temp,path);
+    if(!ok) unlink(temp);
+    return ok;
+}
 static void guard_registry(void)
 {
-    static const char *const names[]={"system.reg","user.reg","userdef.reg"};
-    for(unsigned i=0;i<3;i++){
-        char live[96],good[96],temp[104];
-        snprintf(live,sizeof(live),"/data/wine-prefix/%s",names[i]);
-        snprintf(good,sizeof(good),"/data/wine-prefix/%s.good",names[i]);
+    static const struct {const char *name,*branch;size_t minimum;} files[]={
+        {"system.reg","REGISTRY\\\\Machine",256u<<10},
+        {"user.reg","REGISTRY\\\\User\\\\S-",64},
+        {"userdef.reg","REGISTRY\\\\User\\\\.Default",64}};
+    for(unsigned i=0;i<sizeof(files)/sizeof(files[0]);i++){
+        char live[96],good[104],prev[112];
+        snprintf(live,sizeof(live),REG_PREFIX "/%s",files[i].name);
+        snprintf(good,sizeof(good),"%s.good",live);
+        snprintf(prev,sizeof(prev),"%s.good.prev",live);
         size_t size=0;char *data=read_whole(live,&size);
-        int valid=data && size>23 && !strncmp(data,"WINE REGISTRY Version 2",23);
-        if(!valid){
-            free(data);data=read_whole(good,&size);
-            if(!data || size<=23 || strncmp(data,"WINE REGISTRY Version 2",23)){
-                note(HW_BUILD " registry_guard %s damaged no_good_copy\n",names[i]);free(data);continue;
-            }
+        if(registry_whole(data,size,files[i].branch,files[i].minimum)){
+            /* the last good copy, if whole, becomes .good.prev (a rename: its data reached the disk long ago) */
+            size_t good_size=0;char *good_data=read_whole(good,&good_size);
+            int keep=registry_whole(good_data,good_size,files[i].branch,files[i].minimum);
+            int same=keep && good_size==size && !memcmp(good_data,data,size);
+            free(good_data);
+            if(same) {note(HW_BUILD " registry_guard %s good_copy_current bytes=%lu\n",files[i].name,(unsigned long)size);free(data);continue;}
+            int moved=keep && !rename(good,prev);
+            int ok=registry_write(good,data,size);
+            note(HW_BUILD " registry_guard %s good_copy_saved bytes=%lu ok=%d previous_kept=%d\n",files[i].name,
+                 (unsigned long)size,ok,moved);
+            free(data);continue;
         }
-        const char *to=valid?good:live;
-        snprintf(temp,sizeof(temp),"%s.tmp",to);
-        int fd=open(temp,O_CREAT|O_TRUNC|O_WRONLY,0666);
-        size_t done=0;
-        while(fd>=0 && done<size){ssize_t n=write(fd,data+done,size-done);if(n<=0)break;done+=(size_t)n;}
-        int ok=fd>=0 && done==size && !fsync(fd);
-        if(fd>=0) {fchmod(fd,0666);close(fd);}
-        if(ok) ok=!rename(temp,to);
-        if(!ok) unlink(temp);
-        note(HW_BUILD " registry_guard %s %s bytes=%lu ok=%d\n",names[i],valid?"good_copy_saved":"restored",(unsigned long)size,ok);
+        free(data);data=NULL;
+        const char *from=NULL;char found[96]={0};
+        const char *const copies[]={good,prev};
+        for(unsigned c=0;c<2 && !from;c++){
+            data=read_whole(copies[c],&size);
+            if(registry_whole(data,size,files[i].branch,files[i].minimum)) from=copies[c];
+            else {free(data);data=NULL;}
+        }
+        if(!from){  /* Wine's leftover temporary files of this branch (server/registry.c save_branch), the largest */
+            DIR *dir=pw_wine_opendir(0,REG_PREFIX);struct dirent *entry;
+            while(dir && (entry=pw_wine_readdir(dir))){
+                const size_t len=strlen(entry->d_name);
+                if(len<8 || len>40 || strncmp(entry->d_name,"reg",3) || strcmp(entry->d_name+len-4,".tmp")) continue;
+                char path[96];snprintf(path,sizeof(path),REG_PREFIX "/%s",entry->d_name);
+                size_t tmp_size=0;char *tmp=read_whole(path,&tmp_size);
+                if(registry_whole(tmp,tmp_size,files[i].branch,files[i].minimum) && (!data || tmp_size>size)){
+                    free(data);data=tmp;size=tmp_size;snprintf(found,sizeof(found),"%s",path);from=found;
+                } else free(tmp);
+            }
+            if(dir) pw_wine_closedir(dir);
+        }
+        if(!from){note(HW_BUILD " registry_guard %s damaged no_good_copy\n",files[i].name);continue;}
+        int ok=registry_write(live,data,size);
+        note(HW_BUILD " registry_guard %s restored from=%s bytes=%lu ok=%d\n",files[i].name,from,(unsigned long)size,ok);
         free(data);
     }
 }
