@@ -98,6 +98,8 @@ static HRESULT pw_open(struct wma_decoder *decoder, const DMO_MEDIA_TYPE *input,
         struct pw_wma **out)
 {
     const WAVEFORMATEX *in = (const WAVEFORMATEX *)input->pbFormat, *wfx = (const WAVEFORMATEX *)output->pbFormat;
+    const unsigned char *extra;
+    unsigned int format_tag, extra_size;
     char error[160] = "";
     BOOL is_float;
     int ret;
@@ -107,20 +109,52 @@ static HRESULT pw_open(struct wma_decoder *decoder, const DMO_MEDIA_TYPE *input,
         return DMO_E_TYPE_NOT_ACCEPTED;
     if (in->cbSize > input->cbFormat - sizeof(WAVEFORMATEX))
         return DMO_E_TYPE_NOT_ACCEPTED;
+
+    format_tag = in->wFormatTag;
+    extra = (const unsigned char *)(in + 1);
+    extra_size = in->cbSize;
+    if (in->wFormatTag == WAVE_FORMAT_EXTENSIBLE)
+    {
+        const WAVEFORMATEXTENSIBLE *ext = (const WAVEFORMATEXTENSIBLE *)in;
+        const unsigned int extensible_size = sizeof(*ext) - sizeof(*in);
+
+        /* MFCreateWaveFormatExFromMFMediaType wraps WMA's codec tag and private data in
+         * WAVEFORMATEXTENSIBLE when the stream has more than two channels. Keep its 22-byte
+         * channel/subformat header out of FFmpeg's WMA extradata. */
+        if (in->cbSize < extensible_size || input->cbFormat < sizeof(*ext))
+            return DMO_E_TYPE_NOT_ACCEPTED;
+        if (IsEqualGUID(&ext->SubFormat, &MFAudioFormat_WMAudioV8))
+            format_tag = WAVE_FORMAT_WMAUDIO2;
+        else if (IsEqualGUID(&ext->SubFormat, &MFAudioFormat_WMAudioV9))
+            format_tag = WAVE_FORMAT_WMAUDIO3;
+        else if (IsEqualGUID(&ext->SubFormat, &MFAudioFormat_WMAudio_Lossless))
+            format_tag = WAVE_FORMAT_WMAUDIO_LOSSLESS;
+        else if (IsEqualGUID(&ext->SubFormat, &pw_mf_audio_xma2))
+            format_tag = 0x0166;
+        else
+            return DMO_E_TYPE_NOT_ACCEPTED;
+
+        if (!IsEqualGUID(&input->subtype, &ext->SubFormat))
+            return DMO_E_TYPE_NOT_ACCEPTED;
+        extra = (const unsigned char *)(ext + 1);
+        extra_size = in->cbSize - extensible_size;
+    }
     is_float = IsEqualGUID(&output->subtype, &MFAudioFormat_Float);
     if (!is_float && wfx->wBitsPerSample != 16)
         return DMO_E_TYPE_NOT_ACCEPTED;
-    ret = pw_wma_open(out, in->wFormatTag, in->nSamplesPerSec, in->nChannels, in->nBlockAlign,
-            in->nAvgBytesPerSec, (const unsigned char *)(in + 1), in->cbSize, is_float, wfx->nChannels,
+    ret = pw_wma_open(out, format_tag, in->nSamplesPerSec, in->nChannels, in->nBlockAlign,
+            in->nAvgBytesPerSec, extra, extra_size, is_float, wfx->nChannels,
             error, sizeof(error));
     if (ret < 0)
     {
-        ERR("PWWMA open tag %#x rate %lu channels %u align %u bytes/s %lu extra %u: %s (%d)\n", in->wFormatTag,
-                in->nSamplesPerSec, in->nChannels, in->nBlockAlign, in->nAvgBytesPerSec, in->cbSize, error, ret);
+        ERR("PWWMA open tag %#x input %#x rate %lu channels %u align %u bytes/s %lu extra %u: %s (%d)\n",
+                format_tag, in->wFormatTag, in->nSamplesPerSec, in->nChannels, in->nBlockAlign,
+                in->nAvgBytesPerSec, extra_size, error, ret);
         return E_FAIL;
     }
-    TRACE("PWWMA open tag %#x rate %lu channels %u align %u extra %u -> %s x%u\n", in->wFormatTag,
-            in->nSamplesPerSec, in->nChannels, in->nBlockAlign, in->cbSize, is_float ? "float" : "s16",
+    TRACE("PWWMA open tag %#x input %#x rate %lu channels %u align %u extra %u -> %s x%u\n",
+            format_tag, in->wFormatTag, in->nSamplesPerSec, in->nChannels, in->nBlockAlign,
+            extra_size, is_float ? "float" : "s16",
             wfx->nChannels);
     decoder->time_base = 0;
     decoder->frames_base = 0;
@@ -495,9 +529,9 @@ static HRESULT WINAPI transform_SetInputType(IMFTransform *iface, DWORD id, IMFM
 static HRESULT WINAPI transform_SetOutputType(IMFTransform *iface, DWORD id, IMFMediaType *type, DWORD flags)
 {
     struct wma_decoder *decoder = impl_from_IMFTransform(iface);
-    UINT32 channel_count, block_alignment;
-    MF_ATTRIBUTE_TYPE item_type;
+    UINT32 channel_count, sample_rate, block_alignment;
     ULONG i, sample_size;
+    IMFMediaType *output_type = NULL;
     GUID major, subtype;
     HRESULT hr;
 
@@ -530,31 +564,50 @@ static HRESULT WINAPI transform_SetOutputType(IMFTransform *iface, DWORD id, IMF
         return hr;
     }
 
-    if (FAILED(IMFMediaType_GetItemType(type, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, &item_type)) ||
-        item_type != MF_ATTRIBUTE_UINT32)
-        return MF_E_INVALIDMEDIATYPE;
-    if (FAILED(IMFMediaType_GetItemType(type, &MF_MT_AUDIO_BITS_PER_SAMPLE, &item_type)) ||
-        item_type != MF_ATTRIBUTE_UINT32)
-        return MF_E_INVALIDMEDIATYPE;
     if (FAILED(IMFMediaType_GetUINT32(type, &MF_MT_AUDIO_NUM_CHANNELS, &channel_count)))
         return MF_E_INVALIDMEDIATYPE;
-    if (FAILED(IMFMediaType_GetItemType(type, &MF_MT_AUDIO_SAMPLES_PER_SECOND, &item_type)) ||
-        item_type != MF_ATTRIBUTE_UINT32)
-        return MF_E_INVALIDMEDIATYPE;
-    if (FAILED(IMFMediaType_GetUINT32(type, &MF_MT_AUDIO_BLOCK_ALIGNMENT, &block_alignment)))
+    if (!channel_count || channel_count > 64 ||
+        FAILED(IMFMediaType_GetUINT32(type, &MF_MT_AUDIO_SAMPLES_PER_SECOND, &sample_rate)) || !sample_rate)
         return MF_E_INVALIDMEDIATYPE;
     if (flags & MFT_SET_TYPE_TEST_ONLY)
         return S_OK;
 
+    /* The source reader can carry the compressed input's WAVEFORMATEX attributes into
+     * its chosen output type while changing only the subtype. Rebuild the PCM attributes
+     * from the actual output format so float samples are not advertised as compressed
+     * 16-bit WMA with its packet alignment and bitrate. */
+    block_alignment = sample_size * channel_count / 8;
+    if (!block_alignment || sample_rate > MAXDWORD / block_alignment)
+        return MF_E_INVALIDMEDIATYPE;
+    if (FAILED(hr = MFCreateMediaType(&output_type)))
+        return hr;
+    if (FAILED(hr = IMFMediaType_CopyAllItems(type, (IMFAttributes *)output_type)) ||
+        FAILED(hr = IMFMediaType_SetUINT32(output_type, &MF_MT_AUDIO_BITS_PER_SAMPLE, sample_size)) ||
+        FAILED(hr = IMFMediaType_SetUINT32(output_type, &MF_MT_AUDIO_BLOCK_ALIGNMENT, block_alignment)) ||
+        FAILED(hr = IMFMediaType_SetUINT32(output_type, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
+                sample_rate * block_alignment)) ||
+        FAILED(hr = IMFMediaType_SetUINT32(output_type, &MF_MT_SAMPLE_SIZE, block_alignment)) ||
+        FAILED(hr = IMFMediaType_SetUINT32(output_type, &MF_MT_FIXED_SIZE_SAMPLES, 1)) ||
+        FAILED(hr = IMFMediaType_SetUINT32(output_type, &MF_MT_ALL_SAMPLES_INDEPENDENT, 1)))
+    {
+        IMFMediaType_Release(output_type);
+        return hr;
+    }
+
     MoFreeMediaType(&decoder->output_type);
     memset(&decoder->output_type, 0, sizeof(decoder->output_type));
 
-    if (SUCCEEDED(hr = MFInitAMMediaTypeFromMFMediaType(type, GUID_NULL, &decoder->output_type)))
+    if (SUCCEEDED(hr = MFInitAMMediaTypeFromMFMediaType(output_type, GUID_NULL, &decoder->output_type)))
     {
-        WAVEFORMATEX *wfx = (WAVEFORMATEX *)decoder->input_type.pbFormat;
+        WAVEFORMATEX *wfx = (WAVEFORMATEX *)decoder->output_type.pbFormat;
         wfx->wBitsPerSample = sample_size;
-        decoder->output_buf_size = 1024 * block_alignment * channel_count;
+        wfx->nBlockAlign = block_alignment;
+        wfx->nAvgBytesPerSec = sample_rate * block_alignment;
+        decoder->output_buf_size = 1024 * block_alignment;
     }
+    IMFMediaType_Release(output_type);
+    if (FAILED(hr))
+        goto failed;
 
     if (FAILED(hr = pw_create(decoder)))
         goto failed;
