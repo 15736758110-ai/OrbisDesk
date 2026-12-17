@@ -112,6 +112,10 @@ German (`de`), Italian (`it`) and Turkish (`tr`). It applies at once and is save
 the menu is in English. The item's value shows the full name of the pending language (`ESPAÑOL`, `PORTUGUÊS`,
 `FRANÇAIS`...), and the slider under it shows one short code per position: `ES EN PT FR DE IT TR`.
 
+OrbisDesk's own desktop dialogs, the ones that ask before it restarts to run a program alone or say a program is
+already open (`tools/build-guest-hw.py`), follow the same setting in all seven languages; with no `lang=` line
+they are in English. They read `overlay.ini` each time one opens.
+
 Every text of the menu, the button names of KEY MAPPING and the statistics' `OUTPUT` label come from one table per
 language. The 5×7 font draws the accented letters these languages need as a base letter plus a mark: acute, grave,
 circumflex, tilde and diaeresis above the letter, and the cedilla (`Ç`, `ç`) below the baseline. German `ß` has its
