@@ -1430,6 +1430,28 @@ static HINSTANCE user32_module32;
 static BOOL have_procs64;
 BOOL have_procs32;  /* W240: also imm.c */
 
+/* 06.97 (run-0570): the reverse of W239. The 32-bit imm32 (The Witcher's installers and the game) registered
+ * the process-wide "Wine IME" class first, and Skyrim SE's 64-bit thread then created its IME window from it and
+ * ran 32-bit imm32's ime_ui_window_proc (rip 0x7b57e2b9, the stack cut to 32 bits). A proc below 4 GiB that lies in
+ * an i386 image is never called on a 64-bit thread (also message.c). Asked only for such procs, which a 64-bit
+ * thread rarely has (64-bit guests and system DLLs load above 4 GiB). */
+BOOL pw_proc_in_i386_image( const void *proc )
+{
+    MEMORY_IMAGE_INFORMATION info;
+    const IMAGE_DOS_HEADER *dos;
+    const IMAGE_NT_HEADERS32 *nt;
+
+    if (!proc || ((ULONG_PTR)proc >> 32) || (((ULONG_PTR)proc & ~0xffff) == 0xffff0000)) return FALSE;
+    if (NtQueryVirtualMemory( GetCurrentProcess(), proc, MemoryImageInformation, &info, sizeof(info), NULL ) ||
+        !info.ImageBase)
+        return FALSE;
+    dos = info.ImageBase;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || (SIZE_T)dos->e_lfanew >= info.SizeOfImage)
+        return FALSE;
+    nt = (const IMAGE_NT_HEADERS32 *)((const char *)dos + dos->e_lfanew);
+    return nt->Signature == IMAGE_NT_SIGNATURE && nt->FileHeader.Machine == IMAGE_FILE_MACHINE_I386;
+}
+
 static inline WINDOWPROC *pw_builtin_for_thread( WINDOWPROC *proc )
 {
     if (have_procs32 && proc >= winproc_array && proc < winproc_array + NTUSER_NB_PROCS && NtCurrentTeb()->WowTebOffset)
@@ -1745,6 +1767,22 @@ revise('dlls/win32u/class.c','''    if (!params->procA) params->procA = params->
         params->procA = builtin_procs32[NTUSER_WNDPROC_DEFWND].procA;
         params->procW = builtin_procs32[NTUSER_WNDPROC_DEFWND].procW;
     }
+    /* 06.97 (run-0570): nor a 64-bit thread one in a 32-bit image (pw_proc_in_i386_image) */
+    else if (have_procs32 && !NtCurrentTeb()->WowTebOffset && have_procs64 && params->procW != WINPROC_PROC16 &&
+             (pw_proc_in_i386_image( params->procW ) || pw_proc_in_i386_image( params->procA )))
+    {
+        static DWORD logged_thread;
+        DWORD tid = HandleToULong( NtCurrentTeb()->ClientId.UniqueThread );
+
+        if (logged_thread != tid)
+        {
+            logged_thread = tid;
+            ERR( "PWWOW win32u: 64-bit thread %04x window %p msg %#x: proc %p/%p is 32-bit; its DefWindowProc instead\\n",
+                 (int)tid, params->hwnd, params->msg, params->procA, params->procW );
+        }
+        params->procA = winproc_array[NTUSER_WNDPROC_DEFWND].procA;
+        params->procW = winproc_array[NTUSER_WNDPROC_DEFWND].procW;
+    }
 }
 ''','A 32-bit thread never gets a 64-bit proc to call (run-0221).')
 # The 32-bit gdi32 reads the GDI handle table and DC attributes through 32-bit pointers (get_gdi_shared:
@@ -1799,6 +1837,31 @@ revise('dlls/win32u/message.c','''    if (thread_info->msg_call_depth > MAX_WINP
             *client_ret_size = 0;
         }
         return default_window_proc( params->hwnd, params->msg, params->wparam, params->lparam, params->ansi );
+    }
+    /* 06.97 (run-0570): nor a 64-bit thread a proc in a 32-bit image (class.c pw_proc_in_i386_image) */
+    if (!NtCurrentTeb()->WowTebOffset)
+    {
+        extern BOOL have_procs32;
+        extern BOOL pw_proc_in_i386_image( const void *proc );
+
+        if (have_procs32 && (pw_proc_in_i386_image( params->procW ) || pw_proc_in_i386_image( params->procA )))
+        {
+            static DWORD logged_thread;
+            DWORD tid = HandleToULong( NtCurrentTeb()->ClientId.UniqueThread );
+
+            if (logged_thread != tid)
+            {
+                logged_thread = tid;
+                ERR( "PWWOW win32u: 64-bit thread %04x window %p msg %#x: proc %p/%p is 32-bit; default_window_proc instead\\n",
+                     (int)tid, params->hwnd, params->msg, params->procA, params->procW );
+            }
+            if (client_ret)
+            {
+                *client_ret = NULL;
+                *client_ret_size = 0;
+            }
+            return default_window_proc( params->hwnd, params->msg, params->wparam, params->lparam, params->ansi );
+        }
     }
     thread_info->msg_call_depth++;
     status = KeUserModeCallback( NtUserCallWinProc, params, size, &ret_ptr, &ret_len );''',
