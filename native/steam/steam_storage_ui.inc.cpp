@@ -2,6 +2,9 @@
 // Included inside steam_client.cpp's namespace; uses its page, game and size helpers. The install location
 // picker and the move between drives, drawn as Big Picture's modals (steam_bp.h, docs/STEAM_BIG_PICTURE.md).
 
+// Big Picture's covers while it is open: the covers a frame was given are freed only once it is drawn
+orbisdesk::Covers* frame_covers = nullptr;
+
 // A Big Picture frame: the caller draws with a bp::Painter, the frame is published (steam_ui.h)
 template <typename F>
 void Present(F draw) {
@@ -10,6 +13,7 @@ void Present(F draw) {
   bp::Painter painter(&canvas);
   draw(painter);
   steam_ui_end(painter.summary().c_str());
+  if (frame_covers) frame_covers->EndFrame();
 }
 
 // the game page the pickers draw behind them (set by Big Picture's game page)

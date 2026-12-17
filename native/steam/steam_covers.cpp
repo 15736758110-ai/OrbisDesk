@@ -489,9 +489,21 @@ void Covers::Run(std::vector<std::uint32_t> apps, CoverFetch fetch, std::functio
 
 void Covers::Forget(std::uint32_t app) {
   std::lock_guard<std::mutex> lock(mutex_);
-  cache_.erase(app);
+  const auto found = cache_.find(app);
+  if (found != cache_.end()) {
+    retired_.push_back(std::move(found->second));  // a view built this frame may still draw it
+    cache_.erase(found);
+  }
   order_.remove(app);
   missing_.erase(app);
+}
+
+void Covers::EndFrame() {
+  std::vector<std::unique_ptr<Entry>> done;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    done.swap(retired_);
+  }
 }
 
 const sd_image* Covers::Get(std::uint32_t app) {
@@ -510,7 +522,13 @@ const sd_image* Covers::Get(std::uint32_t app) {
   }
   entry->image = {kWidth, kHeight, entry->pixels.data()};
   while (order_.size() >= kKeep) {
-    cache_.erase(order_.back());
+    // not freed yet: the home screen asks for every installed game's cover before it draws, more than kKeep with
+    // 41 games installed, and the first ones it was given are drawn after this (a crash at every start)
+    const auto oldest = cache_.find(order_.back());
+    if (oldest != cache_.end()) {
+      retired_.push_back(std::move(oldest->second));
+      cache_.erase(oldest);
+    }
     order_.pop_back();
   }
   order_.push_front(app);

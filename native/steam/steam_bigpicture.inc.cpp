@@ -2698,7 +2698,9 @@ void RunQueuedInstall(Shell& shell, const Game& game) {
   const auto saved = queued_install_options.find(app);
   const bool has_options = saved != queued_install_options.end();  // none when its options file failed to save
   bool skipped = false;
-  if (has_options) {
+  if (has_options && game.epic) {
+    skipped = !EpicRunQueued(shell, game, saved->second.storage_id);  // epic_ui.inc.cpp: nothing asked
+  } else if (has_options) {
     const QueuedInstallOptions options = saved->second;
     InstallGame(shell.context, shell.session, shell.library, game, shell.installs, options.language, false, false,
                 &options, &skipped);
@@ -2720,6 +2722,7 @@ void StartNextQueuedInstall(Shell& shell) {
   const std::uint32_t app = queued_installs.front();
   const auto found = std::find_if(shell.library.games.begin(), shell.library.games.end(),
                                   [app](const Game& game) { return game.app == app && !game.non_steam; });
+  if (found == shell.library.games.end() && EpicQueueWaiting(app)) return;  // Epic's list is still being read
   queued_install_auto_start = false;
   if (found == shell.library.games.end()) RemoveQueuedInstall(app);
   else RunQueuedInstall(shell, *found);
@@ -3717,6 +3720,10 @@ void AskLibraryRefresh(Shell& shell) {
 bool BigPictureShell(Context& context, const playden::StoredSession& session, Library& library, Installs* installs) {
   MergeNonSteam(&library);
   Shell shell(context, session, library, installs);
+  frame_covers = &shell.covers;
+  struct FrameCoversReset {
+    ~FrameCoversReset() { frame_covers = nullptr; }  // before the shell (and its covers) goes
+  } frame_covers_reset;
   shell.big_picture = BigPictureBoot();
   shell.favorites = LoadFavorites();
   shell.played = LoadPlayed();

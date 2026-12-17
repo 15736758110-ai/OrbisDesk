@@ -418,8 +418,103 @@ bool EpicCanDownload(const Game& game) {
   if (!epic_account) return false;
   if (!DownloadRunning()) return true;
   StorageMessage("DOWNLOADS\n" + game.name + "\n" + Upper(download->name) +
-                 " IS DOWNLOADING NOW. INSTALL THIS GAME ONCE IT HAS FINISHED.");
+                 " IS DOWNLOADING NOW. ADD THIS GAME TO THE QUEUE, OR INSTALL IT ONCE THAT ONE HAS FINISHED.");
   return false;
+}
+
+bool EpicDetailsFor(Shell& shell, const Game& game, bool again, oe::GameDetails* out);  // below, with the page
+
+// The download queue (steam_bigpicture_state.inc.cpp), as a Steam game joins it: by its app id, with every question
+// asked now. A stopped download goes on in its own folder; otherwise the drive is the default one or the picker's.
+// The page then shows what it takes and where it goes, and Cross queues it (QUEUE ANYWAY when the drive is short of
+// space or can't be measured). Its turn starts it without asking anything (EpicRunQueued).
+void EpicQueue(Shell& shell, const Game& game) {
+  if (!epic_account) return;
+  if (IsInstallQueued(game.app) || DownloadingApp(game.app)) {
+    StorageMessage("DOWNLOAD QUEUE\n" + game.name + " IS ALREADY DOWNLOADING OR QUEUED.");
+    return;
+  }
+  orbisdesk::GameStorage storage;
+  std::string root = EpicFindRoot(shell, game, false, &storage);
+  const bool stopped = !root.empty();
+  if (!stopped) {
+    bool make_default = false;
+    if (!DefaultInstallStorage(&storage) &&
+        !ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, 0, true, &make_default))
+      return;
+    if (make_default) SaveDefaultStorageId(storage.id);
+    root = EpicRootOn(storage, game.epic_id);
+  }
+  oe::GameDetails details;
+  const bool sized = EpicDetailsFor(shell, game, false, &details) && details.status == oe::GameDetails::Status::kOk &&
+                     !details.installer_only;
+  const auto space = orbisdesk::MeasureFreeSpace(root);
+  const bool short_of_space = space.ok && sized && space.bytes < details.install_bytes;
+  const bool anyway = !space.ok || short_of_space;
+  steam_ui_show(("ADD TO DOWNLOAD QUEUE\n" + game.name +
+                 "\nDOWNLOAD SIZE: " + (sized ? Size(details.download_bytes) : std::string("NOT KNOWN YET")) +
+                 "\nINSTALL SIZE: " + (sized ? Size(details.install_bytes) : std::string("NOT KNOWN YET")) +
+                 "\nFREE ON SELECTED STORAGE: " + (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) +
+                 (short_of_space ? "\n" WARN_LINE "NOT ENOUGH SPACE FOR THE GAME ON THIS DRIVE." : "") +
+                 "\nFOLDER: " + orbisdesk::StorageWindowsPath(root, "") +
+                 (stopped ? "\nTHE STOPPED DOWNLOAD GOES ON THERE, DOWNLOADING ONLY WHAT IS MISSING." : "") +
+                 "\nIT STARTS AFTER " + (DownloadRunning() ? Upper(download->name) : std::string("THE GAMES BEFORE IT")) +
+                 ", WITHOUT ASKING ANYTHING." +
+                 (anyway ? PAGE_FOOTER "X: QUEUE ANYWAY     O: BACK" : PAGE_FOOTER "X: ADD TO QUEUE     O: BACK"))
+                    .c_str(),
+                nullptr);
+  if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) return;
+  if (!QueueInstall(game.app, {storage.id, "", anyway})) {
+    StorageMessage("DOWNLOAD QUEUE\nTHIS GAME IS ALREADY DOWNLOADING OR QUEUED, OR THE QUEUE IS FULL.");
+    return;
+  }
+  note("PWEPIC queue added stopped=%d external=%d sized=%d anyway=%d", stopped, storage.external, sized, anyway);
+  if (!DownloadRunning()) queued_install_auto_start = true;
+  StorageMessage("DOWNLOAD QUEUE\n" + game.name + " ADDED. IT STARTS AFTER THE GAMES BEFORE IT.");
+}
+
+// A queued Epic game's turn (RunQueuedInstall): its stopped download's folder, or the drive it was queued with;
+// nothing is asked. False when it can't start (signed out, the drive gone, installed meanwhile): the queue skips it.
+bool EpicRunQueued(Shell& shell, const Game& game, const std::string& storage_id) {
+  if (!epic_account || DownloadRunning()) return false;
+  // before the folder is made: signed out, the install can't get a token and would leave it, read as a stopped
+  // download. (A sign-in not yet confirmed at start, `offline`, still starts: the installer's token waits for it.)
+  if (epic_account->View().state != oe::AccountState::kSignedIn) {
+    note("PWEPIC queue skipped reason=signed-out");
+    return false;
+  }
+  if (!EpicFindRoot(shell, game, true, nullptr).empty()) {
+    note("PWEPIC queue skipped reason=installed");
+    return false;
+  }
+  orbisdesk::GameStorage storage;
+  std::string root = EpicFindRoot(shell, game, false, &storage);
+  if (root.empty()) {
+    auto drives = orbisdesk::GameStorages();
+    const auto selected = std::find_if(drives.begin(), drives.end(),
+                                       [&](const orbisdesk::GameStorage& drive) { return drive.id == storage_id; });
+    std::string storage_error;
+    if (selected == drives.end() || !orbisdesk::PrepareGameStorage(&*selected, &storage_error)) {
+      note("PWEPIC queue skipped reason=storage-unavailable");
+      return false;
+    }
+    storage = *selected;
+    root = EpicRootOn(storage, game.epic_id);
+  }
+  note("PWEPIC queue start external=%d", storage.external);
+  StartEpicInstall(shell, game, storage, root);
+  return DownloadingApp(game.app);
+}
+
+// The queue's front is an Epic game the library doesn't hold yet because Epic's list is still being read at start:
+// the queue waits for it rather than dropping it. Only while a list is coming: signed in with no saved list and no
+// network, nothing comes this session, and waiting would hold every Steam game queued behind it.
+bool EpicQueueWaiting(std::uint32_t app) {
+  if (!epic_account || !(app & 0x40000000u)) return false;
+  const auto view = epic_account->View();
+  if (view.state == oe::AccountState::kStarting) return true;
+  // read now, or read and not yet taken into the library (TakeEpic, between screens)
+  return view.state == oe::AccountState::kSignedIn && epic_games.empty() && (view.loading || !view.games.empty());
 }
 
 // Install: the default drive when one is set and present, else the picker (the same choice as Steam's games).
@@ -922,15 +1017,22 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
   view.state = info.paused ? bp::kPaused : bp::kNotInstalled;
   view.cross_hint = true;
   const bool blocked = have && details.status == oe::GameDetails::Status::kNotInstallable;
-  if (info.paused) {
+  // another game downloads: this one can join the queue (its questions asked now) instead
+  const bool other_download = DownloadRunning();
+  if (IsInstallQueued(game.app)) {
+    view.status = "QUEUED \xc2\xb7 STARTS AFTER THE ACTIVE DOWNLOAD";
+    add("REMOVE FROM QUEUE");
+  } else if (info.paused) {
     view.status = "STOPPED  \xc2\xb7  GO ON DOWNLOADS ONLY WHAT IS MISSING";
-    add("GO ON");
+    add("GO ON", other_download);
+    if (other_download) add("ADD TO QUEUE");
     add("DELETE DOWNLOAD");
   } else {
     view.status = sized ? "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(details.install_bytes)
                   : blocked ? "CAN'T BE INSTALLED HERE"
                             : "NOT INSTALLED";
-    add("INSTALL", blocked);
+    add("INSTALL", blocked || other_download);
+    if (other_download && !blocked) add("ADD TO QUEUE");
   }
   add("BACK");
   orbisdesk::GameStorage target;
@@ -1102,6 +1204,10 @@ void EpicGameScreen(Shell& shell, const Game& game) {
       } else if (action == "INSTALL") {
         EpicInstall(shell, game);
         if (DownloadingApp(game.app)) return;  // under Downloads now
+      } else if (action == "ADD TO QUEUE") {
+        EpicQueue(shell, game);
+      } else if (action == "REMOVE FROM QUEUE") {
+        RemoveQueuedInstall(game.app);
       } else if (action == "GO ON") {
         EpicResume(shell, game);
         if (DownloadingApp(game.app)) return;
@@ -1156,5 +1262,7 @@ void EpicAccountScreen(Shell&) {}
 void EpicGameScreen(Shell&, const Game&) {}
 void EpicGameInfo(Shell&, const Game&, GameInfo*) {}
 void EpicResume(Shell&, const Game&) {}
+bool EpicRunQueued(Shell&, const Game&, const std::string&) { return false; }
+bool EpicQueueWaiting(std::uint32_t) { return false; }
 
 #endif

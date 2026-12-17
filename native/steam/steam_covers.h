@@ -35,10 +35,13 @@ class Covers {
   void Start(const std::string& dir, std::vector<std::uint32_t> apps, CoverFetch fetch, std::function<void()> changed,
              CoverNote note);
   void Stop();
-  // the UI thread: the cover, or nullptr (not cached, none on Steam, unreadable)
+  // the UI thread: the cover, or nullptr (not cached, none on Steam, unreadable). Valid until EndFrame: a view
+  // asks for all its covers before drawing them, and may ask for more than the cache keeps
   const sd_image* Get(std::uint32_t app);
-  // the UI thread: drops what is kept of `app`, so a cover written or deleted since shows at once
+  // any thread: drops what is kept of `app`, so a cover written or deleted since shows at once (freed at EndFrame)
   void Forget(std::uint32_t app);
+  // the UI thread, once a frame is drawn: frees the covers Get let go of and Forget dropped
+  void EndFrame();
 
   // decodes a JPEG or PNG and box-filters it to kWidth x kHeight 0xAARRGGBB; false when unreadable (exposed for
   // the host test)
@@ -84,6 +87,7 @@ class Covers {
   std::set<std::uint32_t> missing_;  // checked and absent: not looked up again this run
   std::map<std::uint32_t, std::unique_ptr<Entry>> cache_;
   std::list<std::uint32_t> order_;  // most recent first
+  std::vector<std::unique_ptr<Entry>> retired_;  // out of the cache, still drawn this frame: freed by EndFrame
   static constexpr std::size_t kKeep = 40;
 };
 

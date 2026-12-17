@@ -62,3 +62,11 @@ Settings shows seven rows around the selected one, with a scroll bar and MORE ma
 - **Stopped:** an update stopped while staging shows UPDATE STOPPED with GO ON UPDATING (keeps what was downloaded) or DISCARD UPDATE (deletes only the staging folder; the game stays as it was).
 - **DLC:** the page lists the DLC an install takes (the Windows assets the game's catalog item lists, and owned items in its namespace that name the game as their main game), with their sizes. The install record keeps each DLC's id, app, namespace, build and manifest SHA-1. A game installed before DLC were recorded shows UPDATE AVAILABLE once when the account owns DLC; that update downloads only what is missing and fixes the record.
 - Playden's apply leaves a 3-byte `.playden-files-changed` marker in the game folder; OrbisDesk doesn't read it, and UNINSTALL removes it with the folder.
+
+## The download queue
+
+- While another game downloads, an Epic game's INSTALL (or GO ON for a stopped download) is greyed out and **ADD TO QUEUE** is offered. A queued game shows "QUEUED · STARTS AFTER THE ACTIVE DOWNLOAD" and **REMOVE FROM QUEUE**.
+- ADD TO QUEUE asks everything up front: where (a stopped download goes on in its own folder; otherwise the default drive, or the drive picker with "make it the default"), then a page with the download size, install size, free space on that drive, the folder and what it starts after. Cross queues it; the button reads QUEUE ANYWAY, with a warning, when the drive is short of space or can't be measured.
+- **Its turn** (the queue's front when the active download ends, or Cross on it in Downloads) installs into the stopped download's folder or onto the drive it was queued with, asking nothing. A game that can't start is skipped with a line under FINISHED: signed out of Epic, its drive gone, or installed meanwhile.
+- **At start** the queue waits while Epic's list is being read, rather than dropping an Epic game the library doesn't hold yet. When no list can come (signed in, no saved list, no network) it doesn't wait, so Steam games queued behind are not held.
+- An Epic game's id in the queue has bit 30 set (`EpicAppId`), so it can't collide with a Steam app id in the queue's files. A build without Epic queueing drops such an entry.

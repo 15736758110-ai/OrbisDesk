@@ -2,6 +2,7 @@
 // Steam Big Picture's screens from made-up views (no Steam, no console), as PNG snapshots to compare with the
 // approved mockups, and checks that each frame says what it must. tests/test_steam_bigpicture_host.py builds it.
 // Usage: steam_bp_gallery <out-dir> <fonts-dir|-> [width height]
+#include <sys/stat.h>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -88,6 +89,8 @@ static GameView game_installed() {
              {kCircle, "", "BACK"}};
   return g;
 }
+
+static void QuietNote(const char*, ...) {}
 
 int main(int argc, char** argv) {
   if (argc < 3) {
@@ -668,6 +671,32 @@ int main(int argc, char** argv) {
     const bool garbage = !orbisdesk::Covers::Decode(reinterpret_cast<const uint8_t*>("not an image"), 12, &pixels);
     std::cout << (ok && garbage ? "PASS" : "FAIL") << " cover decode/save/load\n";
     if (!ok || !garbage) ++failures;
+
+    // a view asks for more covers than the cache keeps (the home screen: every installed game) and draws them after:
+    // the first ones stay readable until the frame is drawn (EndFrame), also when one is forgotten meanwhile
+    {
+      const std::string dir = out_dir + "/cache";
+      mkdir(dir.c_str(), 0755);
+      for (std::uint32_t app = 1; app <= 50; ++app) orbisdesk::Covers::Save(dir + "/" + std::to_string(app) + ".cov", pixels);
+      orbisdesk::Covers cache;
+      cache.Start(dir, {}, orbisdesk::CoverFetch(), [] {}, QuietNote);
+      cache.Stop();
+      std::vector<const sd_image*> shown;
+      for (std::uint32_t app = 1; app <= 50; ++app) shown.push_back(cache.Get(app));
+      cache.Forget(50);
+      std::uint64_t sum = 0;
+      bool all = true;
+      for (const auto* image : shown) {
+        all = all && image && image->w == 144 && image->h == 216;
+        if (image) sum += image->px[10 * 144 + 10];
+      }
+      cache.EndFrame();
+      const bool again = cache.Get(1) && cache.Get(50);
+      cache.EndFrame();
+      const bool kept = all && again && sum == 50ull * 0xffff0000u;
+      std::cout << (kept ? "PASS" : "FAIL") << " covers asked past the cache stay until the frame is drawn\n";
+      if (!kept) ++failures;
+    }
 
     // a landscape header (2.14:1, red over blue halves left/right) letterboxed into the portrait tile: the
     // image across the full width a little above the middle, a darker fill above and below
