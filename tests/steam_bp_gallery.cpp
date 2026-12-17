@@ -474,15 +474,29 @@ int main(int argc, char** argv) {
     k.hints = {{kCross, "", "TYPE"}, {kSquare, "", "DELETE"}, {kTriangle, "", "SPACE"}, {kNoButton, "OPTIONS", "DONE"},
                {kCircle, "", "CANCEL"}};
     shot("19-nonsteam-keyboard", [&](Painter& p) { DrawKeyboard(p, k); }, {"NAME", "SHIFT", "SPACE", "DELETE", "DONE"});
-    k.shift = true;
+    k.layer = 1;
     k.row = 4;
     k.col = 8;
-    shot("19b-nonsteam-keyboard-shift", [&](Painter& p) { DrawKeyboard(p, k); }, {"Q", "DONE"});
+    shot("19b-nonsteam-keyboard-shift", [&](Painter& p) { DrawKeyboard(p, k); }, {"Q", "DONE", "#+="});
+    // the Steam sign-in's password: the symbols layer, and one * per character
+    k.layer = 2;
+    k.label = "SIGN IN TO STEAM";
+    k.field = "PASSWORD";
+    k.text = "hunter2";
+    k.secret = true;
+    shot("19c-steam-password-keyboard", [&](Painter& p) { DrawKeyboard(p, k); }, {"PASSWORD", "*******", "abc", "$"});
     std::string ch;
-    const bool keys = KeyAt(1, 0, false, &ch) == kKeyChar && ch == "q" && KeyAt(1, 0, true, &ch) == kKeyChar && ch == "Q" &&
-                      KeyAt(3, 8, true, &ch) == kKeyChar && ch == "@" &&
-                      KeyAt(4, 1, false, &ch) == kKeyShift && KeyAt(4, 3, false, &ch) == kKeySpace &&
-                      KeyAt(4, 6, false, &ch) == kKeyDelete && KeyAt(4, 9, false, &ch) == kKeyDone;
+    bool keys = KeyAt(1, 0, 0, &ch) == kKeyChar && ch == "q" && KeyAt(1, 0, 1, &ch) == kKeyChar && ch == "Q" &&
+                KeyAt(3, 8, 1, &ch) == kKeyChar && ch == "@" && KeyAt(0, 0, 2, &ch) == kKeyChar && ch == "$" &&
+                KeyAt(4, 1, 0, &ch) == kKeyShift && KeyAt(4, 3, 0, &ch) == kKeySpace &&
+                KeyAt(4, 6, 0, &ch) == kKeyDelete && KeyAt(4, 9, 0, &ch) == kKeyDone;
+    // every printable ASCII character can be typed (space has its own key)
+    std::string typeable = " ";
+    for (int layer = 0; layer < kKeyLayers; ++layer)
+      for (int r = 0; r < 4; ++r)
+        for (int col = 0; col < kKeyCols; ++col)
+          if (KeyAt(r, col, layer, &ch) == kKeyChar) typeable += ch;
+    for (char c = 0x20; c < 0x7f; ++c) keys = keys && typeable.find(c) != std::string::npos;
     std::cout << (keys ? "PASS" : "FAIL") << " keyboard keys\n";
     if (!keys) ++failures;
 

@@ -976,12 +976,14 @@ void DrawDetails(Painter& p, const DetailsView& view) {
   p.HintBar(view.hints);
 }
 
-KeyKind KeyAt(int row, int col, bool shift, std::string* text) {
+KeyKind KeyAt(int row, int col, int layer, std::string* text) {
   static const char* const kLower[4] = {"1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm-:."};
   static const char* const kUpper[4] = {"!&()+,?/#_", "QWERTYUIOP", "ASDFGHJKL\"", "ZXCVBNM;@."};
+  static const char* const kSymbols[4] = {"$%*=<>[]{}", "|\\^`~!@#&?", "+-_/:;,.'\"", "()+-*/=.,:"};
+  static const char* const* const kLayers[kKeyLayers] = {kLower, kUpper, kSymbols};
   if (row < 0 || row >= kKeyRows || col < 0 || col >= kKeyCols) return kKeyDone;
   if (row < 4) {
-    if (text) *text = std::string(1, (shift ? kUpper : kLower)[row][col]);
+    if (text) *text = std::string(1, kLayers[layer >= 0 && layer < kKeyLayers ? layer : 0][row][col]);
     return kKeyChar;
   }
   return col < 2 ? kKeyShift : col < 5 ? kKeySpace : col < 7 ? kKeyDelete : kKeyDone;
@@ -994,8 +996,14 @@ void DrawKeyboard(Painter& p, const KeyboardView& view) {
   p.Text(580, 252, 18, kDim, view.field);
   sd_round(c, 580, 284, 1030, 72, 10, kBg);
   sd_round_outline(c, 580, 284, 1030, 72, 10, 1.5f, kAccent);
-  // the end of a long text stays in view
-  std::string shown = view.text;
+  // the end of a long text stays in view; a password shows one * per character (UTF-8 lead bytes)
+  std::string shown;
+  if (view.secret) {
+    for (const char ch : view.text)
+      if ((static_cast<unsigned char>(ch) & 0xc0) != 0x80) shown += '*';
+  } else {
+    shown = view.text;
+  }
   while (!shown.empty() && p.Width(28, shown) > 980) {
     std::size_t cut = 1;
     while (cut < shown.size() && (static_cast<unsigned char>(shown[cut]) & 0xc0) == 0x80) ++cut;
@@ -1007,7 +1015,7 @@ void DrawKeyboard(Painter& p, const KeyboardView& view) {
   for (int r = 0; r < kKeyRows; ++r) {
     for (int col = 0; col < kKeyCols; ++col) {
       std::string text;
-      const KeyKind kind = KeyAt(r, col, view.shift, &text);
+      const KeyKind kind = KeyAt(r, col, view.layer, &text);
       int span = 1;
       if (r == 4) {
         // one key over its columns: SHIFT 0-1, SPACE 2-4, DELETE 5-6, DONE 7-9
@@ -1017,11 +1025,12 @@ void DrawKeyboard(Painter& p, const KeyboardView& view) {
           if (col == starts[s]) k = s;
         if (k < 0) continue;
         span = spans[k];
-        text = kind == kKeyShift ? "SHIFT" : kind == kKeySpace ? "SPACE" : kind == kKeyDelete ? "DELETE" : "DONE";
+        // SHIFT names the layer it moves to
+        text = kind == kKeyShift ? (view.layer == 0 ? "SHIFT" : view.layer == 1 ? "#+=" : "abc") : kind == kKeySpace ? "SPACE" : kind == kKeyDelete ? "DELETE" : "DONE";
       }
       const bool on = view.row == r && view.col >= col && view.col < col + span;
       const float x = kx + col * (kw + gap), y = ky + r * (kh + gap), w = span * kw + (span - 1) * gap;
-      const bool lit = kind == kKeyShift && view.shift;
+      const bool lit = kind == kKeyShift && view.layer != 0;
       sd_round(c, x, y, w, kh, 8, on ? kAccent : kRaise);
       if (lit && !on) sd_round_outline(c, x, y, w, kh, 8, 2, kAccent);
       const float size = r == 4 ? 16 : 22;

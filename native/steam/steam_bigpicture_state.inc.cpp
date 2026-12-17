@@ -442,6 +442,8 @@ bool InOrbisDesk() {
 #endif
 }
 bool BigPictureBoot() { return pw_hw_bigpicture_boot && pw_hw_bigpicture_boot(); }
+// Big Picture because startup.ini says so, not because Start's "Steam Big Picture" asked for it
+bool BigPictureStartup() { return pw_hw_bigpicture_boot && pw_hw_bigpicture_boot() == 2; }
 
 std::string FirstLine(const std::string& path) {
   std::string text;
