@@ -30,3 +30,14 @@ Settings muestra siete filas alrededor de la seleccionada, con una barra de desp
 - **Los juegos instalados** aparecen en Installed y en la vista de su unidad, con la letra de unidad. UNINSTALL pregunta antes y borra la carpeta del juego.
 - Cada archivo se verifica (SHA-1 y tamaño) después de escribirse, y uno dañado se vuelve a bajar. Las escrituras cubren bloques enteros de 64 KiB: la unidad de la PS4 pierde la parte de una escritura que empieza dentro de un bloque (`native/epic/playden/SOURCE.md`).
 - En la consola, `stat`/`fstat`/`lstat` en los archivos de Epic de Playden pasan por `sceKernelStat`/`sceKernelFstat` (`native/epic/shim/ps4_stat.h`): el `struct stat` del SDK no es el del kernel.
+
+## Jugar
+
+- **PLAY** en la página de un juego instalado arranca el programa que nombra su registro de instalación (programa, carpeta de trabajo, argumentos) a través de Explorer, y espera a que el juego termine, como Play para un juego de Steam.
+- **Con sesión de Epic:** antes de arrancar, OrbisDesk le pide a Epic un código de intercambio de un solo uso con el token de la cuenta y agrega los argumentos que el launcher de Epic le da a un juego (`-AUTH_LOGIN=unused -AUTH_PASSWORD=<código> -AUTH_TYPE=exchangecode -epicapp=… -epicenv=Prod -EpicPortal -epicusername=… -epicuserid=… -epiclocale=en -epicsandboxid=<namespace> -epicdeploymentid=…`). Epic Online Services arranca solo con el sandbox y el deployment id juntos; el deployment id se pide una vez y queda en el registro de instalación. Por ahora el idioma es siempre `en`.
+- **Token de propiedad:** un juego cuyo ítem de catálogo tiene el atributo `OwnershipToken` (Death Stranding, Hogwarts Legacy) recibe uno, escrito con permisos 0600 en `/data/orbisdesk/epic/launch.ovt` y nombrado con `-epicovt`. Se borra cuando el juego termina. Sin él, el juego no arranca.
+- **Sin conexión con Epic:** un juego que puede correr offline pregunta "Start it without Epic?". Uno que no puede no arranca.
+- **El código de intercambio nunca se registra:** las líneas `PWLAUNCH` de Explorer, la traza de procesos de kernelbase y las líneas `PWSEP`, `PWWOW` y `switch_program` del título lo muestran como `-AUTH_PASSWORD=<hidden>`.
+- El pedido de arranque de Explorer admite 1023 caracteres de línea de comandos. Una más larga (una ruta muy larga con muchos argumentos) se rechaza con un mensaje en lugar de arrancar el juego con el inicio de sesión cortado.
+- La clave del esquema de URL del Epic Games Launcher (`HKCR\com.epicgames.launcher`, en las dos vistas del registro) existe en el prefijo sin manejador: Fallout: New Vegas y otros títulos con EOS se cierran enseguida sin ella. No abre nada.
+- El overlay de Epic dentro del juego no está configurado (`EOS_NotConfigured`): las compras dentro del juego y el overlay social están apagados.

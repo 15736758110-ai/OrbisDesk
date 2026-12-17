@@ -5,7 +5,8 @@
 // Settings > Epic Games account signs in with a device code: a QR code and a short code the player enters at
 // epicgames.com/activate, on a phone or in the console's browser. The account's games then join the library under
 // Library > Epic Games, with their Epic covers. A game's page installs it into its own Epic Games folder on the chosen
-// drive (native/epic/epic_install.h), as a download under Downloads; playing it comes later.
+// drive (native/epic/epic_install.h), as a download under Downloads; once installed, the page plays it with Epic's
+// sign-in arguments (native/epic/epic_launch.h).
 //
 // The account itself (native/epic/epic_account.cpp) works on its own thread; the shell only reads its View() between
 // screens (TakeEpic) and joins its games to the library there, where nothing holds a reference into the list.
@@ -36,6 +37,10 @@ bool EpicListShown() {
   return view.state == oe::AccountState::kSignedIn || !epic_games.empty();
 }
 
+// The ownership token file a game that needs one reads (-epicovt=), beside the Epic account's data. It lives only while
+// the game runs: Play deletes it when the game ends, and OrbisDesk when it starts, in case it went down with the game.
+constexpr char kEpicOwnershipTokenFile[] = "launch.ovt";
+
 void StartEpic(Shell& shell) {
   if (!InOrbisDesk() || epic_account) return;
   oe::Account::Options options;
@@ -44,8 +49,10 @@ void StartEpic(Shell& shell) {
   options.log = [](const std::string& line) { note("%s", line.c_str()); };
   options.changed = [] { steam_ui_poke(); };
   epic_account = new oe::Account(std::move(options));
+  const std::string ovt_file = std::string(EPIC_DIR) + "/" + kEpicOwnershipTokenFile;
+  const bool left = unlink(ovt_file.c_str()) == 0;
   epic_account->Start();
-  note("PWEPIC start");
+  note("PWEPIC start ownership_token_removed=%d", left);
 }
 
 // Epic's games joined to the library (any already there are replaced), by name. Only where nothing holds a reference
@@ -177,8 +184,8 @@ std::string EpicSettingValue() {
 void EpicSettingText(bp::SettingsView* view) {
   view->lead = "Your Epic Games library, next to your Steam games.";
   view->detail = "Sign in with a code: scan it with your phone, or open epicgames.com/activate in the console's "
-                 "browser and enter it. Your Epic games show under Library \xe2\x80\xba Epic Games. Installing and "
-                 "playing them comes in a later version.";
+                 "browser and enter it. Your Epic games show under Library \xe2\x80\xba Epic Games. Install one from its "
+                 "page, then play it from there.";
   view->saved = "The sign-in is kept encrypted on the console in /data/orbisdesk/epic.";
 }
 
@@ -264,8 +271,7 @@ void EpicAccountScreen(Shell& shell) {
         page.text = std::to_string(view.games.size()) + (view.games.size() == 1 ? " game" : " games") +
                     " under Library \xe2\x80\xba Epic Games." +
                     (view.loading ? " Asking Epic for your games..." : "") +
-                    (view.message.empty() ? "" : "\n\n" + view.message) +
-                    "\n\nInstalling and playing Epic games comes in a later version.";
+                    (view.message.empty() ? "" : "\n\n" + view.message);
         page.warn = !view.message.empty();
         page.buttons = {"REFRESH", "SIGN OUT", "BACK"};
         if (focus > 2) focus = 0;
@@ -389,7 +395,7 @@ void StartEpicInstall(Shell& shell, const Game& game, const orbisdesk::GameStora
     d->result.failure = oe::InstallErrorText(outcome.error);
     if (d->result.ok)
       d->page = "INSTALLED\n" + Upper(job.title) + "\nTHE GAME IS ON " + d->drive + " (" + Size(outcome.record.install_bytes) +
-                ").\nPLAYING EPIC GAMES COMES IN A LATER VERSION OF ORBISDESK.";
+                ").\nPLAY IT FROM ITS PAGE.";
     else if (!d->result.canceled)
       d->page = "NOT INSTALLED\n" + Upper(job.title) + "\n" + Upper(d->result.failure);
     d->done = true;
@@ -454,7 +460,120 @@ void EpicDelete(Shell& shell, const Game& game, const std::string& root, bool in
   RefreshGame(shell, game);
 }
 
-// An Epic game's page: install it, follow or stop its download, go on with a stopped one, or uninstall it.
+// Starts the installed game's program (its install record's launch program, folder and arguments) and waits until it
+// ends, as Play does for a Steam game. Epic's sign-in arguments go after the game's own (epic_launch.h): a one-time
+// code asked from Epic now, which the game's Epic Online Services redeem. Without Epic, a game that can run offline may
+// start without them.
+// Writes the token through a temporary file, owner-only, so the game never reads half of it.
+bool WriteOwnershipToken(const std::string& path, const std::string& token) {
+  const std::string temp = path + ".tmp";
+  const int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return false;
+  std::size_t written = 0;
+  while (written < token.size()) {
+    const ssize_t n = write(fd, token.data() + written, token.size() - written);
+    if (n <= 0) break;
+    written += static_cast<std::size_t>(n);
+  }
+  const bool ok = written == token.size() && fsync(fd) == 0;
+  close(fd);
+  if (!ok || rename(temp.c_str(), path.c_str()) != 0) {
+    unlink(temp.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool EpicPlay(Shell& shell, const Game& game) {
+  orbisdesk::GameStorage storage;
+  const std::string root = EpicFindRoot(shell, game, true, &storage);
+  auto record = root.empty() ? std::nullopt : oe::ReadInstallRecord(root);
+  if (!record) {
+    StorageMessage("PLAY\n" + game.name + "\nTHE GAME IS NOT ON A DRIVE THAT IS CONNECTED NOW.");
+    return false;
+  }
+  std::string exe = record->launch_exe;
+  std::replace(exe.begin(), exe.end(), '\\', '/');
+  while (!exe.empty() && exe.front() == '/') exe.erase(0, 1);
+  if (exe.empty() || exe.find("..") != std::string::npos || !orbisdesk::PathExists(root + "/" + exe)) {
+    note("PWEPIC play no_program record_exe=%d", !record->launch_exe.empty());
+    StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S PROGRAM IS MISSING. UNINSTALL IT AND INSTALL IT AGAIN.");
+    return false;
+  }
+  std::string folder = record->launch_working_dir;
+  std::replace(folder.begin(), folder.end(), '\\', '/');
+  while (!folder.empty() && folder.front() == '/') folder.erase(0, 1);
+  if (folder.find("..") != std::string::npos) folder.clear();
+  if (folder.empty()) {
+    const auto slash = exe.rfind('/');
+    folder = slash == std::string::npos ? "" : exe.substr(0, slash);
+  }
+  orbisdesk::LaunchEntry entry;
+  entry.ok = true;
+  entry.image = orbisdesk::StorageWindowsPath(root, exe);
+  entry.directory = orbisdesk::StorageWindowsPath(root, folder);
+  entry.arguments = record->launch_arguments;
+  Splash("SIGNING IN TO EPIC");
+  const std::atomic<bool> no_cancel{false};
+  const std::string ovt_file = std::string(EPIC_DIR) + "/" + kEpicOwnershipTokenFile;
+  unlink(ovt_file.c_str());  // a token a previous start left (OrbisDesk closed while the game ran)
+  oe::LaunchSignIn sign_in = oe::PrepareSignIn(*epic_account, *record, playden::epic::ClientTransport(shell.context.ca),
+                                               orbisdesk::StorageWindowsPath(EPIC_DIR, kEpicOwnershipTokenFile),
+                                               no_cancel, [](const std::string& line) { note("%s", line.c_str()); });
+  const bool signed_in = sign_in.status == oe::LaunchSignIn::Status::kOk;
+  if (signed_in && record->ownership_token && !WriteOwnershipToken(ovt_file, sign_in.ownership_token)) {
+    note("PWEPIC play ownership_token write=0 errno=%d", errno);
+    StorageMessage("PLAY\n" + game.name + "\nORBISDESK COULD NOT SAVE THIS GAME'S EPIC OWNERSHIP TOKEN. TRY AGAIN.");
+    return false;
+  }
+  if (sign_in.ownership_failed || (!signed_in && record->ownership_token)) {
+    StorageMessage("PLAY\n" + game.name + "\n" +
+                   (sign_in.status == oe::LaunchSignIn::Status::kSignedOut
+                        ? std::string("YOU ARE SIGNED OUT OF EPIC GAMES. SIGN IN UNDER SETTINGS \xe2\x80\xba EPIC GAMES ACCOUNT.")
+                        : std::string("EPIC DID NOT GIVE THIS GAME ITS OWNERSHIP TOKEN.")) +
+                   " THIS GAME NEEDS EPIC ONLINE TO START.");
+    note("PWEPIC play canceled sign_in=%s ownership_token=1", oe::LaunchSignInName(sign_in.status));
+    return false;
+  }
+  if (sign_in.learned_deployment) note("PWEPIC play record deployment saved=%d", oe::WriteInstallRecord(root, *record));
+  if (signed_in) {
+    entry.arguments += (entry.arguments.empty() ? "" : " ") + sign_in.arguments;
+  } else {
+    const std::string why = sign_in.status == oe::LaunchSignIn::Status::kSignedOut
+                                ? "You are signed out of Epic Games. Sign in under Settings \xe2\x80\xba Epic Games account."
+                                : "Epic did not answer, so the game can't sign in to Epic.";
+    if (!record->can_run_offline) {
+      StorageMessage("PLAY\n" + game.name + "\n" + Upper(why) + " THIS GAME NEEDS EPIC TO START.");
+      note("PWEPIC play canceled sign_in=%s can_run_offline=0", oe::LaunchSignInName(sign_in.status));
+      return false;
+    }
+    if (!Confirm("EPIC GAMES", game.name, why + " Start it without Epic? A game that uses Epic online may close at once.",
+                 "START", "CANCEL", true, 1)) {
+      note("PWEPIC play canceled sign_in=%s", oe::LaunchSignInName(sign_in.status));
+      return false;
+    }
+  }
+  // Explorer's launch request holds 1023 characters of command line (platform/ps4/pw_shell_open.h): the quoted
+  // program, a space and the arguments. Longer, the game would start with its sign-in arguments cut off.
+  if (entry.image.size() + 3 + entry.arguments.size() > 1000) {
+    playden::platform::ZeroizeSecret(entry.arguments);
+    if (record->ownership_token) unlink(ovt_file.c_str());
+    note("PWEPIC play canceled command_chars=%zu", entry.image.size() + 3 + entry.arguments.size());
+    StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S COMMAND LINE IS TOO LONG FOR ORBISDESK TO START IT.");
+    return false;
+  }
+  note("PWEPIC play start image=%s sign_in=%s deployment=%d can_run_offline=%d ownership_token=%d", entry.image.c_str(),
+       oe::LaunchSignInName(sign_in.status), !record->deployment_id.empty(), record->can_run_offline,
+       record->ownership_token);
+  const auto outcome = LaunchAndWait(shell, game, entry);
+  playden::platform::ZeroizeSecret(entry.arguments);
+  if (record->ownership_token) unlink(ovt_file.c_str());  // the game has read it; it goes as soon as the game ends
+  note("PWEPIC play end started=%d ended=%d seconds=%lld state=%d value=%u", outcome.started, outcome.ended,
+       static_cast<long long>(outcome.seconds), outcome.state, outcome.value);
+  return outcome.ended;
+}
+
+// An Epic game's page: play it, install it, follow or stop its download, go on with a stopped one, or uninstall it.
 void EpicGameScreen(Shell& shell, const Game& game) {
   int focus = 0;
   std::vector<std::string> shown;  // the buttons last drawn: when they change, focus goes back to the first
@@ -472,8 +591,8 @@ void EpicGameScreen(Shell& shell, const Game& game) {
       actions = {"STOP DOWNLOAD", "BACK"};
     } else if (info.installed) {
       page.text = "Installed on " + info.drive_name + (info.bytes ? " (" + Size(info.bytes) + ")" : std::string()) +
-                  ".\n\nPlaying Epic games comes in a later version of OrbisDesk.";
-      actions = {"UNINSTALL", "BACK"};
+                  ".";
+      actions = {"PLAY", "UNINSTALL", "BACK"};
     } else if (info.paused) {
       page.text = "The download was stopped. Go on downloads only what is missing.";
       actions = {"GO ON", "DELETE DOWNLOAD", "BACK"};
@@ -499,7 +618,9 @@ void EpicGameScreen(Shell& shell, const Game& game) {
     else if (button == STEAM_UI_CROSS) {
       const std::string& action = actions[static_cast<std::size_t>(focus)];
       if (action == "BACK") return;
-      if (action == "INSTALL") {
+      if (action == "PLAY") {
+        EpicPlay(shell, game);
+      } else if (action == "INSTALL") {
         EpicInstall(shell, game);
         if (DownloadingApp(game.app)) return;  // under Downloads now
       } else if (action == "GO ON") {

@@ -1221,6 +1221,15 @@ def set_registry_default(text,key,value):
 for scheme in ('http','https'):
     key='Software\\\\Classes\\\\'+scheme+'\\\\shell\\\\open\\\\command'
     system_text=set_registry_default(system_text,key,r'"C:\Program Files\SeaMonkey\seamonkey.exe" -no-remote -profile "C:\users\orbis\AppData\Roaming\Mozilla\SeaMonkey\Profiles\orbis" "%1"')
+# Epic games: Fallout: New Vegas (and other EOS titles) start only when the Epic Games Launcher's URL scheme is
+# registered (Legendary's wiki, Fallout-New-Vegas); without it FalloutNV.exe exits at once with status 0. Only the
+# key must exist: it opens nothing (no shell\open\command), so a game asking the launcher to restart it gets no
+# handler. It carries values, so the console's merge adds it to a system.reg made by an earlier package
+# (native/wine_hardware.c merge_system_reg skips value-less keys).
+for view in ('Software\\\\Classes','Software\\\\Classes\\\\Wow6432Node'):
+    key=view+'\\\\com.epicgames.launcher'
+    if '['+key+']' in system_text or '['+key+' ' in system_text:raise SystemExit('Epic URL scheme key already exists: '+key)
+    system_text+='\n['+key+']\n@="URL:com.epicgames.launcher Protocol"\n"URL Protocol"=""\n'
 # alpha-1: the build PC's name out of the shipped registry (the prefix was made on the host)
 system_text=rename_host(system_text,'system.reg',{'ComputerName':'ORBISDESK','Hostname':'orbisdesk'})
 system_text=orbis_profile(system_text,'system.reg')

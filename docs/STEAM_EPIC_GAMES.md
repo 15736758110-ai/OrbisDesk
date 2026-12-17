@@ -30,3 +30,14 @@ Settings shows seven rows around the selected one, with a scroll bar and MORE ma
 - **Installed games** show under Installed and on their drive's view, with the drive letter. UNINSTALL asks first and deletes the game's folder.
 - Each file is checked (SHA-1 and size) after it is written, and a damaged file is downloaded again. Writes cover whole 64 KiB blocks: the PS4's drive loses the part of a write that starts inside a block (`native/epic/playden/SOURCE.md`).
 - On the console, `stat`/`fstat`/`lstat` in Playden's Epic files go through `sceKernelStat`/`sceKernelFstat` (`native/epic/shim/ps4_stat.h`): the SDK's `struct stat` is not the kernel's.
+
+## Playing
+
+- **PLAY** on an installed game's page starts the program named in its install record (program, working folder, arguments) through Explorer, and waits until the game ends, as Play does for a Steam game.
+- **Signed in to Epic:** before the start, OrbisDesk asks Epic for a one-time exchange code with the account's token and adds the arguments Epic's launcher gives a game (`-AUTH_LOGIN=unused -AUTH_PASSWORD=<code> -AUTH_TYPE=exchangecode -epicapp=… -epicenv=Prod -EpicPortal -epicusername=… -epicuserid=… -epiclocale=en -epicsandboxid=<namespace> -epicdeploymentid=…`). Epic Online Services start only with both the sandbox and the deployment id; the deployment id is asked once and kept in the install record. The locale is always `en` for now.
+- **Ownership token:** a game whose catalog item has the `OwnershipToken` attribute (Death Stranding, Hogwarts Legacy) gets one, written 0600 to `/data/orbisdesk/epic/launch.ovt` and named by `-epicovt`. It is deleted when the game ends. Without it the game is not started.
+- **No Epic connection:** a game that can run offline asks "Start it without Epic?". A game that can't is not started.
+- **The exchange code is never logged:** Explorer's `PWLAUNCH`, kernelbase's process trace and `PWSEP` and `PWWOW` lines, and the title's `switch_program` lines show it as `-AUTH_PASSWORD=<hidden>`.
+- Explorer's launch request holds 1023 characters of command line. A longer one (a very long path with many arguments) is refused with a message instead of starting the game with its sign-in cut off.
+- The Epic Games Launcher's URL scheme key (`HKCR\com.epicgames.launcher`, both registry views) exists in the prefix with no handler: Fallout: New Vegas and other EOS titles exit at once without it. It opens nothing.
+- Epic's in-game overlay is not set up (`EOS_NotConfigured`): in-game purchases and the social overlay are off.

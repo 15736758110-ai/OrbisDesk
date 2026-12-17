@@ -31,6 +31,7 @@ std::string EpicGameRoot(const std::string& usb_mount, const std::string& catalo
 struct InstallRecord {
   std::string catalog_item_id, namespace_id, app_name, title;
   std::string build_version, manifest_sha1;
+  std::string deployment_id;  // Epic's deployment of the game (the manifest's sidecar): -epicdeploymentid at Play
   std::string launch_exe, launch_working_dir, launch_arguments;
   std::string prereq_name, prereq_path, prereq_args;
   std::uint64_t install_bytes = 0;

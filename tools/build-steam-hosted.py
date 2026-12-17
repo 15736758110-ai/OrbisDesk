@@ -139,7 +139,7 @@ compile(cxx,src/'library/store.cpp')
 PS4_STAT=ROOT/'native/epic/shim/ps4_stat.h'
 for name in EPIC_PROTOCOL:compile(cxx,src/'epic'/(name+'.cpp'),name='epic_'+name,extra=('-include',PS4_STAT))
 compile(cxx,ROOT/'native/epic/shim/ps4_stat.cpp',strict=True)
-for name in ('epic_session','epic_library','epic_account','epic_install'):compile(cxx,ROOT/'native/epic'/(name+'.cpp'),strict=True)
+for name in ('epic_session','epic_library','epic_account','epic_install','epic_launch'):compile(cxx,ROOT/'native/epic'/(name+'.cpp'),strict=True)
 compile(cxx,ROOT/'native/steam/orbis/storage_none.cpp')
 compile(cc,QRDIR/'qrcodegen.c')
 compile(cc,ROOT/'native/steam/steam_tls.c',strict=True)

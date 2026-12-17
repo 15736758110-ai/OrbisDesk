@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix='orbisdesk-epic-') as temp:
     work=pathlib.Path(temp)
     playden=patched_playden(work)
     sources=['tests/epic_account_host.cpp','native/epic/epic_account.cpp','native/epic/epic_library.cpp',
-             'native/epic/epic_session.cpp','native/epic/epic_install.cpp','native/steam/steam_session.cpp',
+             'native/epic/epic_session.cpp','native/epic/epic_install.cpp','native/epic/epic_launch.cpp','native/steam/steam_session.cpp',
              *[str(p) for p in sorted((playden/'epic').glob('*.cpp'))],
              str(playden/'steam/backend/json.cpp'),str(playden/'library/store.cpp'),
              str(playden/'steam/backend/http_client.cpp')]

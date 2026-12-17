@@ -124,6 +124,8 @@
 #ifdef EPIC_STORE
 #include "epic_account.h"
 #include "epic_install.h"
+#include "epic_launch.h"
+#include "platform/secret.h"
 #endif
 
 namespace steam = playden::steam;

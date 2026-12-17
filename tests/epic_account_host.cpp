@@ -16,6 +16,7 @@
 
 #include "epic_account.h"
 #include "epic_install.h"
+#include "epic_launch.h"
 #include "epic_library.h"
 #include "epic_session.h"
 #include "epic/http.h"
@@ -44,6 +45,8 @@ struct FakeEpic {
   std::mutex mutex;
   int device_polls = 0;
   int catalog_requests = 0;
+  int ownership_requests = 0;
+  bool refuse_ownership = false;
   int refreshes = 0;
   int kills = 0;
   bool reject_refresh = false;
@@ -97,6 +100,17 @@ struct FakeEpic {
       ++kills;
       return Reply(204, "");
     }
+    if (has("/ecommerceintegration/api/public/platforms/EPIC/identities/")) {  // an ownership token
+      ++ownership_requests;
+      if (refuse_ownership) return Reply(403, "{\"errorCode\":\"errors.com.epicgames.ecommerce.not_owned\"}");
+      const bool right = has(kAccount) && has("/ownershipToken") && request.method == playden::steam::HttpMethod::kPost &&
+                         body == "nsCatalogItemId=8549e5bffe744f67933bf4f8689030c4%3Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+      return right ? Reply(200, "OVT-SECRET-BYTES") : Reply(400, "{}");
+    }
+    if (has("/launcher/api/public/assets/v2/platform/Windows/namespace/"))  // a manifest location, with its sidecar
+      return Reply(200, "{\"elements\":[{\"hash\":\"0123456789abcdef0123456789abcdef01234567\",\"buildVersion\":\"1\","
+                        "\"manifests\":[{\"uri\":\"https://cdn.example/Builds/x/m.manifest\"}],"
+                        "\"sidecar\":{\"config\":\"{\\\"deploymentId\\\":\\\"dep0123\\\"}\"}}]}");
     if (has("/launcher/api/public/assets/Windows"))
       return Reply(200, std::string("[") +
                             "{\"appName\":\"Game1\",\"buildVersion\":\"1\",\"catalogItemId\":\"" + kGame1 +
@@ -294,6 +308,54 @@ C",)"
     account.InvalidateToken(first.generation);  // an older generation changes nothing
     CHECK(account.Token(go).generation == second.generation);
     CHECK(account.Token(stop).status == oe::WorkToken::Status::kCanceled);
+
+    // Play's sign-in arguments: a fresh exchange code, the account and the game, as Epic's launcher gives them
+    {
+      oe::InstallRecord record;
+      record.app_name = "1fb35ad93dd64570a1a8b08525ea83de";
+      record.namespace_id = "8549e5bffe744f67933bf4f8689030c4";
+      record.catalog_item_id = kGame1;
+      std::vector<std::string> lines;
+      const auto transport = [&fake](const HttpRequest& request, const std::atomic<bool>& cancel) {
+        return fake(request, cancel);
+      };
+      auto sign_in = oe::PrepareSignIn(account, record, transport, "", go, [&](const std::string& line) { lines.push_back(line); });
+      CHECK(sign_in.status == oe::LaunchSignIn::Status::kOk);
+      CHECK(sign_in.arguments == "-AUTH_LOGIN=unused -AUTH_PASSWORD=EXCHANGE-SECRET -AUTH_TYPE=exchangecode "
+                                 "-epicapp=1fb35ad93dd64570a1a8b08525ea83de -epicenv=Prod -EpicPortal "
+                                 "-epicusername=\"Player One\" -epicuserid=" + std::string(kAccount) +
+                                 " -epiclocale=en -epicsandboxid=8549e5bffe744f67933bf4f8689030c4"
+                                 " -epicdeploymentid=dep0123");
+      CHECK(sign_in.learned_deployment && record.deployment_id == "dep0123");
+      CHECK(sign_in.ownership_token.empty() && fake.ownership_requests == 0);  // this game needs none
+      // a game whose manifest asks for an ownership token gets one, named by -epicovt
+      record.ownership_token = true;
+      auto owned = oe::PrepareSignIn(account, record, transport, "Z:\\orbisdesk\\epic\\launch.ovt", go,
+                                     [&](const std::string& line) { lines.push_back(line); });
+      CHECK(owned.status == oe::LaunchSignIn::Status::kOk && owned.ownership_token == "OVT-SECRET-BYTES");
+      CHECK(owned.arguments.find(" -epicovt=Z:\\orbisdesk\\epic\\launch.ovt") != std::string::npos);
+      for (const auto& line : lines) CHECK(line.find("OVT-SECRET") == std::string::npos);
+      // Epic refusing it: no start, whatever the game's offline flag says
+      fake.refuse_ownership = true;
+      auto refused = oe::PrepareSignIn(account, record, transport, "Z:\\x.ovt", go, nullptr);
+      CHECK(refused.ownership_failed && refused.status == oe::LaunchSignIn::Status::kRejected &&
+            refused.arguments.empty() && refused.ownership_token.empty());
+      fake.refuse_ownership = false;
+      record.ownership_token = false;
+      // a record that has its deployment id isn't asked again, and keeps it through a save
+      CHECK(!oe::PrepareSignIn(account, record, transport, "", go, nullptr).learned_deployment);
+      const auto again = oe::DecodeInstallRecord(oe::EncodeInstallRecord(record));
+      CHECK(again && again->deployment_id == "dep0123");
+      for (const auto& line : lines) CHECK(line.find("EXCHANGE-SECRET") == std::string::npos);  // never logged
+      CHECK(oe::PrepareSignIn(account, record, transport, "", stop, nullptr).status == oe::LaunchSignIn::Status::kCanceled);
+      oe::InstallRecord empty;
+      CHECK(oe::PrepareSignIn(account, empty, transport, "", go, nullptr).status == oe::LaunchSignIn::Status::kRejected);
+      CHECK(oe::WindowsArgument("plain") == "plain");
+      CHECK(oe::WindowsArgument("") == "\"\"");
+      CHECK(oe::WindowsArgument("a b") == "\"a b\"");
+      CHECK(oe::WindowsArgument("say \"hi\"") == "\"say \\\"hi\\\"\"");
+      CHECK(oe::WindowsArgument("dir\\ x\\") == "\"dir\\ x\\\\\"");
+    }
 
     // an install Epic has no build for stops with an error and leaves no install record; one that can never go on
     // removes the folder it made (a folder without a record reads as a stopped download)

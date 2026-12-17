@@ -146,6 +146,32 @@ static inline BOOL ps4_pw_traced( void )
     }
     return traced;
 }
+
+/* An Epic game's one-time sign-in code (-AUTH_PASSWORD=<code>, native/epic/epic_launch.h) as <hidden> in a
+ * copy of a command line, for a log line; the same as pw_log_command (platform/ps4/pw_shell_open.h) */
+static inline const WCHAR *ps4_log_cmdline( const WCHAR *cmd, WCHAR *out, SIZE_T size )
+{
+    static const WCHAR secret[] = L"-AUTH_PASSWORD=", hidden[] = L"<hidden>";
+    SIZE_T n = 0, k;
+    const WCHAR *at = cmd;
+
+    if (!cmd || !out || size < 2) return cmd;
+    while (*at && n + 1 < size)
+    {
+        for (k = 0; secret[k] && at[k] == secret[k]; ++k);
+        if (!secret[k])
+        {
+            for (k = 0; secret[k] && n + 1 < size; ++k) out[n++] = secret[k];
+            for (k = 0; hidden[k] && n + 1 < size; ++k) out[n++] = hidden[k];
+            at += ARRAY_SIZE(secret) - 1;
+            while (*at && *at != ' ' && *at != '\\t' && *at != '"') ++at;
+            continue;
+        }
+        out[n++] = *at++;
+    }
+    out[n] = 0;
+    return out;
+}
 '''
 (overlay/'kernelbase').mkdir(parents=True,exist_ok=True);(overlay/'kernelbase/ps4_guest.h').write_text(GUEST_H)
 for header in ('pw_execution_mode.h','pw_execution_policy.h'):
@@ -565,6 +591,11 @@ revise('kernelbase','thread','''    if (actctx)
         }
     }''','Threads inherit the guest.')
 revise('kernelbase','process','#include "kernelbase.h"','#include "kernelbase.h"\n#include "ps4_guest.h"','Guest state.')
+revise('kernelbase','process','''    TRACE( "app %s cmdline %s\\n", debugstr_w(app_name), debugstr_w(cmd_line) );''','''    if (TRACE_ON(process))
+    {
+        WCHAR shown[1100];  /* An Epic game's sign-in code isn't traced (ps4_log_cmdline) */
+        TRACE( "app %s cmdline %s\\n", debugstr_w(app_name), debugstr_w(ps4_log_cmdline( cmd_line, shown, ARRAY_SIZE(shown) )) );
+    }''',"An Epic game's one-time sign-in code is not traced with its command line.")
 revise('kernelbase','process','''LPSTR WINAPI GetCommandLineA(void)
 {
     return command_lineA;''','''LPSTR WINAPI GetCommandLineA(void)
@@ -1404,8 +1435,11 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
         }
         WriteFile( file, text, n, &wrote, NULL );
         CloseHandle( file );
-        ERR( "PWSEP separate_request image=%s token=%lu cmdline=%s dir=%s\\n", debugstr_w(app_name), token,
-             debugstr_w(tidy_cmdline), debugstr_w(dir) );
+        {
+            WCHAR shown[1100];
+            ERR( "PWSEP separate_request image=%s token=%lu cmdline=%s dir=%s\\n", debugstr_w(app_name), token,
+                 debugstr_w(ps4_log_cmdline( tidy_cmdline, shown, ARRAY_SIZE(shown) )), debugstr_w(dir) );
+        }
 
         /* the new process reports "pid tid" in started-<token> once it has joined this server */
         lstrcpyW( started, L"Z:\\\\orbisdesk\\\\process-p014\\\\started-" );
@@ -1551,8 +1585,11 @@ revise('kernelbase','process','''    info->hThread = info->hProcess = 0;
             cur_dir = ps4_dir;
         }
         ps4_base_taken = TRUE;
-        ERR( "PWWOW guest32 base_taken relaunch image=%s cmd=%s dir=%s\\n", debugstr_w(app_name),
-             debugstr_w(tidy_cmdline), debugstr_w(cur_dir) );
+        {
+            WCHAR shown[1100];  /* An Epic game's sign-in code isn't logged (ps4_log_cmdline) */
+            ERR( "PWWOW guest32 base_taken relaunch image=%s cmd=%s dir=%s\\n", debugstr_w(app_name),
+                 debugstr_w(ps4_log_cmdline( tidy_cmdline, shown, ARRAY_SIZE(shown) )), debugstr_w(cur_dir) );
+        }
         SetLastError( saved );
         /* PoP D.7 (hardware 2026-11-13: Vampire - Bloodlines' vampire.exe, the game itself, starts a "CleanUp
          * Application" from %TEMP% at its own base 0x400000; D.6 moved the game to a separate process, where Direct3D
