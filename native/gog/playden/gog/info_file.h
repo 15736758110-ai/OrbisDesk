@@ -46,9 +46,10 @@ struct Info {
 std::optional<Info> ParseInfo(std::string_view text);
 
 // The launch options, the default first:
-// - the first FileTask with isPrimary, else the first FileTask (never a URLTask);
-// - when that default is a `launcher`, the hidden `game` FileTasks right after it: which one plays better under Wine
-//   is not settled, so the game stays one choice away;
+// - the first FileTask with isPrimary, else the first FileTask (never a URLTask), except that a `launcher` there gives
+//   way to the game it starts: its first hidden `game` FileTask, else its first `game` FileTask, with the launcher
+//   second (OrbisDesk: a launcher can't start its 32-bit game beside it, nor run alone without the GPU and sound);
+// - when that primary task is a `launcher`, its hidden `game` FileTasks after it;
 // - then every other FileTask that is neither hidden nor a `document`, in file order.
 // A task whose path or working folder NormalizePath refuses, or whose arguments hold a control character or are over
 // kMaxLaunchArgumentBytes, is left out before the default is chosen. The path keeps its case (the runtime finds the

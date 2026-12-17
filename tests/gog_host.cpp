@@ -7,6 +7,7 @@
 #include "gog/gog_cdn_stub.h"
 #include "gog/gog_synthetic_game.h"
 #include "gog/gog_stub_transport.h"
+#include "gog/info_file.h"
 
 #include "gog_account.h"
 #include "gog_details.h"
@@ -225,7 +226,15 @@ void Gen2Installs() {
   CHECK(!og::IsPartialInstall(root.string()));
   const auto record = og::ReadInstallRecord(root.string());
   CHECK(record && record->product_id == kBase && record->generation == 2 && record->language == "en-US");
-  CHECK(record->launch_exe == "SyntheticLauncher.exe");
+  CHECK(record->launch_exe == "syntheticHR.exe");
+  {
+    // an install recorded with the launcher (before 07.08) plays the game: Play takes the task from the info again
+    auto older = *record;
+    older.launch_exe = "SyntheticLauncher.exe";
+    CHECK(og::WithInfoLaunch(root.string(), older).launch_exe == "syntheticHR.exe");
+    older.product_id = 0;
+    CHECK(og::WithInfoLaunch(root.string(), older).launch_exe == "SyntheticLauncher.exe");
+  }
   CHECK(record->registry_values == 2);  // one HKLM value (written to both views) and one HKCU
   const std::string seed = Text(root / "registry.seed");
   CHECK(seed.find("[HKLM32\\Software\\GOG.com\\Games\\1900000001]") != std::string::npos);
@@ -291,7 +300,7 @@ void Gen1Installs() {
   CHECK(outcome.error == og::InstallOutcome::Error::kNone);
   CHECK(Text(root / "bin/Game.exe") == kExe && Text(root / "data/level.dat") == kData && Text(root / "data/big.pak") == kBig);
   const auto record = og::ReadInstallRecord(root.string());
-  CHECK(record && record->generation == 1 && record->launch_exe == "SyntheticLauncher.exe");
+  CHECK(record && record->generation == 1 && record->launch_exe == "syntheticHR.exe");
   world.NoSecretsLogged();
 }
 
@@ -317,12 +326,33 @@ void RecordsRoundTrip() {
   CHECK(!og::DecodeInstallRecord("odgog-install 2\n"));
 }
 
+// A launcher primary task gives way to the game (Fallout 3 GOTY's info: launcher, then one visible game, a tool)
+void LauncherGivesWay() {
+  const auto info = playden::gog::ParseInfo(R"({"gameId":"1454315831","playTasks":[
+ {"category":"launcher","isPrimary":true,"name":"Fallout 3","path":"FalloutLauncher.exe","type":"FileTask"},
+ {"category":"game","name":"Fallout 3","path":"Fallout3.exe","type":"FileTask"},
+ {"category":"tool","name":"G.E.C.K.","path":"Geck.exe","type":"FileTask"},
+ {"category":"document","name":"Support","link":"https://example.invalid","type":"URLTask"}]})");
+  CHECK(info);
+  const auto launches = playden::gog::LaunchesFromInfo(*info);
+  CHECK(launches.size() == 3 && launches[0].executable == "Fallout3.exe" &&
+        launches[1].executable == "FalloutLauncher.exe" && launches[2].executable == "Geck.exe");
+  // a primary game stays first
+  const auto plain = playden::gog::ParseInfo(R"({"playTasks":[
+ {"category":"game","isPrimary":true,"name":"G","path":"game.exe","type":"FileTask"},
+ {"category":"launcher","name":"L","path":"launcher.exe","type":"FileTask"}]})");
+  CHECK(plain);
+  const auto order = playden::gog::LaunchesFromInfo(*plain);
+  CHECK(order.size() == 2 && order[0].executable == "game.exe" && order[1].executable == "launcher.exe");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   CHECK(argc == 3);
   g_fixtures = argv[1];
   g_scratch = argv[2];
+  LauncherGivesWay();
   RecordsRoundTrip();
   Gen2Installs();
   Gen2Resumes();

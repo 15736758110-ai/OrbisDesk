@@ -59,6 +59,10 @@ struct InstallRecord {
 std::string EncodeInstallRecord(const InstallRecord& record);
 std::optional<InstallRecord> DecodeInstallRecord(const std::string& text);
 std::optional<InstallRecord> ReadInstallRecord(const std::string& root);
+// The record with its play task taken again from the game's goggame-<product>.info, as an install takes it, so a
+// game installed before a change of LaunchesFromInfo's choice plays as a new install would. The record's own task
+// when the file is missing or names none.
+InstallRecord WithInfoLaunch(const std::string& root, InstallRecord record);
 bool WriteInstallRecord(const std::string& root, const InstallRecord& record);
 
 struct InstallJob {

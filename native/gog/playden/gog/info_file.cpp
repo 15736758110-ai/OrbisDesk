@@ -125,6 +125,17 @@ std::vector<stores::LaunchOption> LaunchesFromInfo(const Info& info) {
     taken[index] = true;
     launches.push_back(usable[index].option);
   };
+  // A `launcher` default gives way to the game it starts (Fallout 3 GOTY, 07.06 run-0622): in the shared 32-bit
+  // world the launcher holds the base address its game needs, and a launcher started on its own has no GPU or sound
+  // device ("No sound device detected"). The hidden game the launcher starts comes first, else the first game.
+  if (usable[primary].task->category == "launcher") {
+    std::size_t game = usable.size();
+    for (std::size_t index = 0; index < usable.size() && game == usable.size(); ++index)
+      if (usable[index].task->hidden && usable[index].task->category == "game") game = index;
+    for (std::size_t index = 0; index < usable.size() && game == usable.size(); ++index)
+      if (usable[index].task->category == "game") game = index;
+    if (game < usable.size()) take(game);
+  }
   take(primary);
   if (usable[primary].task->category == "launcher")
     for (std::size_t index = 0; index < usable.size(); ++index)
