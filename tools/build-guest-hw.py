@@ -1156,7 +1156,17 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
             ERR( "PWGUEST clash app=%s name=%s loaded=%s\\n", debugstr_w(app_name), debugstr_w(clash), debugstr_w(loaded) );
             swprintf( text, ARRAY_SIZE(text), L"Este programa no puede abrirse ahora: usa su propia %s y ya hay otra cargada "
                       L"(%s).\\n\\nReiniciá OrbisDesk y abrilo antes que el otro programa.", clash, loaded );
+#ifdef _WIN64
             if (box) box( NULL, text, slash ? slash + 1 : app_name, 0x30 /* MB_ICONWARNING */ );
+#else
+            /* 07.02 (Sonic Mania from Epic, run-0590): in the 32-bit world this box stopped the start, and explorer's
+             * ps4_world_launch waited its 120 s for it (the desktop did not answer; from Big Picture nobody sees the
+             * box) before the run-alone relaunch. The start fails at once instead: explorer reads the error and
+             * relaunches the program on its own, the only way it opens (the world itself loads syswow64's DLLs) */
+            (void)box;
+            ERR( "PWGUEST clash_relaunch app=%s: the 32-bit world fails the start, explorer runs it alone\\n",
+                 debugstr_w(app_name) );
+#endif
             if (allocated) FreeConsole();
             SetLastError( ERROR_DLL_INIT_FAILED );
             return FALSE;
