@@ -55,7 +55,7 @@
 #include <mbedtls/x509_crt.h>
 #include <mbedtls/sha256.h>
 
-#include "hw_install_key.h"  // issue 386: steam_layouts.inc.cpp names an install of a shared launcher
+#include "../hw_install_key.h"  // issue 386: steam_layouts.inc.cpp names an install of a shared launcher
 #include "steam/backend/app_info.h"
 #include "steam/backend/auth_client.h"
 #include "steam/backend/cloud_sync.h"
