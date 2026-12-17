@@ -17,6 +17,8 @@
 #include "epic/client_config.h"
 #include "epic/installer.h"
 #include "epic/plan_file.h"
+#include "installs/install_record.h"
+#include "stores/epic_update.h"
 #include "platform/secret.h"
 
 namespace orbisdesk::epic {
@@ -139,6 +141,11 @@ std::string EncodeInstallRecord(const InstallRecord& r) {
   line("can_run_offline", r.can_run_offline ? "1" : "0");
   line("ownership_token", r.ownership_token ? "1" : "0");
   line("installed_at", std::to_string(r.installed_at));
+  // dlc=<catalog item> <app name> <namespace> <manifest sha1> <build version> (the build last: it may hold spaces)
+  for (const auto& d : r.dlc)
+    line("dlc", d.catalog_item_id + " " + d.app_name + " " + d.namespace_id + " " + d.manifest_sha1 + " " +
+                    d.build_version);
+  for (const auto& id : r.excluded_dlc) line("excluded_dlc", id);
   return out;
 }
 
@@ -174,13 +181,36 @@ std::optional<InstallRecord> DecodeInstallRecord(const std::string& text) {
     else if (key == "can_run_offline") r.can_run_offline = value == "1";
     else if (key == "ownership_token") r.ownership_token = value == "1";
     else if (key == "installed_at" && ParseUnsigned(value, &number)) r.installed_at = static_cast<std::int64_t>(number);
+    else if (key == "excluded_dlc" && value.size() == 32) r.excluded_dlc.push_back(value);
+    else if (key == "dlc") {
+      InstallRecord::Dlc d;
+      std::string* fields[] = {&d.catalog_item_id, &d.app_name, &d.namespace_id, &d.manifest_sha1};
+      std::size_t from = 0;
+      bool whole = true;
+      for (auto* field : fields) {
+        const auto space = value.find(' ', from);
+        if (space == std::string::npos) {
+          whole = false;
+          break;
+        }
+        *field = value.substr(from, space - from);
+        from = space + 1;
+      }
+      d.build_version = whole ? value.substr(from) : std::string();
+      if (!whole || d.catalog_item_id.size() != 32 || d.manifest_sha1.size() != 40) return std::nullopt;
+      r.dlc.push_back(std::move(d));
+    }
   }
   if (r.catalog_item_id.size() != 32) return std::nullopt;
   return r;
 }
 
 std::optional<InstallRecord> ReadInstallRecord(const std::string& root) {
-  FILE* file = fopen((root + "/" + kInstallRecordName).c_str(), "rb");
+  return ReadInstallRecordFile(root + "/" + kInstallRecordName);
+}
+
+std::optional<InstallRecord> ReadInstallRecordFile(const std::string& path) {
+  FILE* file = fopen(path.c_str(), "rb");
   if (!file) return std::nullopt;
   std::string text;
   char buffer[4096];
@@ -191,7 +221,11 @@ std::optional<InstallRecord> ReadInstallRecord(const std::string& root) {
 }
 
 bool WriteInstallRecord(const std::string& root, const InstallRecord& record) {
-  const std::string path = root + "/" + kInstallRecordName, temp = path + ".new";
+  return WriteInstallRecordFile(root + "/" + kInstallRecordName, record);
+}
+
+bool WriteInstallRecordFile(const std::string& path, const InstallRecord& record) {
+  const std::string temp = path + ".new";
   const std::string text = EncodeInstallRecord(record);
   const int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
   if (fd < 0) return false;
@@ -253,25 +287,20 @@ std::string InstallErrorText(Error error) {
   return "";
 }
 
-InstallOutcome RunInstall(Account& account, const InstallJob& job, const InstallHooks& hooks,
-                          const std::atomic<bool>& cancel, const InstallProgressFn& progress) {
-  const auto log = [&](const std::string& line) {
-    if (hooks.log) hooks.log("PWEPIC " + line);
-  };
-  InstallOutcome result;
-  if (!MakeDirs(job.root)) {
-    log("install mkdir failed errno=" + std::to_string(errno));
-    result.error = Error::kStorage;
-    return result;
-  }
+namespace {
 
-  // the installer asks for tokens from its planner and its workers; the account id comes with each token
+// The installer's hooks over `account`: tokens for its planner and workers (the account id comes with each token).
+struct InstallerSetup {
   std::mutex account_mutex;
   std::string account_id;
+};
+
+pe::EpicInstaller::Hooks InstallerHooks(Account& account, const InstallHooks& hooks, InstallerSetup* setup,
+                                        const std::function<void(const std::string&)>& log) {
   pe::EpicInstaller::Hooks installer_hooks;
   installer_hooks.make_transport = hooks.make_transport;
   installer_hooks.config = [] { return pe::ClientConfig::Default(); };
-  installer_hooks.token = [&](const std::atomic<bool>& stop) {
+  installer_hooks.token = [&account, setup](const std::atomic<bool>& stop) {
     WorkToken work = account.Token(stop);
     pe::AccessToken token;
     switch (work.status) {
@@ -283,21 +312,92 @@ InstallOutcome RunInstall(Account& account, const InstallJob& job, const Install
     token.token = work.token;
     token.generation = work.generation;
     if (!work.account_id.empty()) {
-      std::lock_guard<std::mutex> lock(account_mutex);
-      account_id = work.account_id;
+      std::lock_guard<std::mutex> lock(setup->account_mutex);
+      setup->account_id = work.account_id;
     }
     return token;
   };
-  installer_hooks.account_id = [&] {
-    std::lock_guard<std::mutex> lock(account_mutex);
-    return account_id;
+  installer_hooks.account_id = [setup] {
+    std::lock_guard<std::mutex> lock(setup->account_mutex);
+    return setup->account_id;
   };
-  installer_hooks.invalidate = [&](std::uint64_t generation, std::string_view) { account.InvalidateToken(generation); };
+  installer_hooks.invalidate = [&account](std::uint64_t generation, std::string_view) {
+    account.InvalidateToken(generation);
+  };
   installer_hooks.free_bytes = hooks.free_bytes;
-  installer_hooks.log = [&](const std::string& line) { log(line); };
+  installer_hooks.log = log;
   installer_hooks.heap_bytes = [] { return std::optional<std::size_t>(); };
   installer_hooks.parallel = hooks.parallel;
+  return installer_hooks;
+}
 
+// The record of the build `outcome` installed (or staged).
+InstallRecord RecordFrom(const pe::EpicInstaller::Outcome& outcome, const std::string& catalog_item_id,
+                         const std::string& title, const InstallHooks& hooks) {
+  InstallRecord record;
+  record.catalog_item_id = outcome.catalog_item_id.empty() ? catalog_item_id : outcome.catalog_item_id;
+  record.namespace_id = outcome.namespace_id;
+  record.app_name = outcome.app_name;
+  record.title = title;
+  record.build_version = outcome.build_version;
+  record.manifest_sha1 = outcome.manifest_sha1;
+  record.deployment_id = outcome.deployment_id;
+  record.launch_exe = outcome.launch_exe;
+  record.launch_working_dir = outcome.launch_working_dir;
+  record.launch_arguments = outcome.launch_arguments;
+  record.prereq_name = outcome.prereq_name;
+  record.prereq_path = outcome.prereq_path;
+  record.prereq_args = outcome.prereq_args;
+  record.install_bytes = outcome.install_bytes;
+  record.files = outcome.files;
+  record.can_run_offline = outcome.can_run_offline;
+  record.ownership_token = outcome.ownership_token;
+  record.installed_at = hooks.unix_seconds ? hooks.unix_seconds() : static_cast<std::int64_t>(time(nullptr));
+  for (const auto& source : outcome.dlc)
+    record.dlc.push_back({source.catalog_item_id, source.app_name, source.namespace_id, source.build_version,
+                          source.manifest_sha1});
+  return record;
+}
+
+bool IsFolder(const std::string& path) {
+  struct stat st;
+  return lstat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+// Writes `text` to `path` through a temporary file, synced.
+bool WriteSyncedFile(const std::string& path, const std::string& text) {
+  const std::string temp = path + ".new";
+  const int fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  if (fd < 0) return false;
+  std::size_t written = 0;
+  while (written < text.size()) {
+    const ssize_t n = write(fd, text.data() + written, text.size() - written);
+    if (n <= 0) break;
+    written += static_cast<std::size_t>(n);
+  }
+  const bool ok = written == text.size() && fsync(fd) == 0;
+  close(fd);
+  if (!ok || rename(temp.c_str(), path.c_str()) != 0) {
+    unlink(temp.c_str());
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+InstallOutcome RunInstall(Account& account, const InstallJob& job, const InstallHooks& hooks,
+                          const std::atomic<bool>& cancel, const InstallProgressFn& progress) {
+  const auto log = [&](const std::string& line) {
+    if (hooks.log) hooks.log("PWEPIC " + line);
+  };
+  InstallOutcome result;
+  if (!MakeDirs(job.root)) {
+    log("install mkdir failed errno=" + std::to_string(errno));
+    result.error = Error::kStorage;
+    return result;
+  }
+  InstallerSetup setup;
   pe::EpicInstaller::Target target;
   target.catalog_item_id = job.catalog_item_id;
   target.root = job.root;
@@ -305,7 +405,7 @@ InstallOutcome RunInstall(Account& account, const InstallJob& job, const Install
 
   log("install start parallel=" + std::to_string(hooks.parallel) + " language=" +
       (job.language.empty() ? std::string("all") : job.language));
-  pe::EpicInstaller installer(std::move(installer_hooks));
+  pe::EpicInstaller installer(InstallerHooks(account, hooks, &setup, log));
   const auto outcome = installer.Run(target, cancel, [&](const pe::EpicInstaller::Progress& now) {
     if (progress) progress(now.done, now.total);
   });
@@ -332,30 +432,179 @@ InstallOutcome RunInstall(Account& account, const InstallJob& job, const Install
   }
 
   InstallRecord& record = result.record;
-  record.catalog_item_id = outcome.catalog_item_id.empty() ? job.catalog_item_id : outcome.catalog_item_id;
-  record.namespace_id = outcome.namespace_id;
-  record.app_name = outcome.app_name;
-  record.title = job.title;
-  record.build_version = outcome.build_version;
-  record.manifest_sha1 = outcome.manifest_sha1;
-  record.deployment_id = outcome.deployment_id;
-  record.launch_exe = outcome.launch_exe;
-  record.launch_working_dir = outcome.launch_working_dir;
-  record.launch_arguments = outcome.launch_arguments;
-  record.prereq_name = outcome.prereq_name;
-  record.prereq_path = outcome.prereq_path;
-  record.prereq_args = outcome.prereq_args;
-  record.install_bytes = outcome.install_bytes;
-  record.files = outcome.files;
-  record.can_run_offline = outcome.can_run_offline;
-  record.ownership_token = outcome.ownership_token;
-  record.installed_at = hooks.unix_seconds ? hooks.unix_seconds() : static_cast<std::int64_t>(time(nullptr));
+  record = RecordFrom(outcome, job.catalog_item_id, job.title, hooks);
   result.record_saved = WriteInstallRecord(job.root, record);
   log(std::string("install record=") + (result.record_saved ? "saved" : "failed") + " exe=" +
       (record.launch_exe.empty() ? "none" : "set") + " offline=" + (record.can_run_offline ? "1" : "0") +
-      " ownership_token=" + (record.ownership_token ? "1" : "0"));
+      " ownership_token=" + (record.ownership_token ? "1" : "0") + " dlc=" + std::to_string(record.dlc.size()));
   if (!result.record_saved) result.error = Error::kStorage;
   return result;
 }
 
+// ---- updates (stage 4), after Playden's EpicInstallRunner::RunUpdate (playden-ps5 src/stores/epic_install.cpp) ----
+
+const char* UpdateStepName(UpdateStep step) {
+  switch (step) {
+    case UpdateStep::kNone: return "none";
+    case UpdateStep::kStaging: return "staging";
+    case UpdateStep::kApplying: return "applying";
+  }
+  return "?";
+}
+
+UpdateStep PendingUpdate(const std::string& root) {
+  if (!IsFolder(root + "/" + playden::installs::kUpdateDirName)) return UpdateStep::kNone;
+  const auto state = playden::installs::ReadUpdateState(root);
+  return state && state->phase != playden::installs::UpdatePhase::kStaging ? UpdateStep::kApplying
+                                                                          : UpdateStep::kStaging;
+}
+
+bool DiscardUpdate(const std::string& root, std::string* failure) {
+  return playden::stores::DiscardEpicUpdate(root, failure);
+}
+
+UpdateOutcome RunUpdate(Account& account, const std::string& root, const std::string& title,
+                        const InstallHooks& hooks, const std::atomic<bool>& cancel,
+                        const InstallProgressFn& progress, const std::function<bool()>& may_apply) {
+  namespace pi = playden::installs;
+  namespace ps = playden::stores;
+  const auto log = [&](const std::string& line) {
+    if (hooks.log) hooks.log("PWEPIC update " + line);
+  };
+  UpdateOutcome result;
+  const auto apply = [&]() {
+    const auto applied = ps::ApplyEpicUpdate(root, cancel);
+    result.replaced = applied.replaced;
+    result.deleted = applied.deleted;
+    result.error = MapError(applied.error);
+    log(std::string("step=apply result=") + InstallErrorName(result.error) + " replaced=" +
+        std::to_string(applied.replaced) + " deleted=" + std::to_string(applied.deleted) +
+        " skipped=" + std::to_string(applied.skipped));
+    if (result.error == Error::kNone) {
+      if (auto now = ReadInstallRecord(root)) result.record = std::move(*now);
+      log("step=finish result=ok bytes=" + std::to_string(result.record.install_bytes) +
+          " dlc=" + std::to_string(result.record.dlc.size()));
+    }
+    return result;
+  };
+  // The game's folder is gone (its drive unplugged): nothing is made where it was.
+  if (!IsFolder(root)) {
+    log("step=plan result=no_folder");
+    result.error = Error::kStorage;
+    return result;
+  }
+  // (a) Putting its files in place already: it finishes without a session or the network, once the game is closed.
+  if (PendingUpdate(root) == UpdateStep::kApplying) {
+    if (may_apply && !may_apply()) {
+      result.waiting_for_game = true;
+      result.error = Error::kCanceled;
+      return result;
+    }
+    return apply();
+  }
+  // (b) Staging: the installed build's record, then the changed files beside the game.
+  const auto installed = ReadInstallRecord(root);
+  if (!installed) {
+    log("step=plan result=no_record");
+    result.error = Error::kProtocol;
+    return result;
+  }
+  const std::string work = root + "/" + pi::kUpdateDirName;
+  const std::string state_path = work + "/" + pi::kUpdateStateName;
+  const std::string record_path = work + "/" + ps::kEpicUpdateRecordName;
+  pi::UpdateState staging_state;
+  staging_state.phase = pi::UpdatePhase::kStaging;
+  if (ps::EpicUpdateStaged(root)) {
+    log("step=stage result=ready");
+  } else {
+    if ((mkdir(work.c_str(), 0777) != 0 && errno != EEXIST) || !IsFolder(work) ||
+        (!pi::ReadUpdateState(root) && !WriteSyncedFile(state_path, pi::FormatUpdateState(staging_state))) ||
+        (unlink(record_path.c_str()) != 0 && errno != ENOENT)) {
+      log("step=plan result=storage errno=" + std::to_string(errno));
+      result.error = Error::kStorage;
+      return result;
+    }
+    InstallerSetup setup;
+    pe::EpicInstaller::Target target;
+    target.catalog_item_id = installed->catalog_item_id;
+    target.root = root;
+    target.update = true;
+    target.excluded_dlc = installed->excluded_dlc;
+    for (const auto& d : installed->dlc) target.known_dlc.push_back(d.catalog_item_id);
+    // the language the game was installed in (its install plan's): with none, every other language's files would
+    // count as changed, and the update's plan would record the game as installed in every language
+    pe::EpicInstaller::Target installed_plan;
+    installed_plan.catalog_item_id = installed->catalog_item_id;
+    installed_plan.root = root;
+    const auto installed_language = pe::EpicInstaller::SavedLanguage(installed_plan);
+    if (installed_language && *installed_language != "\n") target.language = *installed_language;
+    log("step=stage start build=" + installed->build_version + " dlc=" + std::to_string(installed->dlc.size()) +
+        " language=" + (target.language.empty() ? std::string("all") : target.language));
+    pe::EpicInstaller installer(InstallerHooks(account, hooks, &setup, [&](const std::string& line) {
+      if (hooks.log) hooks.log("PWEPIC " + line);
+    }));
+    const auto outcome = installer.Run(target, cancel, [&](const pe::EpicInstaller::Progress& now) {
+      if (progress) progress(now.done, now.total);
+    });
+    result.error = MapError(outcome.error);
+    result.download_bytes = outcome.download_bytes;
+    result.staged_files = outcome.staged_files;
+    result.removed_files = outcome.removed_files;
+    log(std::string("step=stage result=") + InstallErrorName(result.error) + " build=" + outcome.build_version +
+        " files=" + std::to_string(outcome.files) + " changed=" + std::to_string(outcome.staged_files) +
+        " removed=" + std::to_string(outcome.removed_files) + " hashed=" + std::to_string(outcome.hashed_files) +
+        " bytes=" + std::to_string(outcome.download_bytes) + " dlc=" + std::to_string(outcome.dlc.size()));
+    if (result.error != Error::kNone) return result;
+    // (c) The new record, before the phase leaves staging: an apply that is interrupted finishes from it.
+    InstallRecord next = RecordFrom(outcome, installed->catalog_item_id, title.empty() ? installed->title : title,
+                                    hooks);
+    if (next.deployment_id.empty()) next.deployment_id = installed->deployment_id;
+    next.excluded_dlc = installed->excluded_dlc;
+    if (!WriteInstallRecordFile(record_path, next)) {
+      log("step=record result=failed");
+      result.error = Error::kStorage;
+      return result;
+    }
+  }
+  // Every folder the new build needs can be made: once replacing starts the update can only finish.
+  if (!ps::EpicUpdateFoldersClear(root)) {
+    log("step=apply result=blocked");
+    result.error = Error::kStorage;
+    return result;
+  }
+  // (d) From here the game's files change: not while it runs.
+  if (may_apply && !may_apply()) {
+    log("step=apply result=game_running");
+    result.waiting_for_game = true;
+    result.error = Error::kCanceled;
+    return result;
+  }
+  // (e) Replacing, then the files in place.
+  auto replacing = pi::ReadUpdateState(root).value_or(staging_state);
+  replacing.phase = pi::UpdatePhase::kReplacing;
+  if (!WriteSyncedFile(state_path, pi::FormatUpdateState(replacing))) {
+    log("step=apply result=storage");
+    result.error = Error::kStorage;
+    return result;
+  }
+  return apply();
+}
+
 }  // namespace orbisdesk::epic
+
+// The record an update reads (native/epic/playden/stores/epic_update.h): OrbisDesk's .orbisdesk-epic.
+namespace playden::stores {
+const char kEpicGameRecordName[] = ".orbisdesk-epic";
+
+std::optional<EpicUpdateRecord> ReadEpicUpdateRecord(const std::string& path) {
+  const auto record = orbisdesk::epic::ReadInstallRecordFile(path);
+  if (!record) return std::nullopt;
+  EpicUpdateRecord out;
+  out.catalog_item_id = record->catalog_item_id;
+  out.build_version = record->build_version;
+  out.manifest_sha1 = record->manifest_sha1;
+  out.install_bytes = record->install_bytes;
+  for (const auto& d : record->dlc) out.dlc_builds.push_back({d.catalog_item_id, d.build_version, d.manifest_sha1});
+  return out;
+}
+}  // namespace playden::stores

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "epic/api.h"
 #include "epic_account.h"
@@ -35,6 +36,15 @@ struct GameDetails {
   bool can_run_offline = true;
   bool ownership_token = false;
   bool installer_only = false;  // the build is the game's own installer or launcher: its sizes are not the game's
+  // The owned DLC an install takes with the game (the installer's choice: every owned DLC with a live build), by
+  // catalog item ID. download_bytes and install_bytes above count them too; base_* are the game's alone.
+  struct Dlc {
+    std::string catalog_item_id, title, build_version;
+    std::uint64_t download_bytes = 0, install_bytes = 0;
+  };
+  std::vector<Dlc> dlc;
+  bool dlc_failed = false;  // Epic didn't answer for the DLC: the sizes are the game's alone
+  std::uint64_t base_download_bytes = 0, base_install_bytes = 0;
 };
 
 const char* GameDetailsName(GameDetails::Status status);

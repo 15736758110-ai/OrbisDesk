@@ -443,6 +443,79 @@ void EpicResume(Shell& shell, const Game& game) {
   StartEpicInstall(shell, game, storage, root);
 }
 
+// The Epic game PLAY runs now (0: none): an update stages its files meanwhile and puts them in place once it ends.
+std::atomic<std::uint32_t> epic_playing_app{0};
+
+// Updates the installed game at `root` to Epic's live build, as a download (oe::RunUpdate): only the files that changed
+// are downloaded beside the game, then put in place. Started again it carries on: a stopped staging keeps what it got,
+// and files left half put in place are finished first.
+void StartEpicUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage, const std::string& root) {
+  if (!epic_account) return;
+  if (DownloadRunning()) {  // not EpicCanDownload: its text is about installing
+    StorageMessage("DOWNLOADS\n" + game.name + "\n" + Upper(download->name) +
+                   " IS DOWNLOADING NOW. UPDATE THIS GAME ONCE IT HAS FINISHED.");
+    return;
+  }
+  download = std::make_unique<Download>();
+  Download* d = download.get();
+  d->epic = true;
+  d->epic_update = true;
+  d->app = game.app;
+  d->name = game.name;
+  d->root = root;
+  d->storage = storage;
+  d->drive = DriveShort(storage);
+  const std::string ca = shell.context.ca, title = game.name;
+  const std::uint32_t app = game.app;
+  d->work = [d, root, title, ca, app] {
+    oe::InstallHooks hooks;
+    hooks.make_transport = [ca] { return playden::epic::ClientTransport(ca); };
+    hooks.free_bytes = [](const std::string& path) -> std::uint64_t {
+      const auto free = orbisdesk::MeasureFreeSpace(path);
+      return free.ok ? free.bytes : std::numeric_limits<std::uint64_t>::max();
+    };
+    hooks.log = [](const std::string& line) { note("%s", line.c_str()); };
+    hooks.parallel = EpicDownloadWorkers();
+    d->progress.phase = 0;
+    const auto outcome = oe::RunUpdate(
+        *epic_account, root, title, hooks, d->cancel,
+        [d](std::uint64_t done, std::uint64_t total) {
+          d->progress.total_bytes = total;
+          d->progress.done_bytes = done;
+          d->progress.fetched_bytes = done;
+          d->progress.phase = 1;
+        },
+        [app] { return epic_playing_app.load() != app; });
+    using E = oe::InstallOutcome::Error;
+    d->result.ok = outcome.error == E::kNone;
+    d->result.canceled = outcome.error == E::kCanceled && !outcome.waiting_for_game;
+    d->result.failure = outcome.waiting_for_game ? "the game is running" : oe::InstallErrorText(outcome.error);
+    if (d->result.ok)
+      d->page = "UPDATED\n" + Upper(title) + "\nTHE GAME IS NOW AT BUILD " + Upper(outcome.record.build_version) + " (" +
+                std::to_string(outcome.staged_files) + " FILES DOWNLOADED, " + std::to_string(outcome.deleted) +
+                " REMOVED).";
+    else if (outcome.waiting_for_game)
+      d->page = "UPDATE READY\n" + Upper(title) +
+                "\nTHE GAME WAS RUNNING. GO ON UPDATING (OR FINISH UPDATE) ON ITS PAGE PUTS THE NEW FILES IN PLACE, WITHOUT "
+                "DOWNLOADING AGAIN.";
+    else if (!d->result.canceled)
+      d->page = "NOT UPDATED\n" + Upper(title) + "\n" + Upper(d->result.failure) +
+                " THE GAME STAYS AS IT WAS; UPDATE GOES ON FROM WHAT WAS DOWNLOADED.";
+    d->done = true;
+    steam_ui_poke();
+  };
+  pthread_attr_t attributes;
+  pthread_attr_init(&attributes);
+  pthread_attr_setstacksize(&attributes, 2 << 20);
+  d->threaded = pthread_create(&d->runner, &attributes, DownloadThread, d) == 0;
+  pthread_attr_destroy(&attributes);
+  note("PWEPIC update queued threaded=%d step=%s", d->threaded, oe::UpdateStepName(oe::PendingUpdate(root)));
+  if (!d->threaded) {
+    d->result.failure = "the download thread could not be started";
+    d->done = true;
+  }
+}
+
 // Deletes the game's folder (or a stopped install's), after asking.
 void EpicDelete(Shell& shell, const Game& game, const std::string& root, bool installed) {
   if (!Confirm("EPIC GAMES", installed ? "Uninstall " + game.name + "?" : "Delete the download of " + game.name + "?",
@@ -538,6 +611,10 @@ bool EpicPlay(Shell& shell, const Game& game) {
     StorageMessage("PLAY\n" + game.name + "\nTHE GAME IS NOT ON A DRIVE THAT IS CONNECTED NOW.");
     return false;
   }
+  if (oe::PendingUpdate(root) == oe::UpdateStep::kApplying) {  // its files are half the old build's, half the new's
+    StorageMessage("PLAY\n" + game.name + "\nAN UPDATE IS BEING PUT IN PLACE. FINISH UPDATE ON THE GAME'S PAGE FIRST.");
+    return false;
+  }
   const EpicProgram program = EpicLaunchProgram(root, *record);
   if (program.exe.empty() || !orbisdesk::PathExists(root + "/" + program.exe)) {
     note("PWEPIC play no_program record_exe=%d chosen_missing=%d", !record->launch_exe.empty(), program.chosen_missing);
@@ -602,7 +679,9 @@ bool EpicPlay(Shell& shell, const Game& game) {
   note("PWEPIC play start image=%s sign_in=%s deployment=%d can_run_offline=%d ownership_token=%d", entry.image.c_str(),
        oe::LaunchSignInName(sign_in.status), !record->deployment_id.empty(), record->can_run_offline,
        record->ownership_token);
+  epic_playing_app = game.app;
   const auto outcome = LaunchAndWait(shell, game, entry);
+  epic_playing_app = 0;
   playden::platform::ZeroizeSecret(entry.arguments);
   if (record->ownership_token) unlink(ovt_file.c_str());  // the game has read it; it goes as soon as the game ends
   note("PWEPIC play end started=%d ended=%d seconds=%lld state=%d value=%u", outcome.started, outcome.ended,
@@ -614,11 +693,20 @@ bool EpicPlay(Shell& shell, const Game& game) {
 // What an install downloads and takes, the build, the program it starts and whether it needs Epic online, asked of
 // Epic on a thread the first time a page opens (oe::FetchGameDetails) and kept for the title's life. An answer that
 // failed is asked again the next time the page opens.
+// One worker asks Epic, one game at a time, the page opened last first. A game's details mean its whole manifest (and
+// each DLC's) downloaded and parsed: a large build's is tens of MB, and several asked at once beside an install ran
+// the title's memory out (std::bad_alloc, the title gone). Pages paged past wait their turn, the oldest dropped.
 struct EpicDetailsStore {
+  struct Ask {
+    std::string id, namespace_id, app_name;
+  };
   std::mutex mutex;
   std::map<std::string, oe::GameDetails> answers;  // by catalog item ID
-  std::set<std::string> asking;
+  std::set<std::string> asking;                    // waiting or being asked
+  std::vector<Ask> waiting;                        // the newest last: the worker takes it first
+  bool worker = false;
 };
+constexpr std::size_t kEpicDetailsWaiting = 3;
 EpicDetailsStore* epic_details = new EpicDetailsStore;  // never freed: an asking thread may outlive every page
 
 // Starts asking for `game` when it has no answer yet (or, `again`, a failed one); false while there is none to show.
@@ -635,18 +723,45 @@ bool EpicDetailsFor(Shell& shell, const Game& game, bool again, oe::GameDetails*
   if (settled || (have && !again) || !epic_account || namespace_id.empty() || epic_details->asking.count(game.epic_id))
     return have;
   epic_details->asking.insert(game.epic_id);
-  const std::string id = game.epic_id, ca = shell.context.ca;
+  epic_details->waiting.push_back({game.epic_id, namespace_id, app_name});
+  if (epic_details->waiting.size() > kEpicDetailsWaiting) {  // paged past: asked again when its page opens
+    epic_details->asking.erase(epic_details->waiting.front().id);
+    epic_details->waiting.erase(epic_details->waiting.begin());
+  }
+  if (epic_details->worker) return have;
+  epic_details->worker = true;
+  const std::string ca = shell.context.ca;
   oe::Account* account = epic_account;
-  std::thread([account, id, namespace_id, app_name, ca] {
+  std::thread([account, ca] {
     static const std::atomic<bool> no_cancel{false};
-    auto answer = oe::FetchGameDetails(*account, namespace_id, id, app_name, playden::epic::ClientTransport(ca),
-                                       no_cancel, [](const std::string& line) { note("%s", line.c_str()); });
-    {
-      std::lock_guard<std::mutex> done(epic_details->mutex);
-      epic_details->answers[id] = std::move(answer);
-      epic_details->asking.erase(id);
+    for (;;) {
+      EpicDetailsStore::Ask ask;
+      {
+        std::lock_guard<std::mutex> next(epic_details->mutex);
+        if (epic_details->waiting.empty()) {
+          epic_details->worker = false;
+          return;
+        }
+        ask = std::move(epic_details->waiting.back());
+        epic_details->waiting.pop_back();
+      }
+      oe::GameDetails answer;
+      try {
+        answer = oe::FetchGameDetails(*account, ask.namespace_id, ask.id, ask.app_name, playden::epic::ClientTransport(ca),
+                                      no_cancel, [](const std::string& line) { note("%s", line.c_str()); });
+      } catch (const std::bad_alloc&) {  // the page says Epic did not answer; the title goes on
+        answer = oe::GameDetails{};
+        answer.status = oe::GameDetails::Status::kFailed;
+        answer.why = "not enough memory";
+        note("PWEPIC details result=out_of_memory");
+      }
+      {
+        std::lock_guard<std::mutex> done(epic_details->mutex);
+        epic_details->answers[ask.id] = std::move(answer);
+        epic_details->asking.erase(ask.id);
+      }
+      steam_ui_poke();
     }
-    steam_ui_poke();
   }).detach();
   return have;
 }
@@ -654,6 +769,37 @@ bool EpicDetailsFor(Shell& shell, const Game& game, bool again, oe::GameDetails*
 bool EpicDetailsAsking(const Game& game) {
   std::lock_guard<std::mutex> lock(epic_details->mutex);
   return epic_details->asking.count(game.epic_id) != 0;
+}
+
+// The DLC an install takes, as one fact: "2 · Dead Money, Honest Hearts (1.2 GB)".
+std::string EpicDlcFact(const oe::GameDetails& details) {
+  std::string names;
+  std::uint64_t bytes = 0;
+  for (const auto& d : details.dlc) {
+    bytes += d.install_bytes;
+    const std::string name = d.title.empty() ? "untitled" : d.title;
+    if (names.size() + name.size() > 90) {
+      names += names.empty() ? "" : ", \xe2\x80\xa6";
+      break;
+    }
+    names += (names.empty() ? "" : ", ") + name;
+  }
+  return std::to_string(details.dlc.size()) + "  \xc2\xb7  " + names + " (" + Size(bytes) + ")";
+}
+
+// Epic has another build of the game, or of a DLC it holds, or a DLC it owns now that the install lacks.
+bool EpicNewer(const oe::GameDetails& details, const oe::InstallRecord& record) {
+  if (details.build_version != record.build_version) return true;
+  if (details.dlc_failed) return false;
+  for (const auto& live : details.dlc) {
+    bool held = false;
+    for (const auto& d : record.dlc)
+      if (d.catalog_item_id == live.catalog_item_id) held = d.build_version == live.build_version;
+    bool left_out = false;
+    for (const auto& id : record.excluded_dlc) left_out = left_out || id == live.catalog_item_id;
+    if (!held && !left_out) return true;
+  }
+  return false;
 }
 
 std::string EpicOnlineFact(bool can_run_offline, bool ownership_token) {
@@ -686,9 +832,17 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
     download->Sample();
     const int permille = download->Permille();
     view.progress = permille;
-    view.status = download->cancel.load() ? "STOPPING..." : "DOWNLOADING \xc2\xb7 " + Percent(permille);
-    add("STOP DOWNLOAD", download->cancel.load());
+    view.status = download->cancel.load() ? "STOPPING..."
+                  : (download->epic_update ? "UPDATING \xc2\xb7 " : "DOWNLOADING \xc2\xb7 ") + Percent(permille);
+    add(download->epic_update ? "STOP UPDATE" : "STOP DOWNLOAD", download->cancel.load());
     add("BACK");
+    if (download->epic_update) {
+      view.facts = {{"UPDATE TO", sized ? details.build_version : checking},
+                    {"LOCATION", orbisdesk::StorageWindowsPath(download->root, "")}};
+      view.note = "Only the files that changed are downloaded, beside the game; it stays playable until they go in "
+                  "place. Stopping keeps what was downloaded.";
+      return view;
+    }
     view.facts = {{"DOWNLOAD SIZE", sized ? Size(details.download_bytes) : checking},
                   {"INSTALL SIZE", sized ? Size(details.install_bytes) : checking},
                   {"INSTALL TO", orbisdesk::StorageWindowsPath(download->root, "")}};
@@ -703,8 +857,25 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
     view.state = bp::kInstalled;
     view.status = "INSTALLED ON " + Upper(info.drive_name.empty() ? "this console" : info.drive_name);
     view.cross_hint = true;
-    add("PLAY", !record);
-    if (record) add("EXECUTABLE");
+    const auto pending = root.empty() ? oe::UpdateStep::kNone : oe::PendingUpdate(root);
+    const bool newer = record && sized && EpicNewer(details, *record);
+    // an update runs in the one download slot: while another game downloads its buttons wait (StartEpicUpdate)
+    const bool other_download = DownloadRunning();
+    if (pending == oe::UpdateStep::kApplying) {
+      view.status += "  \xc2\xb7  UPDATE HALF IN PLACE";
+      add("FINISH UPDATE", other_download);
+      add("PLAY", true);
+    } else if (pending == oe::UpdateStep::kStaging) {
+      view.status += "  \xc2\xb7  UPDATE STOPPED";
+      add("PLAY", !record);
+      add("GO ON UPDATING", other_download);
+      add("DISCARD UPDATE");
+    } else {
+      if (newer) view.status += "  \xc2\xb7  UPDATE AVAILABLE";
+      add("PLAY", !record);
+      if (newer) add("UPDATE", other_download);
+    }
+    if (record && pending != oe::UpdateStep::kApplying) add("EXECUTABLE");
     add("UNINSTALL");
     add("BACK");
     view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
@@ -718,13 +889,29 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
                                                 ? "  \xc2\xb7  EPIC HAS " + details.build_version
                                                 : std::string())});
       view.facts.push_back({"EPIC ONLINE", EpicOnlineFact(record->can_run_offline, record->ownership_token)});
-      view.note = "Play signs the game in to Epic with your account, then starts " + Basename(program.exe) +
-                  (program.chosen ? " (chosen with EXECUTABLE)" : "") +
-                  ". The game takes the screen; this page comes back when it closes.";
-      if (program.chosen_missing) {
+      if (!record->dlc.empty() || (sized && !details.dlc.empty()))
+        view.facts.push_back({"DLC", std::to_string(record->dlc.size()) + " installed" +
+                                         (sized && details.dlc.size() > record->dlc.size()
+                                              ? "  \xc2\xb7  " + std::to_string(details.dlc.size()) + " owned"
+                                              : std::string())});
+      if (pending == oe::UpdateStep::kApplying) {
+        view.note = "An update was stopped while its files were going in place. Finish update completes it from what "
+                    "was downloaded, without the network; the game can't be played until then.";
+        view.note_warn = true;
+      } else if (pending == oe::UpdateStep::kStaging) {
+        view.note = "An update was stopped. Go on updating downloads only what is still missing; discard update deletes "
+                    "what it downloaded. The game stays as it is meanwhile.";
+      } else if (newer) {
+        view.note = "Epic has a newer build. Update downloads only the files that changed, beside the game, and puts "
+                    "them in place once the game isn't running.";
+      } else if (program.chosen_missing) {
         view.note = "The program chosen with EXECUTABLE is not in the game's folder any more, so Play starts Epic's, " +
                     Basename(program.exe) + ". EXECUTABLE chooses another one.";
         view.note_warn = true;
+      } else {
+        view.note = "Play signs the game in to Epic with your account, then starts " + Basename(program.exe) +
+                    (program.chosen ? " (chosen with EXECUTABLE)" : "") +
+                    ". The game takes the screen; this page comes back when it closes.";
       }
     } else {
       view.note = "The game's install record can't be read, so it can't be started. Uninstall it and install it again.";
@@ -772,6 +959,7 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
     view.facts.push_back({"VERSION", details.build_version});
     view.facts.push_back({"STARTS", details.launch_exe});
     view.facts.push_back({"EPIC ONLINE", EpicOnlineFact(details.can_run_offline, details.ownership_token)});
+    if (!details.dlc.empty()) view.facts.push_back({"DLC", EpicDlcFact(details)});
     if (!details.developer.empty()) view.facts.push_back({"DEVELOPER", details.developer});
   }
   if (short_of_space) {
@@ -782,8 +970,9 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
     view.note = "Sign in under Settings \xe2\x80\xba Epic Games account to install this game.";
     view.note_warn = true;
   } else {
-    view.note = "Install downloads the game's Windows version from Epic into its own Epic Games folder on the drive. "
-                "You can keep using OrbisDesk while it downloads.";
+    view.note = "Install downloads the game's Windows version from Epic into its own Epic Games folder on the drive" +
+                std::string(have && !details.dlc.empty() ? ", with the DLC you own (counted in the sizes)" : "") +
+                ". You can keep using OrbisDesk while it downloads.";
   }
   return view;
 }
@@ -916,7 +1105,22 @@ void EpicGameScreen(Shell& shell, const Game& game) {
       } else if (action == "GO ON") {
         EpicResume(shell, game);
         if (DownloadingApp(game.app)) return;
-      } else if (action == "STOP DOWNLOAD") {
+      } else if (action == "UPDATE" || action == "GO ON UPDATING" || action == "FINISH UPDATE") {
+        orbisdesk::GameStorage storage;
+        const std::string root = EpicFindRoot(shell, game, true, &storage);
+        if (!root.empty()) StartEpicUpdate(shell, game, storage, root);
+        if (DownloadingApp(game.app)) return;  // under Downloads now
+      } else if (action == "DISCARD UPDATE") {
+        const std::string root = EpicFindRoot(shell, game, true, nullptr);
+        std::string failure;
+        if (!root.empty() &&
+            Confirm("EPIC GAMES", "Discard the update of " + game.name + "?",
+                    "What the update downloaded is deleted. The game stays at the build it has.", "DISCARD", "KEEP IT",
+                    true, 1) &&
+            !oe::DiscardUpdate(root, &failure))
+          StorageMessage("EPIC GAMES\n" + game.name + "\n" + Upper(failure));
+        note("PWEPIC update discard ok=%d", failure.empty());
+      } else if (action == "STOP DOWNLOAD" || action == "STOP UPDATE") {
         if (DownloadingApp(game.app)) download->cancel = true;
         return;
       } else if (action == "EXECUTABLE") {

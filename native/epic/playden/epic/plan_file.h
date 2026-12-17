@@ -28,7 +28,8 @@ inline constexpr char kFileListName[] = ".playden-files";
 inline constexpr char kPlanPath[] = ".playden-epic/plan";
 inline constexpr char kJournalPath[] = ".playden-download/epic-journal";
 // The install record the runner writes (installs::kInstallRecordName): an update needs one in the game's folder.
-inline constexpr char kInstallRecordName[] = ".playden-install.json";
+// OrbisDesk: its own record, .orbisdesk-epic (native/epic/epic_install.h), not Playden's .playden-install.json.
+inline constexpr char kInstallRecordName[] = ".orbisdesk-epic";
 // An update's work folder's names, the Steam and GOG installers' (in .playden-update/), which
 // steam::DiscardManagedUpdate, RemoveManagedInstall, the move and the scan read:
 // - staging/<path>: each staged file, at the path the new plan places it;

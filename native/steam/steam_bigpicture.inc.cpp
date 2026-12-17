@@ -87,16 +87,26 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   // a paused game (Pause on its page, Square in Downloads) leaves the queue waiting: the user stopped the downloads
   const bool next_game = start_queued && !steam_client && !result.canceled && !queued_installs.empty();
   const bool next_queued = start_queued && (steam_client_queued || next_game);
+  // an Epic game's update (epic_ui.inc.cpp StartEpicUpdate): the game stays installed whatever the outcome
+  const bool epic_update = epic && download->epic_update;
+  const bool update_waits = epic_update && !result.ok && !result.canceled && result.failure == "the game is running";
   if (steam_client) {
     // not a game: Installs counts games
   } else if (result.ok) ++installs->ok;
-  else if (result.canceled) ++installs->paused;
+  else if (epic_update) {
+    // not a failed or paused install: the game is still installed and its page offers to go on
+  } else if (result.canceled) ++installs->paused;
   else ++installs->failed;
   FinishedDownload finished;
   finished.app = download->app;
   finished.name = download->name;
   finished.ok = result.ok;
-  if (steam_client)
+  if (epic_update)
+    finished.detail = result.ok ? "UPDATED ON " + download->drive + " \xc2\xb7 PLAY IT FROM ITS PAGE"
+                      : update_waits ? "UPDATE READY \xc2\xb7 THE GAME WAS RUNNING; GO ON UPDATING ON ITS PAGE FINISHES IT"
+                      : result.canceled ? "UPDATE STOPPED \xc2\xb7 GO ON UPDATING ON ITS PAGE KEEPS WHAT IT GOT"
+                                        : "NOT UPDATED \xc2\xb7 " + Upper(result.failure) + " \xc2\xb7 THE GAME STAYS AS IT WAS";
+  else if (steam_client)
     finished.detail = result.ok ? "INSTALLED AND VERIFIED \xc2\xb7 GAMES IN ONLINE MODE CAN START"
                       : result.canceled ? "STOPPED \xc2\xb7 PLAY ON AN ONLINE GAME DOWNLOADS THE REST"
                                         : "NOT INSTALLED \xc2\xb7 " + Upper(result.failure);
@@ -109,7 +119,8 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
                       : result.canceled ? "PAUSED \xc2\xb7 THE NEXT INSTALL RESUMES IT"
                                         : "NOT INSTALLED \xc2\xb7 " + result.failure;
   // a paused game is listed under PAUSED from its folder; a stopped client download has no such place
-  if (!result.canceled || steam_client) finished_downloads.insert(finished_downloads.begin(), finished);
+  // (nor has a stopped update: its game is installed)
+  if (!result.canceled || steam_client || epic_update) finished_downloads.insert(finished_downloads.begin(), finished);
   const std::string page = download->page;
   if (next_game) queued_install_auto_start = true;
   download.reset();

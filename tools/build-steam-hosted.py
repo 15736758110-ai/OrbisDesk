@@ -100,7 +100,7 @@ def run(command,cwd=work):
         subprocess.run(list(map(str,command)),cwd=cwd,env=env,stdout=log,stderr=subprocess.STDOUT,check=True)
 
 src=work/'playden/src'
-for part in ('steam','platform','library'):shutil.copytree(PLAYDEN/'src'/part,src/part)
+for part in ('steam','platform','library','installs'):shutil.copytree(PLAYDEN/'src'/part,src/part)
 for patch in sorted((ROOT/'native/steam/patches').glob('*.patch')):run(['patch','--fuzz=0','-p1','-i',patch],cwd=work/'playden')
 # the Epic Games Store protocol: newer Playden files kept in native/epic/playden (SOURCE.md), on this Playden copy
 EPIC_PROTOCOL=['client_config','http','hash','auth','api',
@@ -108,6 +108,8 @@ EPIC_PROTOCOL=['client_config','http','hash','auth','api',
                'manifest','chunk','chunk_fetch','plan_file','path_rules','update_diff','language_tags','installer']
 shutil.copytree(ROOT/'native/epic/playden/epic',src/'epic')
 shutil.copyfile(ROOT/'native/epic/playden/platform/secret.h',src/'platform/secret.h')
+# an update put in place (stage 4): Playden's stores/epic_update, with OrbisDesk's record (native/epic/playden/stores)
+shutil.copytree(ROOT/'native/epic/playden/stores',src/'stores')
 # stand-ins for the two Playden headers the installer needs that this Playden copy doesn't have (native/epic/shim)
 shutil.copyfile(ROOT/'native/epic/shim/epic/session.h',src/'epic/session.h')
 shutil.copyfile(ROOT/'native/epic/shim/platform/owned_heap.h',src/'platform/owned_heap.h')
@@ -138,6 +140,8 @@ compile(cxx,src/'library/store.cpp')
 # stat/fstat/lstat through the kernel's own struct stat (native/epic/shim/ps4_stat.h: the SDK's is not the kernel's)
 PS4_STAT=ROOT/'native/epic/shim/ps4_stat.h'
 for name in EPIC_PROTOCOL:compile(cxx,src/'epic'/(name+'.cpp'),name='epic_'+name,extra=('-include',PS4_STAT))
+compile(cxx,src/'installs/install_record.cpp',name='playden_install_record',extra=('-include',PS4_STAT))
+compile(cxx,src/'stores/epic_update.cpp',name='epic_update',extra=('-include',PS4_STAT))
 compile(cxx,ROOT/'native/epic/shim/ps4_stat.cpp',strict=True)
 for name in ('epic_session','epic_library','epic_account','epic_install','epic_launch','epic_details'):compile(cxx,ROOT/'native/epic'/(name+'.cpp'),strict=True)
 compile(cxx,ROOT/'native/steam/orbis/storage_none.cpp')

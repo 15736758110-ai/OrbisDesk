@@ -7,6 +7,7 @@ commit `d963fbe12a517d011e7fe0f815a43aae826bcab8`:
 - the installer: `epic/manifest.*`, `epic/chunk.*`, `epic/chunk_fetch.*`, `epic/plan_file.*`, `epic/path_rules.*`,
   `epic/update_diff.*`, `epic/language_tags.*`, `epic/installer.*` and `epic/line_reader.h`
 - `platform/secret.h`
+- `stores/epic_update.*`, which puts a staged update in place (stage 4)
 
 Only the protocol is taken from Playden: the device-code sign-in, token refresh, the library and catalog calls, and the
 manifest location, and the installer that downloads a game's build and assembles its files. OrbisDesk keeps the
@@ -37,3 +38,11 @@ Steam client.
 
 To update them, copy the same files from a newer Playden commit, change the commit above, and run
 `tests/test_epic_host.py`.
+
+Updates (stage 4) keep OrbisDesk's own install record, `.orbisdesk-epic`, where Playden keeps `.playden-install.json`:
+- `epic/plan_file.h`: `kInstallRecordName` is `.orbisdesk-epic`, so the installer finds the record an update needs;
+- `stores/epic_update.*`: the record is read through `ReadEpicUpdateRecord` and named by `kEpicGameRecordName`, which
+  `native/epic/epic_install.cpp` defines over OrbisDesk's record, and `DiscardEpicUpdate` deletes the work folder
+  itself (Playden calls `steam::DiscardManagedUpdate`, which this Playden copy doesn't build).
+The update's state file and phases are the pinned Playden copy's (`installs/install_record.*`), which the build copies.
+Keep these changes when updating from Playden.

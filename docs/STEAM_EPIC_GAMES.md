@@ -50,3 +50,15 @@ Settings shows seven rows around the selected one, with a scroll bar and MORE ma
 - **Installed:** size, location, program, version and Epic online needs come from the install record. When Epic's live build differs, VERSION adds `EPIC HAS <build>`.
 - **EXECUTABLE** picks the program PLAY starts, as on a Steam or local game's page. The program and folder must be inside the game's folder. SAVE keeps the choice (`.orbisdesk-launch-exe.txt` in the game's folder), USE EPIC'S goes back to the manifest's program and arguments, CANCEL leaves it as it was. The chosen program still gets the sign-in arguments.
 - The language comes from Settings › Steam language; the page has no choice of its own.
+
+## Updates and DLC
+
+- An installed game's page compares its record with Epic's live build. When Epic has another build of the game, or of a DLC the install holds, or a DLC the account owns that the install lacks, the page shows UPDATE AVAILABLE and offers **UPDATE** (VERSION reads `windows.1.0.4 · EPIC HAS windows.1.0.5`).
+- UPDATE runs in the download slot like an install, with progress under Downloads and STOP UPDATE. While another game downloads, UPDATE, GO ON UPDATING and FINISH UPDATE are greyed out.
+- Only changed files are downloaded: a file is unchanged when the installed plan has it with the same size and SHA-1 and it is on the drive at that size. The update keeps the language the game was installed in. Changed files go to a staging folder beside the game (`.playden-update/staging`, on the same drive, so files go in place by rename), with an `update.json` step record.
+- Once everything is staged, the files are put in place, files the new build dropped are deleted, and the plan, file list and record move to the new build. Every step can run again after an interruption; nothing outside the game folder is touched and links are never followed.
+- **The game is running:** if the game was started with PLAY from its page, the update waits when staging ends (UPDATE READY under Downloads); GO ON UPDATING on the page then puts the files in place without downloading again. OrbisDesk does not see a copy of the game started from the Windows desktop or the file manager: close the game before updating it.
+- **Half in place:** while files are being put in place the page shows UPDATE HALF IN PLACE, PLAY is off, and FINISH UPDATE completes it (no network needed).
+- **Stopped:** an update stopped while staging shows UPDATE STOPPED with GO ON UPDATING (keeps what was downloaded) or DISCARD UPDATE (deletes only the staging folder; the game stays as it was).
+- **DLC:** the page lists the DLC an install takes (the Windows assets the game's catalog item lists, and owned items in its namespace that name the game as their main game), with their sizes. The install record keeps each DLC's id, app, namespace, build and manifest SHA-1. A game installed before DLC were recorded shows UPDATE AVAILABLE once when the account owns DLC; that update downloads only what is missing and fixes the record.
+- Playden's apply leaves a 3-byte `.playden-files-changed` marker in the game folder; OrbisDesk doesn't read it, and UNINSTALL removes it with the folder.

@@ -39,11 +39,21 @@ struct InstallRecord {
   bool can_run_offline = true;
   bool ownership_token = false;
   std::int64_t installed_at = 0;
+  // The owned DLC installed with the game, by catalog item ID: each one's build (the plan header's), and the owned
+  // DLC left out. An update takes the same choice.
+  struct Dlc {
+    std::string catalog_item_id, app_name, namespace_id, build_version, manifest_sha1;
+  };
+  std::vector<Dlc> dlc;
+  std::vector<std::string> excluded_dlc;
 };
 std::string EncodeInstallRecord(const InstallRecord& record);
 std::optional<InstallRecord> DecodeInstallRecord(const std::string& text);
 std::optional<InstallRecord> ReadInstallRecord(const std::string& root);
 bool WriteInstallRecord(const std::string& root, const InstallRecord& record);
+// The same, for a record at `path` (an update's work folder keeps the new build's record there until it is in place).
+std::optional<InstallRecord> ReadInstallRecordFile(const std::string& path);
+bool WriteInstallRecordFile(const std::string& path, const InstallRecord& record);
 
 struct InstallJob {
   std::string catalog_item_id;  // 32 lower-case hex
@@ -82,5 +92,29 @@ struct InstallHooks {
 // verified for the next run.
 InstallOutcome RunInstall(Account& account, const InstallJob& job, const InstallHooks& hooks,
                           const std::atomic<bool>& cancel, const InstallProgressFn& progress = {});
+
+// ---- updates (stage 4) ----
+// An update stages only the files of Epic's live build (and DLC builds) that differ from the installed ones, beside the
+// game in <root>/.playden-update, without touching the game; then, once the game isn't running, it puts them in place
+// (Playden's stores/epic_update.h, which can carry on after an interruption without the network). Once that starts the
+// game can't be played until it finishes.
+enum class UpdateStep { kNone, kStaging, kApplying };
+const char* UpdateStepName(UpdateStep step);
+// What is under way at `root`: nothing, a staging (stopped or not yet put in place), or files being put in place.
+UpdateStep PendingUpdate(const std::string& root);
+// Deletes a stopped update's work folder (not one being put in place), leaving the game as it was.
+bool DiscardUpdate(const std::string& root, std::string* failure = nullptr);
+
+struct UpdateOutcome {
+  InstallOutcome::Error error = InstallOutcome::Error::kProtocol;
+  bool waiting_for_game = false;  // staged; `may_apply` said the game runs (error kCanceled)
+  InstallRecord record;           // kNone: the record in place now
+  std::uint64_t download_bytes = 0, staged_files = 0, removed_files = 0, replaced = 0, deleted = 0;
+};
+// Updates (or carries on updating) the game at `root` to Epic's live build. `may_apply` (when given) is asked before
+// any game file changes; `title` names the game in the new record.
+UpdateOutcome RunUpdate(Account& account, const std::string& root, const std::string& title,
+                        const InstallHooks& hooks, const std::atomic<bool>& cancel,
+                        const InstallProgressFn& progress = {}, const std::function<bool()>& may_apply = {});
 
 }  // namespace orbisdesk::epic
