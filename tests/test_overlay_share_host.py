@@ -85,17 +85,23 @@ SHARE_DRIVER = r'''
 #include <stdlib.h>
 #include "hw_share.h"
 int main(int argc,char **argv){
-  struct pw_share s={0};char snippet[400],url[800],text[2048];
+  struct pw_share s={0};char snippet[2048],url[2048],short_url[2048],text[4096];
   snprintf(s.exe,sizeof(s.exe),"%s",argv[1]);s.bits=atoi(argv[2]);snprintf(s.mode,sizeof(s.mode),"%s",argv[3]);
   s.dlls_read=argv[4][0]!='?';if(s.dlls_read) pw_share_dlls(argv[4],s.dlls,sizeof(s.dlls));
   s.render=argv[5][0]=='?'?NULL:argv[5];s.fps=argv[6];s.fg=atoi(argv[7]);s.stretch=atoi(argv[8]);s.pad=argv[9];
   s.cursor=argv[10];s.swapsticks=atoi(argv[11]);s.swapbuttons=atoi(argv[12]);s.rsmouse=atoi(argv[13]);s.keys=argv[14];
   snprintf(s.version,sizeof(s.version),"%s",argv[15]);snprintf(s.release,sizeof(s.release),"%s",argv[16]);
   if(argc>18){s.steam_app=strtoul(argv[17],NULL,10);snprintf(s.steam_mode,sizeof(s.steam_mode),"%s",argv[18]);}
+  /* the console's own: game name, source, status index, model, firmware (BCD hex), launch image, layout app */
+  if(argc>25){pw_share_line(argv[19],s.game,sizeof(s.game));s.source=argv[20][0]=='?'?pw_share_source(argv[24]):argv[20];
+    s.status=pw_share_status_word(atoi(argv[21]));s.model=argv[22][0]?argv[22]:NULL;
+    pw_share_firmware((unsigned)strtoul(argv[23],NULL,16),s.firmware,sizeof(s.firmware));
+    pw_share_launch_exe(argv[24],s.launch_exe,sizeof(s.launch_exe));s.layout_app=(unsigned)strtoul(argv[25],NULL,10);}
   if(!pw_share_snippet(&s,snippet,sizeof(snippet))) return 2;
-  size_t u=pw_share_url(&s,snippet,url,sizeof(url));
+  size_t u=pw_share_url(&s,1,url,sizeof(url));
+  pw_share_url(&s,0,short_url,sizeof(short_url));
   if(!pw_share_text(&s,snippet,u?url:"",text,sizeof(text))) return 3;
-  printf("%s\n%s\n%s",snippet,url,text);
+  printf("%s\n%s\n%s\n%s",snippet,url,short_url,text);
 }
 '''
 
@@ -110,15 +116,40 @@ def issue_body(snippet, **over):
     return '\n\n'.join('### %s\n\n%s' % item for item in fields.items())
 
 
+CONSOLE_FORM = r / '.github/ISSUE_TEMPLATE/compat-report-console.yml'
+
+
+def console_labels():
+    """The console form's field ids and their labels, as GitHub writes them in the issue."""
+    form = CONSOLE_FORM.read_text()
+    return dict(re.findall(r'^\s+id: (\w+)\n\s+attributes:\n\s+label: (.+)$', form, re.MULTILINE))
+
+
+def console_issue(url, **over):
+    """The issue GitHub makes from the console form opened at `url`, submitted as it came: each prefilled field under
+    its label, the others empty, the privacy box ticked; then what tools/compat_report.py makes of it."""
+    parts = urllib.parse.urlsplit(url)
+    assert (parts.scheme, parts.netloc, parts.path) == ('https', 'github.com', '/jl-casella/OrbisDesk/issues/new')
+    query = urllib.parse.parse_qs(parts.query, strict_parsing=True)
+    assert query.pop('template') == ['compat-report-console.yml'], url
+    labels = console_labels()
+    assert set(query) <= set(labels), set(query) - set(labels)
+    fields = {label: '_No response_' for key, label in labels.items() if key != 'privacy'}
+    for key, (value,) in query.items():
+        fields[labels[key]] = '```text\n%s\n```' % value if key in ('dll', 'snip') else value
+    fields['Privacy'] = '- [X] none'
+    fields.update(over)
+    body = '\n\n'.join('### %s\n\n%s' % item for item in fields.items())
+    return query, cr.build_report(cr.parse_issue_body(body), 12, '2026-12-17T00:00:00Z')
+
+
 def test_share(d):
     exe = build(d, 'share', SHARE_DRIVER)
-    template = (r / '.github/ISSUE_TEMPLATE/compat-report.yml').read_text()
-    ids = set(re.findall(r'^\s+id: (\w+)$', template, re.MULTILINE))
     dll_raw = 'DXGI.dll:Native, Builtin|d3d9:builtin|bad name:native|xinput1_3:|foo:sometimes|D3D11:builtin,native'
     run = lambda *a: subprocess.run([exe, *a], capture_output=True, check=True).stdout.decode()
     out = run('MDK.exe', '32', 'translator', dll_raw, 'default', '30', '1', '0', 'x360', 'always', '0', '1', '1',
               'custom', '05.73', 'ALPHA-2')
-    snippet, url, text = out.split('\n', 2)
+    snippet, url, short_url, text = out.split('\n', 3)
     assert snippet == ('odc1;exe=mdk.exe;bits=32;mode=translator;dll=dxgi:native,builtin|d3d9:builtin|xinput1_3:disabled|'
                        'd3d11:builtin,native;render=default;fps=30;fg=1;stretch=0;pad=x360;cursor=always;swapsticks=0;'
                        'swapbuttons=1;rsmouse=1;keys=custom;ver=05.73;rel=ALPHA-2'), snippet
@@ -129,17 +160,62 @@ def test_share(d):
                                  'key_mapping': 'custom', 'frame_gen': True, 'stretch': False, 'swap_sticks': False,
                                  'swap_buttons': True, 'right_stick_mouse': True}
     assert report['orbisdesk'] == {'version': '05.73', 'release': 'ALPHA-2'} and report['bits'] == '32'
-    parts = urllib.parse.urlsplit(url)
-    assert (parts.scheme, parts.netloc, parts.path) == ('https', 'github.com', '/jl-casella/OrbisDesk/issues/new')
-    query = urllib.parse.parse_qs(parts.query, strict_parsing=True)
-    assert query.pop('template') == ['compat-report.yml'] and set(query) <= ids, set(query) - ids
-    assert query['snippet'] == [snippet] and query['exe'] == ['MDK.exe'] and query['orbisdesk_version'] == ['05.73']
+    # the console form, filled in: the game's name, the result, the console and the source typed on the phone
+    query, report = console_issue(url, Game='MDK', Status='Works', **{'Console model': 'PS4', 'Console firmware': '9.00',
+                                                                       'Where the game comes from': 'Other'})
+    assert query['x'] == ['MDK.exe'] and query['v'] == ['05.73'] and query['snip'] == ['odc1'] and 'g' not in query
+    assert report['exe'] == 'mdk.exe' and report['execution_mode'] == 'translator' and report['exported']
+    assert report['dll_overrides'] == {'dxgi': 'native,builtin', 'd3d9': 'builtin', 'xinput1_3': 'disabled', 'd3d11': 'builtin,native'}
+    assert report['overlay'] == {'fps_limit': '30', 'renderer': 'default', 'controller': 'x360', 'cursor': 'always',
+                                 'key_mapping': 'custom', 'frame_gen': True, 'stretch': False, 'swap_sticks': False,
+                                 'swap_buttons': True, 'right_stick_mouse': True}
+    assert report['orbisdesk'] == {'version': '05.73', 'release': 'ALPHA-2'} and report['bits'] == '32'
     assert 'Execution mode: translator\r\n' in text and 'DLL overrides: dxgi=native,builtin d3d9=builtin xinput1_3=disabled' in text
     assert snippet + '\r\n' in text and url + '\r\n' in text and 'Renderer: default\r\n' in text
+    assert 'Result: not chosen\r\n' in text and 'Game: unknown\r\n' in text
     assert len(url) < 700, len(url)
+    # everything the console knows: a Steam game Big Picture started from its chosen executable, a Pro on 11.00, a
+    # long name and the longest DLL list; the whole report fits a version 20 QR code (858 bytes at level L)
+    long_name = 'The Elder Scrolls V: Skyrim Special Edition – Anniversary Edition (2021) Remaster Collection'
+    dlls = 'd3d9:native,builtin|d3d11:native,builtin|dxgi:native,builtin|d3dcompiler_47:native|xaudio2_7:native,builtin|' \
+           'xinput1_3:builtin|dinput8:native,builtin|winmm:builtin,native'
+    out = run('QueensDomain-Win64-Shipping.exe', '64', 'exclusive', dlls, '?', 'auto', '1', '1', 'dualsense', 'hidden',
+              '1', '1', '1', 'custom', '06.97', 'BETA-2', '1234567', 'coldclient', long_name, 'Steam', '1', 'PS4 Pro',
+              '11000001', 'D:\\SteamLibrary\\steamapps\\common\\Queens Domain\\Binaries\\Win64\\QueensDomain-Win64-Shipping.exe',
+              '489830')
+    snippet, url, short_url, text = out.split('\n', 3)
+    assert len(url.encode()) <= 858, len(url.encode())
+    query, report = console_issue(url)
+    assert report['game'] == query['g'][0] and len(query['g'][0].encode()) <= 80 and query['g'][0].startswith('The Elder')
+    assert report['source'] == 'steam' and report['status'] == 'playable-issues' and report['steam_app_id'] == 1234567
+    assert report['console'] == {'model': 'ps4-pro', 'firmware': '11.00'} and report['bits'] == '64'
+    assert report['steam'] == {'launch_mode': 'coldclient', 'launch_exe': 'Binaries\\Win64\\QueensDomain-Win64-Shipping.exe'}
+    assert report['overlay']['steam_layout_app'] == 489830 and report['overlay']['cursor'] == 'hidden'
+    assert all(report['overlay'][name] for name in cr.TOGGLES) and report['execution_mode'] == 'exclusive'
+    assert len(report['dll_overrides']) == len(query['dll'][0].split('\n')) and report['exported']
+    assert ';lapp=489830' in snippet and 'Controller layout Steam app id: 489830\r\n' in text
+    assert 'Console: PS4 Pro, firmware 11.00\r\n' in text and 'Result: Playable with issues\r\n' in text
+    cr.validate_report(report)
+    # 16 DLL overrides, the most kept, do not fit with the rest: the overlay's second link leaves them out
+    many = '|'.join('very_long_dll_name_for_a_test%03d:native,builtin' % i for i in range(16))  # 32-character names
+    out = run('Game.exe', '64', 'auto', many, '?', 'auto', '0', '0', 'generic', 'game', '0', '0', '0', 'none', '06.97',
+              'BETA-2', '0', '', 'Game', '?', '0', 'PS4', '11000001', 'D:\\Games\\Game.exe', '0')
+    snippet, url, short_url, text = out.split('\n', 3)
+    assert len(url.encode()) > 858 and len(short_url.encode()) <= 858 and 'dll=' not in short_url, (len(url), len(short_url))
+    assert snippet.count(':native,builtin') == 16 and text.count('=native,builtin') == 16
+    query, report = console_issue(short_url)
+    assert 'dll_overrides' not in report and report['exe'] == 'game.exe'
+    # a GOG or Epic game, told by its folder; any other folder is Other
+    for folder, source in (('Z:\\orbisdesk\\gog-games\\Diablo\\Diablo.exe', 'gog'),
+                           ('Z:\\orbisdesk\\Epic-Games\\Hades\\x64\\Hades.exe', 'epic'), ('D:\\Games\\MDK\\MDK.exe', 'other')):
+        out = run('MDK.exe', '32', 'auto', '', 'default', '30', '0', '0', 'generic', 'game', '0', '0', '0', 'none', '06.97',
+                  'BETA-2', '0', '', 'Game', '?', '0', 'PS4', '9000001', folder, '0')
+        query, report = console_issue(out.split('\n', 3)[1])
+        assert report['source'] == source and report['status'] == 'works' and 'sx' not in query, (folder, query)
+        assert report['console'] == {'model': 'ps4', 'firmware': '9.00'} and 'steam_layout_app' not in report['overlay']
     # a 64-bit program without a registry answer: no renderer, no mode, no DLLs; an exe the form refuses is left out
     out = run('Game;64.exe', '64', '', '?', '?', 'auto', '0', '1', 'generic', 'game', '1', '0', '0', 'none', '', '')
-    snippet, url, text = out.split('\n', 2)
+    snippet, url, short_url, text = out.split('\n', 3)
     assert snippet == ('odc1;bits=64;fps=auto;fg=0;stretch=1;pad=generic;cursor=game;swapsticks=1;swapbuttons=0;'
                        'rsmouse=0;keys=none'), snippet
     assert 'exe=' not in url and 'Execution mode: not read' in text and 'DLL overrides: not read' in text
@@ -187,6 +263,7 @@ unsigned int pw_wine_vk_presents(void){return 0;}
 void pw_hw_pad_profile_reload(const char *exe){}
 const char *pw_hw_app_version(void){return "05.73";}
 const char *pw_hw_app_release(void){return "ALPHA-2";}
+unsigned pw_hw_firmware(void){return 0x11000001;}
 static void reply_get(void){char b[128],c[128];pw_hw_overlay_render_poll(b,sizeof(b));assert(!strncmp(b,"get ",4));snprintf(c,sizeof(c),"get 0 0 %s",b+4);pw_hw_overlay_render_result(c);}
 static char *slurp(const char *name){static char b[8192];FILE *f=fopen(name,"r");if(!f)return NULL;size_t n=fread(b,1,sizeof(b)-1,f);fclose(f);b[n]=0;return b;}
 static void dump_qr(const char *name){FILE *f=fopen(name,"w");assert(f);for(int y=0;y<share_qr.size;y++){for(int x=0;x<share_qr.size;x++)fputc('0'+share_qr.dark[y*share_qr.size+x],f);fputc('\n',f);}fclose(f);
@@ -476,14 +553,31 @@ int main(int argc,char **argv){
  dump_qr("qr-answered.txt");
  if(argc>1){for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"share-%s.ppm",lang_words[l]);lang=l;draw_share(&s);ppm(f,&s);}lang=LANG_EN;}
  /* X reads again; without an answer the screen still shows the overlay's own settings */
- share_input(ORBIS_PAD_BUTTON_CROSS);assert(share_state==SHARE_WAITING);
+ /* left and right choose the result: none, then the form's four; the QR and the file follow at once */
+ pw_neo_pro=0;
+ share_input(0,NAV_LEFT);assert(share_status==-1);
+ share_input(0,NAV_RIGHT);share_input(0,NAV_RIGHT);assert(share_status==1 && strstr(share_url,"&st=Playable%20with%20issues&"));
+ text=slurp(COMPAT_DIR "/MDK.exe.txt");assert(strstr(text,"Result: Playable with issues\r\n"));
+ for(int i=0;i<5;i++) share_input(0,NAV_RIGHT);
+ assert(share_status==3);share_input(0,NAV_LEFT);share_input(0,NAV_LEFT);assert(share_status==1);
+ assert(strstr(share_url,"&m=PS4&fw=11.00&") && strstr(share_url,"&src=Other&"));  /* pw_neo_pro 0: a PS4 */
+ dump_qr("qr-answered.txt");
+ if(argc>1){for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"share-status-%s.ppm",lang_words[l]);lang=l;draw_share(&s);ppm(f,&s);}lang=LANG_EN;}
+ share_input(ORBIS_PAD_BUTTON_CROSS,0);assert(share_state==SHARE_WAITING && share_status==1);  /* kept while reading */
  now_us+=RENDER_ANSWER_US-1;assert(!share_expire(now_us));now_us+=1;assert(share_expire(now_us));
  assert(share_state==SHARE_READY && !share_answered && share_saved);
  text=slurp(COMPAT_DIR "/MDK.exe.txt");assert(strstr(text,"Execution mode: not read") && strstr(text,"DLL overrides: not read"));
  assert(!strstr(share_snippet,"mode=") && strstr(share_snippet,"fps=60"));
  if(argc>1){draw_share(&s);ppm("share-timeout.ppm",&s);}
  pw_hw_overlay_share_result("0 auto 0 MDK.exe\t");assert(!share_answered);  /* late: ignored */
- share_input(ORBIS_PAD_BUTTON_CIRCLE);assert(view==VIEW_PANEL);
+ share_input(ORBIS_PAD_BUTTON_CIRCLE,0);assert(view==VIEW_PANEL);
+ /* a game Big Picture started: its name and source for its own program only, a Steam game's chosen executable */
+ pw_hw_share_game("D:\\SteamLibrary\\steamapps\\common\\MDK\\bin\\MDK.exe","MDK",1,1);
+ share_open();pw_hw_overlay_share_poll(req,sizeof(req));pw_hw_overlay_share_result("0 auto 0 MDK.exe\t");
+ assert(share_status==1 && !strcmp(share.game,"MDK") && !strcmp(share.source,"Steam") && !strcmp(share.launch_exe,"bin\\MDK.exe"));
+ assert(strstr(share_url,"&g=MDK&x=MDK.exe&"));
+ if(argc>1){for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"share-game-%s.ppm",lang_words[l]);lang=l;draw_share(&s);ppm(f,&s);}lang=LANG_EN;}
+ pw_hw_share_game(NULL,NULL,0,0);view=VIEW_PANEL;
  /* a 64-bit profile, and no profile at all */
  pw_profiles_note(&profile_history,"Unity64.exe",64,0);assert(profile_select("Unity64.exe"));reply_get();
  share_open();pw_hw_overlay_share_poll(req,sizeof(req));pw_hw_overlay_share_result("0 exclusive 2 Unity64.exe\t");
@@ -523,8 +617,8 @@ def test_overlay(d):
     url = (work / 'url.txt').read_text()
     got, version, level, _ = qr_reader.read(matrix((work / 'qr-answered.txt').read_text()))
     assert got.decode() == url and level in 'LM', (version, level)
-    query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
-    report = cr.build_report(cr.parse_issue_body(issue_body(query['snippet'][0])), 11, '2026-12-05')
+    query, report = console_issue(url, Game='MDK')
+    assert report['status'] == 'playable-issues' and report['console'] == {'model': 'ps4', 'firmware': '11.00'}
     assert report['execution_mode'] == 'translator' and report['dll_overrides'] == {'dxgi': 'native,builtin', 'd3d9': 'builtin'}
     assert report['overlay']['fps_limit'] == '60' and report['overlay']['controller'] == 'x360'
     if args.preview_dir:
@@ -541,4 +635,4 @@ with tempfile.TemporaryDirectory() as tmp:
     url = test_share(d)
     print('ok share: snippet accepted by compat_report.py, form field ids, text file, %d-character URL' % len(url))
     version = test_overlay(d)
-    print('ok overlay: the form URL in a version %d QR, read back' % version)
+    print('ok overlay: the console form URL in a version %d QR, read back' % version)

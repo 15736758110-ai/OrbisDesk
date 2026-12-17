@@ -159,7 +159,8 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_PROFILE_SESSION,S_PROFILE_EMPTY,S_PROFILE_READING,S_PROFILE_NAME_HINT,
       S_SWAPSTICKS,S_SWAPBUTTONS,S_HELP_SWAPSTICKS,S_HELP_SWAPBUTTONS,S_RENDER_RETRY,S_RENDER_RETRY_FOOT,S_ITEM_STEAM,S_HELP_STEAM,
       S_ITEM_SHARE,S_HELP_SHARE,S_SHARE_READING,S_SHARE_HELP,S_SHARE_FOOT,S_SHARE_SAVED,S_SHARE_NOT_SAVED,S_SHARE_NO_ANSWER,
-      S_SHARE_TOO_LONG,S_SHARE_NOT_READ,S_SHARE_MODE,S_SHARE_BITS,S_SHARE_DLLS,S_SHARE_VERSION,S_SHARE_NA,S_SHARE_SCOPE,
+      S_SHARE_TOO_LONG,S_SHARE_NOT_READ,S_SHARE_MODE,S_SHARE_BITS,S_SHARE_DLLS,S_SHARE_VERSION,S_SHARE_NA,S_SHARE_SCOPE,S_SHARE_GAME,S_SHARE_SOURCE,S_SHARE_STATUS,S_SHARE_CONSOLE,
+      S_SHARE_LAYOUT,S_SHARE_NOT_CHOSEN,S_SHARE_WORKS,S_SHARE_PLAYABLE,S_SHARE_MENUS,S_SHARE_NO_START,
       S_ITEM_EXEC,S_HELP_EXEC,S_EXEC_AUTO,S_EXEC_GUEST,S_EXEC_SEPARATE,S_EXEC_EXCLUSIVE,S_EXEC_TRANSLATOR,
       S_EXEC_SHORT_AUTO,S_EXEC_SHORT_GUEST,S_EXEC_SHORT_SEPARATE,S_EXEC_SHORT_EXCLUSIVE,S_EXEC_SHORT_TRANSLATOR,
       S_ITEM_PRESET,S_HELP_PRESET,S_PRESET_WINE,S_PRESET_D3D11,S_PRESET_D3D12,S_PRESET_DDRAW,S_PRESET_DINPUT,
@@ -250,13 +251,16 @@ static const char *const strings[LANGS][STRINGS]={
                        "C:\\ORBIS\\COMPAT.",
         [S_SHARE_SCOPE]="PERFIL ELEGIDO: SOLO LECTURA",
         [S_SHARE_READING]="LEYENDO EL REGISTRO...",
-        [S_SHARE_HELP]="ESCANEA EL CÓDIGO CON EL TELÉFONO: ABRE EL FORMULARIO DE REPORTE CON ESTOS AJUSTES. FALTAN EL NOMBRE "
-                       "DEL JUEGO, EL RESULTADO, Y EL MODELO Y FIRMWARE DE LA CONSOLA.",
-        [S_SHARE_FOOT]="X: LEER DE NUEVO     O: VOLVER",
+        [S_SHARE_HELP]="ESCANEA EL CÓDIGO CON EL TELÉFONO: ABRE EL FORMULARIO DE REPORTE YA COMPLETO. ELIGE ANTES EL "
+                       "RESULTADO; AÑADE EL NOMBRE DEL JUEGO SI FALTA.",
+        [S_SHARE_FOOT]="IZQ./DER.: RESULTADO     X: LEER DE NUEVO     O: VOLVER",
         [S_SHARE_SAVED]="GUARDADO EN",[S_SHARE_NOT_SAVED]="NO SE PUDO GUARDAR EL ARCHIVO",
         [S_SHARE_NO_ANSWER]="SIN RESPUESTA DEL REGISTRO: FALTAN EL MODO Y LAS DLL",
         [S_SHARE_TOO_LONG]="DEMASIADO LARGO PARA UN QR: USA EL ARCHIVO",[S_SHARE_NOT_READ]="SIN LEER",
         [S_SHARE_MODE]="MODO DE EJECUCIÓN",[S_SHARE_BITS]="ARQUITECTURA",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_GAME]="JUEGO",[S_SHARE_SOURCE]="ORIGEN",[S_SHARE_STATUS]="RESULTADO",[S_SHARE_CONSOLE]="CONSOLA",
+        [S_SHARE_LAYOUT]="APP DEL LAYOUT DE STEAM",[S_SHARE_NOT_CHOSEN]="SIN ELEGIR",[S_SHARE_WORKS]="FUNCIONA",
+        [S_SHARE_PLAYABLE]="JUGABLE CON PROBLEMAS",[S_SHARE_MENUS]="SOLO MENÚS",[S_SHARE_NO_START]="NO ARRANCA",
         [S_SHARE_VERSION]="VERSIÓN",[S_SHARE_NA]="NO APLICA (64 BITS)",
         [S_RENDER_RETRY]="SIN RESPUESTA; X: REINTENTAR",
         [S_RENDER_RETRY_FOOT]="X: REINTENTAR     O: VOLVER",
@@ -465,13 +469,16 @@ static const char *const strings[LANGS][STRINGS]={
                        "C:\\ORBIS\\COMPAT.",
         [S_SHARE_SCOPE]="SELECTED PROFILE: READ ONLY",
         [S_SHARE_READING]="READING THE REGISTRY...",
-        [S_SHARE_HELP]="SCAN THE CODE WITH A PHONE: IT OPENS THE REPORT FORM WITH THESE SETTINGS. ADD THE GAME'S NAME, THE "
-                       "RESULT, AND THE CONSOLE MODEL AND FIRMWARE.",
-        [S_SHARE_FOOT]="X: READ AGAIN     O: BACK",
+        [S_SHARE_HELP]="SCAN THE CODE WITH A PHONE: IT OPENS THE REPORT FORM WITH EVERYTHING FILLED IN. CHOOSE THE RESULT "
+                       "FIRST; ADD THE GAME'S NAME IF IT IS MISSING.",
+        [S_SHARE_FOOT]="LEFT/RIGHT: RESULT     X: READ AGAIN     O: BACK",
         [S_SHARE_SAVED]="SAVED IN",[S_SHARE_NOT_SAVED]="THE FILE COULD NOT BE SAVED",
         [S_SHARE_NO_ANSWER]="NO REGISTRY ANSWER: MODE AND DLLS MISSING",
         [S_SHARE_TOO_LONG]="TOO LONG FOR A QR CODE: USE THE FILE",[S_SHARE_NOT_READ]="NOT READ",
         [S_SHARE_MODE]="EXECUTION MODE",[S_SHARE_BITS]="ARCHITECTURE",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_GAME]="GAME",[S_SHARE_SOURCE]="SOURCE",[S_SHARE_STATUS]="RESULT",[S_SHARE_CONSOLE]="CONSOLE",
+        [S_SHARE_LAYOUT]="STEAM LAYOUT APP",[S_SHARE_NOT_CHOSEN]="NOT CHOSEN",[S_SHARE_WORKS]="WORKS",
+        [S_SHARE_PLAYABLE]="PLAYABLE WITH ISSUES",[S_SHARE_MENUS]="MENUS ONLY",[S_SHARE_NO_START]="DOESN'T START",
         [S_SHARE_VERSION]="VERSION",[S_SHARE_NA]="N/A (64-BIT)",
         [S_RENDER_RETRY]="NO RESPONSE; X: RETRY",
         [S_RENDER_RETRY_FOOT]="X: RETRY     O: BACK",
@@ -750,13 +757,16 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_SHARE]="UM QR COM OS AJUSTES DO EXE ESCOLHIDO PARA RELATAR A COMPATIBILIDADE. SALVO EM "
                        "C:\\ORBIS\\COMPAT.",
         [S_SHARE_READING]="LENDO O REGISTRO...",
-        [S_SHARE_HELP]="ESCANEIE O CÓDIGO COM O CELULAR: ABRE O FORMULÁRIO DE RELATO COM ESTES AJUSTES. FALTAM O "
-                       "NOME DO JOGO, O RESULTADO, E O MODELO E FIRMWARE DO CONSOLE.",
-        [S_SHARE_FOOT]="X: LER DE NOVO     O: VOLTAR",[S_SHARE_SAVED]="SALVO EM",
+        [S_SHARE_HELP]="ESCANEIE O CÓDIGO COM O CELULAR: ABRE O FORMULÁRIO DE RELATO JÁ PREENCHIDO. ESCOLHA ANTES O "
+                       "RESULTADO; ADICIONE O NOME DO JOGO SE FALTAR.",
+        [S_SHARE_FOOT]="ESQ./DIR.: RESULTADO     X: LER DE NOVO     O: VOLTAR",[S_SHARE_SAVED]="SALVO EM",
         [S_SHARE_NOT_SAVED]="FALHA AO SALVAR O ARQUIVO",
         [S_SHARE_NO_ANSWER]="SEM RESPOSTA DO REGISTRO: FALTAM O MODO E AS DLL",
         [S_SHARE_TOO_LONG]="LONGO DEMAIS PARA UM QR: USE O ARQUIVO",[S_SHARE_NOT_READ]="NÃO LIDO",
         [S_SHARE_MODE]="MODO DE EXECUÇÃO",[S_SHARE_BITS]="ARQUITETURA",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_GAME]="JOGO",[S_SHARE_SOURCE]="ORIGEM",[S_SHARE_STATUS]="RESULTADO",[S_SHARE_CONSOLE]="CONSOLE",
+        [S_SHARE_LAYOUT]="APP DO LAYOUT STEAM",[S_SHARE_NOT_CHOSEN]="NÃO ESCOLHIDO",[S_SHARE_WORKS]="FUNCIONA",
+        [S_SHARE_PLAYABLE]="JOGÁVEL COM PROBLEMAS",[S_SHARE_MENUS]="SÓ MENUS",[S_SHARE_NO_START]="NÃO INICIA",
         [S_SHARE_VERSION]="VERSÃO",[S_SHARE_NA]="N/A (64 BITS)",[S_SHARE_SCOPE]="PERFIL ESCOLHIDO: SÓ LEITURA",
         [S_ITEM_EXEC]="MODO DE EXECUÇÃO",
         [S_HELP_EXEC]="COMO ESTE EXE RODA, COMO NO WINECFG: AUTOMÁTICO, DENTRO DO DESKTOP, EM PROCESSOS SEPARADOS "
@@ -965,13 +975,16 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_SHARE]="UN QR DES RÉGLAGES DE L'EXE CHOISI POUR SIGNALER SA COMPATIBILITÉ. ENREGISTRÉ DANS "
                        "C:\\ORBIS\\COMPAT.",
         [S_SHARE_READING]="LECTURE DU REGISTRE...",
-        [S_SHARE_HELP]="SCANNEZ LE CODE AVEC UN TÉLÉPHONE: IL OUVRE LE FORMULAIRE DE RAPPORT AVEC CES RÉGLAGES. "
-                       "AJOUTEZ LE NOM DU JEU, LE RÉSULTAT, LE MODÈLE ET LE FIRMWARE DE LA CONSOLE.",
-        [S_SHARE_FOOT]="X: RELIRE     O: RETOUR",[S_SHARE_SAVED]="FICHIER:",
+        [S_SHARE_HELP]="SCANNEZ LE CODE AVEC UN TÉLÉPHONE: IL OUVRE LE FORMULAIRE DE RAPPORT DÉJÀ REMPLI. CHOISISSEZ "
+                       "D'ABORD LE RÉSULTAT; AJOUTEZ LE NOM DU JEU S'IL MANQUE.",
+        [S_SHARE_FOOT]="GAUCHE/DROITE: RÉSULTAT     X: RELIRE     O: RETOUR",[S_SHARE_SAVED]="FICHIER:",
         [S_SHARE_NOT_SAVED]="FICHIER NON ENREGISTRÉ",
         [S_SHARE_NO_ANSWER]="PAS DE RÉPONSE DU REGISTRE: MODE ET DLL MANQUANTS",
         [S_SHARE_TOO_LONG]="TROP LONG POUR UN QR: UTILISEZ LE FICHIER",[S_SHARE_NOT_READ]="NON LU",
         [S_SHARE_MODE]="MODE D'EXÉCUTION",[S_SHARE_BITS]="ARCHITECTURE",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_GAME]="JEU",[S_SHARE_SOURCE]="PROVENANCE",[S_SHARE_STATUS]="RÉSULTAT",[S_SHARE_CONSOLE]="CONSOLE",
+        [S_SHARE_LAYOUT]="APP DU LAYOUT STEAM",[S_SHARE_NOT_CHOSEN]="NON CHOISI",[S_SHARE_WORKS]="FONCTIONNE",
+        [S_SHARE_PLAYABLE]="JOUABLE AVEC DES PROBLÈMES",[S_SHARE_MENUS]="MENUS SEULEMENT",[S_SHARE_NO_START]="NE DÉMARRE PAS",
         [S_SHARE_VERSION]="VERSION",[S_SHARE_NA]="N/A (64 BITS)",[S_SHARE_SCOPE]="PROFIL CHOISI: LECTURE SEULE",
         [S_ITEM_EXEC]="MODE D'EXÉCUTION",
         [S_HELP_EXEC]="COMMENT CET EXE S'EXÉCUTE, COMME DANS WINECFG: AUTOMATIQUE, DANS LE BUREAU, EN PROCESSUS "
@@ -1179,13 +1192,16 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_SHARE]="QR-CODE DER EINSTELLUNGEN DER GEWÄHLTEN EXE ZUM MELDEN IHRER KOMPATIBILITÄT. DATEI: "
                        "C:\\ORBIS\\COMPAT.",
         [S_SHARE_READING]="LESE REGISTRY...",
-        [S_SHARE_HELP]="DEN CODE MIT DEM HANDY SCANNEN: ER ÖFFNET DAS BERICHTSFORMULAR MIT DIESEN EINSTELLUNGEN. "
-                       "SPIELNAME, ERGEBNIS SOWIE KONSOLENMODELL UND FIRMWARE ERGÄNZEN.",
-        [S_SHARE_FOOT]="X: NEU LESEN     O: ZURÜCK",[S_SHARE_SAVED]="ABGELEGT IN",
+        [S_SHARE_HELP]="DEN CODE MIT DEM HANDY SCANNEN: ER ÖFFNET DAS AUSGEFÜLLTE BERICHTSFORMULAR. ZUERST DAS ERGEBNIS "
+                       "WÄHLEN; EINEN FEHLENDEN SPIELNAMEN ERGÄNZEN.",
+        [S_SHARE_FOOT]="LINKS/RECHTS: ERGEBNIS     X: NEU LESEN     O: ZURÜCK",[S_SHARE_SAVED]="ABGELEGT IN",
         [S_SHARE_NOT_SAVED]="DATEI NICHT GESPEICHERT",
         [S_SHARE_NO_ANSWER]="KEINE ANTWORT DER REGISTRY: MODUS UND DLLS FEHLEN",
         [S_SHARE_TOO_LONG]="ZU LANG FÜR EINEN QR-CODE: DATEI NUTZEN",[S_SHARE_NOT_READ]="FEHLT",
         [S_SHARE_MODE]="AUSFÜHRUNGSMODUS",[S_SHARE_BITS]="ARCHITEKTUR",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_GAME]="SPIEL",[S_SHARE_SOURCE]="HERKUNFT",[S_SHARE_STATUS]="ERGEBNIS",[S_SHARE_CONSOLE]="KONSOLE",
+        [S_SHARE_LAYOUT]="STEAM-LAYOUT-APP",[S_SHARE_NOT_CHOSEN]="NICHT GEWÄHLT",[S_SHARE_WORKS]="LÄUFT",
+        [S_SHARE_PLAYABLE]="SPIELBAR MIT PROBLEMEN",[S_SHARE_MENUS]="NUR MENÜS",[S_SHARE_NO_START]="STARTET NICHT",
         [S_SHARE_VERSION]="VERSION",[S_SHARE_NA]="ENTFÄLLT (64 BIT)",[S_SHARE_SCOPE]="GEWÄHLTES PROFIL: NUR LESEN",
         [S_ITEM_EXEC]="AUSFÜHRUNGSMODUS",
         [S_HELP_EXEC]="WIE DIESE EXE LÄUFT, WIE IN WINECFG: AUTOMATISCH, IM DESKTOP, IN GETRENNTEN PROZESSEN "
@@ -1395,13 +1411,16 @@ static const char *const strings[LANGS][STRINGS]={
         [S_HELP_SHARE]="QR CON LE IMPOSTAZIONI DELL'EXE SCELTO PER SEGNALARE LA COMPATIBILITÀ. SALVATO IN "
                        "C:\\ORBIS\\COMPAT.",
         [S_SHARE_READING]="LETTURA DEL REGISTRO...",
-        [S_SHARE_HELP]="INQUADRA IL CODICE CON IL TELEFONO: APRE IL MODULO DI SEGNALAZIONE CON QUESTE "
-                       "IMPOSTAZIONI. AGGIUNGI IL NOME DEL GIOCO, L'ESITO, MODELLO E FIRMWARE DELLA CONSOLE.",
-        [S_SHARE_FOOT]="X: RILEGGI     O: TORNA",[S_SHARE_SAVED]="SALVATO IN",
+        [S_SHARE_HELP]="INQUADRA IL CODICE CON IL TELEFONO: APRE IL MODULO DI SEGNALAZIONE GIÀ COMPILATO. SCEGLI PRIMA "
+                       "L'ESITO; AGGIUNGI IL NOME DEL GIOCO SE MANCA.",
+        [S_SHARE_FOOT]="SINISTRA/DESTRA: ESITO     X: RILEGGI     O: TORNA",[S_SHARE_SAVED]="SALVATO IN",
         [S_SHARE_NOT_SAVED]="IMPOSSIBILE SALVARE IL FILE",
         [S_SHARE_NO_ANSWER]="REGISTRO SENZA RISPOSTA: MANCANO MODO E DLL",
         [S_SHARE_TOO_LONG]="TROPPO LUNGO PER UN QR: USA IL FILE",[S_SHARE_NOT_READ]="NON LETTO",
         [S_SHARE_MODE]="MODO ESECUZIONE",[S_SHARE_BITS]="ARCHITETTURA",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_GAME]="GIOCO",[S_SHARE_SOURCE]="PROVENIENZA",[S_SHARE_STATUS]="ESITO",[S_SHARE_CONSOLE]="CONSOLE",
+        [S_SHARE_LAYOUT]="APP LAYOUT STEAM",[S_SHARE_NOT_CHOSEN]="NON SCELTO",[S_SHARE_WORKS]="FUNZIONA",
+        [S_SHARE_PLAYABLE]="GIOCABILE CON PROBLEMI",[S_SHARE_MENUS]="SOLO MENU",[S_SHARE_NO_START]="NON PARTE",
         [S_SHARE_VERSION]="VERSIONE",[S_SHARE_NA]="N/A (64 BIT)",[S_SHARE_SCOPE]="PROFILO SCELTO: SOLO LETTURA",
         [S_ITEM_EXEC]="MODO ESECUZIONE",
         [S_HELP_EXEC]="COME GIRA QUESTO EXE, COME IN WINECFG: AUTOMATICO, DENTRO IL DESKTOP, IN PROCESSI SEPARATI "
@@ -1537,13 +1556,16 @@ static const char *const strings[LANGS][STRINGS]={
                        "C:\\ORBIS\\COMPAT İÇİNE KAYDEDİLİR.",
         [S_SHARE_SCOPE]="SEÇİLİ PROFİL: SALT OKUNUR",
         [S_SHARE_READING]="KAYIT DEFTERİ OKUNUYOR...",
-        [S_SHARE_HELP]="KODU TELEFONLA OKUTUN: RAPOR FORMU BU AYARLARLA AÇILIR. OYUN ADINI, SONUCU, KONSOL MODELİNİ VE "
-                       "YAZILIM SÜRÜMÜNÜ EKLEYİN.",
-        [S_SHARE_FOOT]="X: TEKRAR OKU     O: GERİ",
+        [S_SHARE_HELP]="KODU TELEFONLA OKUTUN: RAPOR FORMU DOLDURULMUŞ OLARAK AÇILIR. ÖNCE SONUCU SEÇİN; OYUN ADI EKSİKSE "
+                       "EKLEYİN.",
+        [S_SHARE_FOOT]="SOL/SAĞ: SONUÇ     X: TEKRAR OKU     O: GERİ",
         [S_SHARE_SAVED]="KAYDEDİLDİ:",[S_SHARE_NOT_SAVED]="DOSYA KAYDEDİLEMEDİ",
         [S_SHARE_NO_ANSWER]="KAYIT DEFTERİ YANIT YOK: MOD VE DLL EKSİK",
         [S_SHARE_TOO_LONG]="QR KOD İÇİN ÇOK UZUN: DOSYAYI KULLANIN",[S_SHARE_NOT_READ]="OKUNMADI",
         [S_SHARE_MODE]="ÇALIŞMA MODU",[S_SHARE_BITS]="MİMARİ",[S_SHARE_DLLS]="DLL OVERRIDES",
+        [S_SHARE_GAME]="OYUN",[S_SHARE_SOURCE]="KAYNAK",[S_SHARE_STATUS]="SONUÇ",[S_SHARE_CONSOLE]="KONSOL",
+        [S_SHARE_LAYOUT]="STEAM DÜZEN UYGULAMASI",[S_SHARE_NOT_CHOSEN]="SEÇİLMEDİ",[S_SHARE_WORKS]="ÇALIŞIYOR",
+        [S_SHARE_PLAYABLE]="SORUNLARLA OYNANABİLİR",[S_SHARE_MENUS]="YALNIZCA MENÜLER",[S_SHARE_NO_START]="BAŞLAMIYOR",
         [S_SHARE_VERSION]="SÜRÜM",[S_SHARE_NA]="YOK (64-BİT)",
         [S_RENDER_RETRY]="YANIT YOK; X: TEKRAR DENE",
         [S_RENDER_RETRY_FOOT]="X: TEKRAR DENE     O: GERİ",
@@ -3843,7 +3865,10 @@ static void map_app_input(uint32_t pressed,uint32_t nav)
  * through "<overlay-share-poll>" and "<overlay-share-result>" (native/hw_pad.c), as RENDERER's requests go. */
 enum {SHARE_IDLE,SHARE_WAITING,SHARE_READY};
 static char share_program[64],share_mode[16],share_dlls_raw[PW_SHARE_DLL_TEXT],share_snippet[2048],share_url[4096],share_path[160];
-static int share_state,share_taken,share_answered,share_render=-1,share_saved,share_qr_ok,share_qr_of_url;
+static int share_state,share_taken,share_answered,share_render=-1,share_saved,share_qr_ok,share_qr_of_url,share_url_dlls;
+static int share_status=-1;  /* the result chosen on the screen (pw_share_status_word), -1 none; per program */
+static char share_status_program[64];
+extern unsigned pw_hw_firmware(void) __attribute__((weak));  /* native/wine_hardware.c: sceKernelGetSystemSwVersion */
 static uint64_t share_deadline_us;
 static struct pw_share share;
 static struct hw_qr share_qr;
@@ -3875,6 +3900,26 @@ static int share_write(const char *text,size_t length)
  * mode, for SHARE SETTINGS while it runs. app 0 clears them (the game ended, or a non-Steam game). */
 static unsigned long share_steam_app;
 static char share_steam_mode[16];
+/* Any game Big Picture started, Steam's or not: its program, name, source and (a Steam game's chosen) executable
+ * inside its folder, for SHARE SETTINGS while it runs; image NULL clears them */
+static char share_game_exe[64],share_game_name[81],share_game_launch[121];
+static const char *share_game_source;
+void pw_hw_share_game(const char *image,const char *name,int steam,int chosen);
+void pw_hw_share_game(const char *image,const char *name,int steam,int chosen)
+{
+    pthread_mutex_lock(&lock);
+    share_game_exe[0]=share_game_name[0]=share_game_launch[0]=0;share_game_source=NULL;
+    if(image && image[0]) {
+        const char *base=strrchr(image,'\\');
+        snprintf(share_game_exe,sizeof(share_game_exe),"%s",base?base+1:image);
+        pw_share_line(name,share_game_name,sizeof(share_game_name));
+        share_game_source=steam?"Steam":pw_share_source(image);
+        if(steam && chosen) pw_share_launch_exe(image,share_game_launch,sizeof(share_game_launch));
+    }
+    pthread_mutex_unlock(&lock);
+    if(pw_trace_on()) fprintf(stderr,"PWOVERLAY share game exe=%s source=%s chosen=%d\n",share_game_exe[0]?share_game_exe:"-",
+                              share_game_source?share_game_source:"-",chosen);
+}
 void pw_hw_share_steam(unsigned long app,const char *mode);
 void pw_hw_share_steam(unsigned long app,const char *mode)
 {
@@ -4159,18 +4204,43 @@ static void share_finish(void)
     if(keys) fclose(keys);
     if(pw_hw_app_version) snprintf(share.version,sizeof(share.version),"%s",pw_hw_app_version());
     if(pw_hw_app_release) snprintf(share.release,sizeof(share.release),"%s",pw_hw_app_release());
-    share.steam_app=share_steam_app;
-    snprintf(share.steam_mode,sizeof(share.steam_mode),"%s",share_steam_mode);
+    /* Big Picture's game when it is this program; another program's report gets no Steam app id of it */
+    const int started=share_game_exe[0] && !strcasecmp(share_game_exe,share_program);
+    if(started || !share_game_exe[0]) {
+        share.steam_app=share_steam_app;
+        snprintf(share.steam_mode,sizeof(share.steam_mode),"%s",share_steam_mode);
+    }
+    if(started) {
+        snprintf(share.game,sizeof(share.game),"%s",share_game_name);
+        share.source=share_game_source;
+        snprintf(share.launch_exe,sizeof(share.launch_exe),"%s",share_game_launch);
+    }
+    else share.source=pw_share_source(program_path(share_program));
+    share.status=pw_share_status_word(share_status);
+    share.model=pw_neo_pro==1?"PS4 Pro":pw_neo_pro==0?"PS4":NULL;
+    if(pw_hw_firmware) pw_share_firmware(pw_hw_firmware(),share.firmware,sizeof(share.firmware));
+    if(pw_steam_layout_app) {
+        const char *path=program_path(share_program);
+        share.layout_app=pw_steam_layout_app(strcmp(path,"-")?path:share_program,0);
+    }
     pw_share_snippet(&share,share_snippet,sizeof(share_snippet));
-    pw_share_url(&share,share_snippet,share_url,sizeof(share_url));
-    /* the form URL; when it does not fit version 20, the snippet alone, which a phone can still paste */
+    /* the form URL; when it does not fit version 20, without the DLL list (in the file), then the snippet alone,
+     * which a phone can still paste */
+    share_url_dlls=1;
+    pw_share_url(&share,1,share_url,sizeof(share_url));
     share_qr_of_url=share_url[0] && hw_qr_encode((const unsigned char *)share_url,strlen(share_url),0,&share_qr);
+    if(!share_qr_of_url && share.dlls[0]) {
+        share_url_dlls=0;
+        pw_share_url(&share,0,share_url,sizeof(share_url));
+        share_qr_of_url=share_url[0] && hw_qr_encode((const unsigned char *)share_url,strlen(share_url),0,&share_qr);
+    }
     share_qr_ok=share_qr_of_url || hw_qr_encode((const unsigned char *)share_snippet,strlen(share_snippet),0,&share_qr);
     size_t length=pw_share_text(&share,share_snippet,share_url,text,sizeof(text));
     share_saved=length && share_write(text,length);
     share_state=SHARE_READY;
-    fprintf(stderr,"PWOVERLAY share exe=%s registry=%d mode=%s dlls=%d render=%s url=%zu qr=%d saved=%d errno=%d\n",
-            share_program,share_answered,share.mode[0]?share.mode:"-",share.dlls_read,share.render?share.render:"-",
+    fprintf(stderr,"PWOVERLAY share exe=%s registry=%d mode=%s dlls=%d render=%s source=%s status=%d game=%d layout=%u "
+            "url=%zu qr=%d saved=%d errno=%d\n",share_program,share_answered,share.mode[0]?share.mode:"-",share.dlls_read,
+            share.render?share.render:"-",share.source?share.source:"-",share_status,share.game[0]!=0,share.layout_app,
             strlen(share_url),share_qr_ok?share_qr.version:0,share_saved,share_saved?0:errno);
 }
 /* lock held: X on SHARE SETTINGS, and X again on its screen */
@@ -4178,6 +4248,9 @@ static void share_open(void)
 {
     if(!pw_profile_allowed(edit_program)) {set_toast(str(S_PROFILE_EMPTY));return;}
     snprintf(share_program,sizeof(share_program),"%s",edit_program);
+    if(strcasecmp(share_status_program,share_program)) {
+        share_status=-1;snprintf(share_status_program,sizeof(share_status_program),"%s",share_program);
+    }
     share_state=SHARE_WAITING;share_taken=share_answered=0;share_render=-1;share_mode[0]=share_dlls_raw[0]=0;
     share_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
     view=VIEW_SHARE;
@@ -4229,11 +4302,16 @@ static int share_expire(uint64_t now)
     share_answered=0;share_finish();
     return 1;
 }
-/* lock held: O goes back to SYSTEM, X reads everything again */
-static void share_input(uint32_t pressed)
+/* lock held: O goes back to SYSTEM, X reads everything again, left and right choose the result (none first) */
+static void share_input(uint32_t pressed,uint32_t nav)
 {
     if(pressed&ORBIS_PAD_BUTTON_CIRCLE) {view=VIEW_PANEL;return;}
-    if((pressed&ORBIS_PAD_BUTTON_CROSS) && share_state==SHARE_READY) share_open();
+    if((pressed&ORBIS_PAD_BUTTON_CROSS) && share_state==SHARE_READY) {share_open();return;}
+    if(share_state!=SHARE_READY || !(nav&(NAV_LEFT|NAV_RIGHT))) return;
+    int was=share_status;
+    if((nav&NAV_LEFT) && share_status>-1) share_status--;
+    if((nav&NAV_RIGHT) && share_status<3) share_status++;
+    if(share_status!=was) share_finish();
 }
 static uint32_t directions(const OrbisPadData *data)
 {
@@ -4540,7 +4618,7 @@ int pw_hw_overlay_pad(const OrbisPadData *data)
     else if((view==VIEW_KEYBOARD || view==VIEW_PROFILE_NAME || view==VIEW_DLL_NAME) && (pressed || nav)) {keyboard_input(pressed,nav);changed=1;}
     else if(view==VIEW_MAPPER && (pressed || nav)) {mapper_input(pressed,nav);changed=1;}  /* 04.36 */
     else if(view==VIEW_PROFILES && (pressed || nav)) {profile_picker_input(pressed,nav);changed=1;}
-    else if(view==VIEW_SHARE && pressed) {share_input(pressed);changed=1;}
+    else if(view==VIEW_SHARE && (pressed || nav)) {share_input(pressed,nav);changed=1;}
     else if(view==VIEW_DLLS && (pressed || nav)) {dlls_input(pressed,nav);changed=1;}
     else if(view==VIEW_DLL_ADD && (pressed || nav)) {dll_add_input(pressed,nav);changed=1;}
     else if(view==VIEW_DLL_PRESET && (pressed || nav)) {dll_pick_input(pressed,nav);changed=1;}
@@ -5420,11 +5498,24 @@ static void draw_mapper(const struct surface *s)
     text(s,40,s->height-28,str(map_app_editing?S_KM_APP_FOOT:map_picking?S_KM_PICK_FOOT:dirty?S_KM_FOOT_DIRTY:S_KM_FOOT),
          C_TEXT,2);
 }
+/* a value cut to `room` pixels with "...", at a UTF-8 character's start */
+static const char *share_fit(const char *in,char *out,size_t size,int room)
+{
+    snprintf(out,size,"%s",in);
+    if(text_width(out,2)<=room) return out;
+    for(size_t n=strlen(out);n>0;n--) {
+        if(((unsigned char)out[n]&0xc0)==0x80) continue;
+        snprintf(out+n,size-n,"...");
+        if(text_width(out,2)<=room) return out;
+    }
+    return out;
+}
 /* SHARE SETTINGS' screen: the QR code on white at the left, the values at the right, the band at the bottom */
 static void draw_share(const struct surface *s)
 {
     enum {TOP=72,FOOT=624,ROW=24};
-    char line[160],value[sizeof(share.dlls)];
+    static const int status_strings[]={S_SHARE_WORKS,S_SHARE_PLAYABLE,S_SHARE_MENUS,S_SHARE_NO_START};
+    char line[160],value[sizeof(share.dlls)],game[sizeof(share.game)+4],console[32],layout[16];
     int right=s->width-40,x=40,y=TOP+8;
     fill(s,0,0,s->width,s->height,C_PANEL);
     text(s,40,18,str(S_ITEM_SHARE),C_TEXT,3);
@@ -5442,15 +5533,29 @@ static void draw_share(const struct surface *s)
                 if(share_qr.dark[my*share_qr.size+mx]) fill(s,40+(mx+4)*px,qy+(my+4)*px,px,px,C_BLACK);
             x=40+side+40;
         }
-        if(!share_qr_ok || !share_qr_of_url) {text(s,x,y,str(S_SHARE_TOO_LONG),C_OFF,2);y+=ROW;}
+        if(!share_qr_ok || !share_qr_of_url || !share_url_dlls) {text(s,x,y,str(S_SHARE_TOO_LONG),C_OFF,2);y+=ROW;}
         if(!share_answered) y=wrapped(s,x,y,(right-x)/12,str(S_SHARE_NO_ANSWER),C_OFF,2,FOOT-8);
+        /* RESULT, the one choice here: highlighted, with the arrows' hint until one is chosen */
+        {
+            const char *chosen=share_status>=0 && share_status<4?str(status_strings[share_status]):str(S_SHARE_NOT_CHOSEN);
+            snprintf(line,sizeof(line),"< %s >",chosen);
+            fill(s,x-6,y-3,right-x+12,ROW-2,C_ITEM);
+            text(s,x,y,str(S_SHARE_STATUS),C_TEXT,2);
+            text(s,right-text_width(line,2),y,line,share_status<0?C_OFF:C_EDGE,2);
+            y+=ROW+4;
+        }
+        snprintf(console,sizeof(console),"%s %s",share.model?share.model:"?",share.firmware[0]?share.firmware:"?");
+        if(share.layout_app) snprintf(layout,sizeof(layout),"%u",share.layout_app);
+        else snprintf(layout,sizeof(layout),"none");
+        share_fit(share.game[0]?share.game:"?",game,sizeof(game),right-x-text_width(str(S_SHARE_GAME),2)-24);
         const char *rows[][2]={
+            {str(S_SHARE_GAME),game},{str(S_SHARE_SOURCE),share.source?share.source:"?"},{str(S_SHARE_CONSOLE),console},
             {str(S_SHARE_VERSION),share.version[0]?share.version:"?"},
             {str(S_SHARE_BITS),share.bits==32?"32":share.bits==64?"64":"?"},
             {str(S_SHARE_MODE),share.mode[0]?share.mode:str(S_SHARE_NOT_READ)},
             {str(S_ENTRY_RENDER),share.render?share.render:share.bits==64?str(S_SHARE_NA):str(S_SHARE_NOT_READ)},
             {str(S_ENTRY_FPS),share.fps},{str(S_ENTRY_FRAMEGEN),str(share.fg?S_ON:S_OFF)},
-            {str(S_ENTRY_STRETCH),str(share.stretch?S_ON:S_OFF)},{str(S_ENTRY_CONTROL),share.pad},
+            {str(S_ENTRY_STRETCH),str(share.stretch?S_ON:S_OFF)},{str(S_ENTRY_CONTROL),share.pad},{str(S_SHARE_LAYOUT),layout},
             {str(S_ENTRY_CURSOR),share.cursor},{str(S_SWAPSTICKS),str(share.swapsticks?S_ON:S_OFF)},
             {str(S_SWAPBUTTONS),str(share.swapbuttons?S_ON:S_OFF)},{str(S_ENTRY_MOUSE),str(share.rsmouse?S_ON:S_OFF)},
             {str(S_ITEM_KEYMAP),share.keys}};

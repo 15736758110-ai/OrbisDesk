@@ -12,10 +12,14 @@ probó cada uno. Para reportar hace falta una cuenta de GitHub, pero no saber gi
 ## Mandar un reporte
 
 Abrí un issue nuevo con el formulario **Compatibility report** (`.github/ISSUE_TEMPLATE/compat-report.yml`), o usá
-**Reportar un juego** en el sitio. El formulario pide:
+**Reportar un juego** en el sitio. El código QR de [COMPARTIR AJUSTES](#exportar-la-configuración-compartir-ajustes)
+de OrbisDesk abre un segundo formulario, **Compatibility report (from the console)** (`compat-report-console.yml`), ya
+completo. Tiene las mismas etiquetas, pero sus campos son de texto, porque GitHub no completa listas desplegables
+desde un link. Los dos se leen igual, así que las etiquetas de ambos formularios tienen que ser idénticas. El
+formulario pide:
 
 - El juego: nombre, nombre del ejecutable (sin carpeta), app id de Steam para juegos de Steam, y de dónde viene
-  (`steam`, `retail-disc`, `other`). GOG todavía no está soportado.
+  (`steam`, `gog`, `epic`, `retail-disc`, `other`).
 - El resultado: `works`, `playable-issues`, `menus-only` o `does-not-start`.
 - La versión de OrbisDesk (se ve en la pantalla de carga, `NN.NN`) y la etiqueta de release, el modelo de consola
   (`ps4`, `ps4-slim`, `ps4-pro`) y el firmware.
@@ -32,6 +36,7 @@ Abrí un issue nuevo con el formulario **Compatibility report** (`.github/ISSUE_
 | Límite de FPS | L3+R3 → PERFORMANCE | `30` (predeterminado), `off`, `60`, `auto` |
 | Generación de cuadros, estirar, intercambiar sticks, intercambiar A/B y X/Y, mouse en el stick derecho | L3+R3 | activado o no |
 | Control | L3+R3 → CONTROLS | `generic`, `x360`, `xone`, `dualsense` |
+| App id de Steam del layout del control | L3+R3 → CONTROLS → KEY MAPPING → STEAM APP | un número; vacío si no hay |
 | Cursor | L3+R3 → CONTROLS | `game`, `always`, `hidden` |
 | Mapeo de teclas | L3+R3 → CONTROLS → KEY MAPPING | `none`, `default`, `custom` |
 | Entradas de registry seed | `registry.seed` en la carpeta del juego | solo la sección y el nombre del valor |
@@ -41,6 +46,10 @@ Abrí un issue nuevo con el formulario **Compatibility report** (`.github/ISSUE_
 
 Una entrada de registry seed guarda **dónde** va un valor, nunca el valor. Algunos valores son claves de CD (el
 `HKCU\Software\Valve\Half-Life\Settings "Key"` de Half-Life); una línea con un valor se rechaza.
+
+En el formulario de la consola las opciones se escriben: las palabras de las listas o las guardadas, en mayúsculas o
+minúsculas (`GOG`, `retail-disc`, `Playable with issues`), y los interruptores como una lista de los que están
+activados (`frame_gen, stretch`) o `none`.
 
 El campo **OrbisDesk settings snippet** acepta una línea como
 `odc1;exe=mdk.exe;bits=32;mode=translator;dll=dxgi:native,builtin;fps=30;fg=0` y reemplaza los campos que coinciden.
@@ -195,18 +204,25 @@ como números, así que un reporte de una build de desarrollo cuenta como más n
 
 ## Exportar la configuración: COMPARTIR AJUSTES
 
-**Estado, 2026-12-05: implementado y probado solo en el host; no está en un paquete ni se probó en una consola.**
+**Estado, 2026-12-05: implementado y probado solo en el host; no está en un paquete ni se probó en una consola.
+2026-12-17: el reporte completo (el formulario de la consola), también probado solo en el host.**
 
-L3+R3 → SISTEMA → **COMPARTIR AJUSTES** muestra los ajustes del perfil de EXE elegido como un código QR de este
-formulario, y escribe el mismo texto en `C:\orbis\compat\<exe>.txt`. Se escanea con el teléfono: el formulario se
-abre con el EXE, la versión y el release de OrbisDesk, y el campo **OrbisDesk settings snippet** ya completos. El
-jugador todavía elige el nombre del juego, el resultado, el modelo y el firmware de la consola. La pantalla está en
-[el menú del overlay](OVERLAY_MENU-es.md#compartir-ajustes).
+L3+R3 → SISTEMA → **COMPARTIR AJUSTES** muestra los ajustes del perfil de EXE elegido como un código QR del formulario
+de la consola, y escribe el mismo texto en `C:\orbis\compat\<exe>.txt`. El jugador elige el resultado en la pantalla
+(izquierda y derecha) y escanea el código con el teléfono: el formulario se abre con todos los campos que la consola
+conoce ya completos. Solo falta marcar la casilla de privacidad, y el nombre del juego cuando OrbisDesk no lo
+conoce. La pantalla está en [el menú del overlay](OVERLAY_MENU-es.md#compartir-ajustes).
 
-- **Qué contiene:** el nombre del EXE (se omite cuando el formulario lo rechazaría), la arquitectura que conoce el
-  overlay, el modo de ejecución, los DLL overrides, el renderizado (programas de 32 bits), el límite de FPS, la
-  generación de cuadros, estirar, el control, el cursor, los intercambios de sticks y botones, el mouse en el stick
-  derecho, si existe un archivo de mapeo de teclas (`custom` o `none`), y la versión y el release.
+- **Qué contiene:** el resultado elegido en la pantalla. El nombre y el origen del juego cuando lo inició Big Picture;
+  si no, el origen sale de la carpeta desde la que arrancó el programa: la biblioteca de Steam es `Steam`,
+  `/data/orbisdesk/gog-games` es `GOG`, `/data/orbisdesk/epic-games` es `Epic`, cualquier otra `Other`. El app id y el modo de inicio
+  de un juego de Steam, y el ejecutable dentro de su carpeta cuando el usuario eligió uno. El modelo de consola
+  (`PS4 Pro` en una Pro, si no `PS4`; una Slim no se distingue) y el firmware. El nombre del EXE (se omite cuando el
+  formulario lo rechazaría), la arquitectura que conoce el overlay, el modo de ejecución, los DLL overrides, el
+  renderizado (programas de 32 bits), el límite de FPS, la generación de cuadros, estirar, el control, el app id de
+  Steam del layout del control, el cursor, los intercambios de sticks y botones, el mouse en el stick derecho, si
+  existe un archivo de mapeo de teclas (`custom` o `none`), y la versión y el release. El campo del snippet lleva
+  solo `odc1`, que marca el reporte como exportado.
 - **De dónde salen los valores del registro:** el worker de registro de Explorer, el mismo que usa RENDERIZADO, lee el
   modo de ejecución como lo lee winecfg (un perfil por ruta bajo `HKCU\Software\OrbisDesk\Execution` cuya ruta
   termina en el nombre del EXE, después `AppDefaults\<exe>\OrbisExecutionMode`, después `OrbisRunsAlone`) y los
@@ -215,10 +231,11 @@ jugador todavía elige el nombre del juego, el resultado, el modelo y el firmwar
   el modo y los DLL overrides no se leyeron.
 - **Qué nunca contiene:** rutas, valores de registry seed, nombres de cuenta, tokens, direcciones IP ni IDs de consola.
 - **El código QR:** el codificador propio de OrbisDesk ([hw_qr.h](../native/hw_qr.h)), modo byte, nivel M (L cuando
-  M no alcanza), hasta la versión 20. Un link típico del formulario tiene unos 210 caracteres, versión 15. Un link
-  demasiado largo para la versión 20 pasa a un QR de la línea de configuración sola; el archivo siempre tiene las dos.
-- **Juegos de Steam:** el modo de lanzamiento de Steam está en la carpeta del juego, que el overlay no lee; se elige
-  en el formulario.
+  M no alcanza), hasta la versión 20 (858 bytes en nivel L). Un reporte completo tiene entre 350 y 600 bytes. Un link
+  que no entra deja afuera los DLL overrides (`DEMASIADO LARGO PARA UN QR: USA EL ARCHIVO`) y, si tampoco alcanza,
+  pasa a un QR de la línea de configuración sola; el archivo siempre tiene el link completo y la línea.
+- **Juegos de Steam:** el app id y el modo de inicio se conocen mientras corre un juego que inició Big Picture; un
+  juego iniciado de otra forma los deja para el formulario.
 
 ## Activarlo (maintainer, una vez)
 

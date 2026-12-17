@@ -53,6 +53,16 @@ const char *pw_hw_app_version(void);
 const char *pw_hw_app_version(void) {return HW_VERSION;}
 const char *pw_hw_app_release(void);
 const char *pw_hw_app_release(void) {return HW_RELEASE;}
+/* the console's firmware for SHARE SETTINGS (native/hw_overlay.c, native/hw_share.h pw_share_firmware): the BCD
+ * Version of sceKernelGetSystemSwVersion (0x11000001 for 11.00), 0 when it fails */
+unsigned pw_hw_firmware(void);
+unsigned pw_hw_firmware(void)
+{
+    OrbisKernelSwVersion version;
+    memset(&version,0,sizeof(version));
+    version.Size=sizeof(version);
+    return sceKernelGetSystemSwVersion(&version)?0:version.Version;
+}
 #define HW_DIR "/data/orbisdesk/w303"
 #define HW_EXE "C:\\windows\\explorer.exe"
 #define HW_RESULT "text-result.txt"
