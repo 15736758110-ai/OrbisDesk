@@ -157,6 +157,56 @@ std::string RegistrySeed(const std::vector<pg::RegistrySetting>& settings, std::
          seed;
 }
 
+// GOG Galaxy's own key for an installed game, HKLM\Software\GOG.com\Games\<id>, with the value names Galaxy
+// writes. Galaxy writes it at every install; a game's install script doesn't, but its launcher may read it: Diablo's
+// DiabloLauncher.exe reads "PATH" there and starts <PATH>\DX\Diablo.exe, and does nothing when the key is missing.
+// It goes first in the seed, so a value the game's script sets there wins. Empty without the game's Windows folder.
+std::vector<pg::RegistrySetting> GalaxyGameKey(const InstallRecord& record, const std::string& windows_root) {
+  std::vector<pg::RegistrySetting> out;
+  if (windows_root.empty() || !record.product_id) return out;
+  const auto windows = [&](const std::string& relative) {
+    std::string path = windows_root;
+    if (relative.empty()) return path;
+    path += '\\';
+    for (const char c : relative) path += c == '/' ? '\\' : c;
+    return path;
+  };
+  const std::string id = std::to_string(record.product_id);
+  const auto add = [&](const char* name, const std::string& data) {
+    pg::RegistrySetting setting;
+    setting.machine = true;
+    setting.key = "Software\\GOG.com\\Games\\" + id;
+    setting.name = name;
+    setting.type = pg::RegistrySetting::Type::kString;
+    setting.data = data;
+    out.push_back(std::move(setting));
+  };
+  add("path", windows_root);
+  add("gameID", id);
+  add("productID", id);
+  add("gameName", record.title);
+  add("buildId", record.build_id);
+  add("langCode", record.language);
+  if (!record.launch_exe.empty()) {
+    const std::string exe = windows(record.launch_exe);
+    const auto slash = record.launch_exe.find_last_of('/');
+    add("exe", exe);
+    add("exeFile", slash == std::string::npos ? record.launch_exe : record.launch_exe.substr(slash + 1));
+    add("workingDir", windows(record.launch_working_dir));
+    add("launchCommand", "\"" + exe + "\"" + (record.launch_arguments.empty() ? "" : " " + record.launch_arguments));
+    add("launchParam", record.launch_arguments);
+  }
+  return out;
+}
+
+// The seed's values: Galaxy's key, then the scripts'.
+std::vector<pg::RegistrySetting> SeedValues(const InstallRecord& record, const std::string& windows_root,
+                                            const std::vector<pg::RegistrySetting>& scripts) {
+  auto values = GalaxyGameKey(record, windows_root);
+  values.insert(values.end(), scripts.begin(), scripts.end());
+  return values;
+}
+
 // A small file's text (registry.seed's, to tell whether an update changes it); empty when it can't be read.
 std::string ReadSmallFile(const std::string& path) {
   FILE* file = fopen(path.c_str(), "rb");
@@ -503,7 +553,8 @@ InstallOutcome RunInstall(Account& account, const InstallJob& job, const Install
   result.scripts = scripts.scripts;
   result.script_failures = scripts.failures;
   bool seed_changed = false;
-  if (!WriteSeed(job.root, scripts.registry, &record.registry_values, &seed_changed)) {
+  if (!WriteSeed(job.root, SeedValues(record, job.windows_root, scripts.registry), &record.registry_values,
+                 &seed_changed)) {
     log(game + " step=registry result=failed errno=" + std::to_string(errno));
     record.registry_values = 0;
   }
@@ -587,7 +638,7 @@ UpdateOutcome RunUpdate(Account& account, const std::string& root, const std::st
       auto next = ReadInstallRecordFile(record_path);
       if (!next) return;  // put in place by an earlier try: it has both already
       bool changed = false;  // Play applies the seed again whether or not it changed: the caller arms it
-      if (!WriteSeed(folder, scripts.registry, &next->registry_values, &changed)) {
+      if (!WriteSeed(folder, SeedValues(*next, windows_root, scripts.registry), &next->registry_values, &changed)) {
         log("step=registry result=failed errno=" + std::to_string(errno));
         next->registry_values = 0;
       }
@@ -727,6 +778,33 @@ UpdateOutcome RunUpdate(Account& account, const std::string& root, const std::st
     return result;
   }
   return apply();
+}
+
+bool RefreshRegistrySeed(const std::string& root, std::string windows_root, InstallRecord* record) {
+  while (!windows_root.empty() && windows_root.back() == '\\') windows_root.pop_back();
+  if (!record || windows_root.empty()) return false;
+  std::vector<std::uint64_t> products = record->products;
+  if (products.empty()) products.push_back(record->product_id);
+  std::vector<pg::RegistrySetting> scripts;
+  for (const auto product : products) {
+    const auto path = pg::FindScriptFile(root, product);
+    const auto script = path ? pg::ReadScript(*path) : std::nullopt;
+    if (!script) continue;
+    pg::ScriptContext context;
+    context.game_root = root;
+    context.support_root = root + "/" + pg::kGogDirName + "/support/" + std::to_string(product);
+    context.product = std::to_string(product);
+    context.gog_language = record->language;
+    context.windows_app = windows_root;
+    const auto values = pg::PlanRegistry(*script, context, nullptr);
+    scripts.insert(scripts.end(), values.begin(), values.end());
+  }
+  std::size_t values = 0;
+  bool changed = false;
+  if (!WriteSeed(root, SeedValues(*record, windows_root, scripts), &values, &changed) || !changed) return false;
+  record->registry_values = values;
+  WriteInstallRecord(root, *record);
+  return true;
 }
 
 }  // namespace orbisdesk::gog

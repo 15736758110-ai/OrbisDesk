@@ -685,7 +685,14 @@ bool GogPlay(Shell& shell, const Game& game) {
     note("PWGOG play redist plan=failed errno=%d", errno);
     pending.clear();
   }
-  const bool seed = RegistrySeedArmed(root);
+  // a game an older OrbisDesk installed gets the seed this one writes (Galaxy's key, HKLM/HKCU script values)
+  if (og::RefreshRegistrySeed(root, windows_root, &*record))
+    note("PWGOG play registry_seed refreshed values=%zu armed=%d", record->registry_values,
+         orbisdesk::SetRegistrySeedState(root, "pending"));
+  // an applied seed goes to steam-open too, which writes back any of its values the registry lost since
+  // (RegistrySeedToApply)
+  const bool armed = RegistrySeedArmed(root);
+  const bool seed = RegistrySeedToApply(root);
   if (seed || !pending.empty()) {
     // the launch plan steam-open --play reads (PrepareNonSteamRegistrySeed's): the seed, the redistributables, then
     // the game
@@ -718,8 +725,8 @@ bool GogPlay(Shell& shell, const Game& game) {
       entry.image = "C:\\orbis\\steam-open.exe";
       entry.arguments = "--play " + std::to_string(game.app);
       entry.directory = "C:\\orbis";
-      note("PWGOG play registry_seed=%d values=%zu redist_run=%zu", seed, seed ? record->registry_values : 0,
-           pending.size());
+      note("PWGOG play registry_seed=%d armed=%d values=%zu redist_run=%zu", seed, armed,
+           seed ? record->registry_values : 0, pending.size());
     }
   }
   note("PWGOG play start generation=%d chosen=%d", record->generation, program.chosen);

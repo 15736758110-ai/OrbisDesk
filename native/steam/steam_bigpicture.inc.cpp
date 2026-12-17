@@ -1338,9 +1338,19 @@ bool RegistrySeedArmed(const std::string& root) {
   return prefix.empty() || state != "applied " + prefix;
 }
 
+// A seed steam-open reads on Play: an armed one, or one already applied (2026-12-14). The registry is not durable
+// across packages (an older package's install rebuilt system.reg without the keys made on the console, and GOG
+// Diablo's launcher lost its key), so steam-open writes back each value of an applied seed the registry no longer
+// has; values still there are left as the game changed them.
+bool RegistrySeedToApply(const std::string& root) {
+  if (RegistrySeedArmed(root)) return true;
+  return orbisdesk::PathExists(orbisdesk::RegistrySeedPath(root)) &&
+         orbisdesk::RegistrySeedState(root).rfind("applied ", 0) == 0;
+}
+
 LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& record, const std::string& root) {
   LaunchPlan plan;
-  if (RegistrySeedArmed(root)) {
+  if (RegistrySeedToApply(root)) {
     plan.registry_seed = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedPath(root));
     plan.registry_state = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedStatePath(root));
     if (plan.registry_seed.empty() || plan.registry_state.empty()) {
@@ -1600,7 +1610,7 @@ std::string LaunchModeUnavailable(int mode, const std::string& root, const orbis
 // (the ColdClient loader, or an Online game prepared by this client first)
 bool ShortcutThroughLauncher(std::uint32_t app, const std::string& root) {
   return ReadColdClient(root).on || CurrentLaunchMode(root) == kModeOnline || CloudRouted(app) ||
-         RegistrySeedArmed(root);
+         RegistrySeedToApply(root);
 }
 
 bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk::InstalledRecord& record);
@@ -2001,7 +2011,7 @@ NonSteamSeedRoute PrepareNonSteamRegistrySeed(const Game& game, orbisdesk::Launc
 
   const std::string state = orbisdesk::RegistrySeedState(root);
   if (state.empty() && !orbisdesk::SetRegistrySeedState(root, "pending")) return NonSteamSeedRoute::kError;
-  if (!RegistrySeedArmed(root))
+  if (!RegistrySeedToApply(root))
     return state == "none" || state == "legacy" || state.rfind("applied", 0) == 0 ? NonSteamSeedRoute::kNone
                                                                                   : NonSteamSeedRoute::kError;
 
@@ -2084,7 +2094,7 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
   ApplyPendingLaunchMode(game);
   WriteLaunchModes(game);
   RefreshLaunchPlan(game.app);  // its shortcut and steam://run start what this Play does
-  if (RegistrySeedArmed(root)) {
+  if (RegistrySeedToApply(root)) {
     // The helper is a Wine guest, so it can update the shared prefix with RegSetValueEx before
     // starting this title. It then runs the launch plan: a Cloud or Online game comes back here
     // (ServeOnlineRequest) with the seed applied, for its Cloud check.

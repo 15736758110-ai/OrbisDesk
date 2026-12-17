@@ -164,7 +164,9 @@ int main(int argc,char** argv){
  assert(seeded_plan.ok&&seeded_plan.registry_seed==game_root+"/registry.seed");
  assert(seeded_plan.registry_state==game_root+"/registry.seed.state");
  assert(ShortcutThroughLauncher(game.app,game_root));
- registry_seed_prefix="0123456789abcdef";registry_seed_state="applied 0123456789abcdef";assert(!ShortcutThroughLauncher(game.app,game_root));
+ registry_seed_prefix="0123456789abcdef";registry_seed_state="applied 0123456789abcdef";
+ // applied to this prefix: still read on Play, so values the registry lost since are written back
+ assert(ShortcutThroughLauncher(game.app,game_root)&&PlanLaunch(game.app,record,game_root).registry_seed==game_root+"/registry.seed");
  registry_seed_prefix="fedcba9876543210";assert(ShortcutThroughLauncher(game.app,game_root));
  registry_seed_prefix.clear();assert(ShortcutThroughLauncher(game.app,game_root));registry_seed_prefix="0123456789abcdef";
  registry_seed_state="failed";assert(ShortcutThroughLauncher(game.app,game_root));
@@ -180,7 +182,11 @@ int main(int argc,char** argv){
  assert(imported_plan.find("registry_seed="+game_root+"/registry.seed\n")!=std::string::npos);
  assert(imported_plan.find("command=\""+game_root+"/game.exe\" -windowed\n")!=std::string::npos);
  assert(registry_seed_state=="pending");registry_seed_state="applied 0123456789abcdef";
- assert(PrepareNonSteamRegistrySeed(imported,&imported_launch)==NonSteamSeedRoute::kNone);
+ orbisdesk::LaunchEntry applied_launch;
+ assert(PrepareNonSteamRegistrySeed(imported,&applied_launch)==NonSteamSeedRoute::kReady&&registry_seed_state=="applied 0123456789abcdef");
+ registry_seed_state="none";orbisdesk::LaunchEntry none_launch;
+ assert(PrepareNonSteamRegistrySeed(imported,&none_launch)==NonSteamSeedRoute::kNone);
+ registry_seed_state="applied 0123456789abcdef";
  registry_seed_prefix="fedcba9876543210";orbisdesk::LaunchEntry other_prefix;
  assert(PrepareNonSteamRegistrySeed(imported,&other_prefix)==NonSteamSeedRoute::kReady&&registry_seed_state=="applied 0123456789abcdef");
  registry_seed_prefix="0123456789abcdef";
