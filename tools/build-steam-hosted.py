@@ -190,9 +190,10 @@ for name in ('publisher_account','publisher_manifest','publisher_pack','publishe
     compile(cxx,src/'runtime'/(name+'.cpp'),name='publisher_'+name,
             extra=STAT_FIX if name not in ('tzst_archive','phone_relay') else ())
 compile(cxx,ROOT/'native/steam/rockstar_support.cpp',name='rockstar_support',strict=True,extra=STAT_FIX)
-for name in ('7zArcIn','7zBuf','7zCrc','7zCrcOpt','7zStream','Bcj2','Bra86'):
-    compile(cc,LZMA/(name+'.c'),name='publisher_'+name,extra=('-I',LZMA))
-compile(cc,PUBLISHER/'runtime/unsupported_7z_decode.c',name='publisher_unsupported_7z_decode',extra=('-I',LZMA))
+for name in ('7zArcIn','7zBuf','7zCrc','7zCrcOpt','7zStream','7zDec','Bcj2','Bra86'):
+    extra=('-I',LZMA)
+    if name == '7zDec': extra+=('-DZ7_NO_METHODS_FILTERS','-DZ7_NO_METHOD_LZMA2')
+    compile(cc,LZMA/(name+'.c'),name='publisher_'+name,extra=extra)
 compile(cc,QRDIR/'qrcodegen.c')
 compile(cc,ROOT/'native/steam/steam_tls.c',strict=True)
 compile(cc,ROOT/'native/steam/steam_ui.c',strict=True)

@@ -228,6 +228,39 @@ def revise(path,old,new):
     if path not in extra:extra[path]=[text,text]
     if text.count(old)!=1:raise SystemExit('Unexpected server adaptation context: '+path)
     target.write_text(text.replace(old,new));extra[path][1]=target.read_text()
+# Rockstar Playden's helper is a real, separate Windows process. The game remains a guest thread of explorer,
+# so Wine's server reports explorer as its parent. kernelbase publishes just the helper PID in the host TEB's
+# UserReserved[5]; this Unix NTDLL overlay substitutes it only for the current guest process.
+revise('dlls/ntdll/unix/process.c','''                            pbi.UniqueProcessId = reply->pid;
+                            pbi.InheritedFromUniqueProcessId = reply->ppid;
+                            if (is_old_wow64())''','''                            pbi.UniqueProcessId = reply->pid;
+                            pbi.InheritedFromUniqueProcessId = reply->ppid;
+                            if (NtCurrentTeb()->UserReserved[5] &&
+                                reply->pid == HandleToULong( NtCurrentTeb()->ClientId.UniqueProcess ))
+                                pbi.InheritedFromUniqueProcessId = UlongToHandle( (ULONG_PTR)NtCurrentTeb()->UserReserved[5] );
+                            if (is_old_wow64())''')
+revise('dlls/ntdll/unix/process.c','''                            pbi.UniqueProcessId = reply->pid;
+                            pbi.InheritedFromUniqueProcessId = reply->ppid;
+                        }
+                    }
+                    SERVER_END_REQ;
+
+                    memcpy( info, &pbi, sizeof(PROCESS_BASIC_INFORMATION64) );''','''                            pbi.UniqueProcessId = reply->pid;
+                            pbi.InheritedFromUniqueProcessId = reply->ppid;
+                            if (NtCurrentTeb()->UserReserved[5] &&
+                                reply->pid == HandleToULong( NtCurrentTeb()->ClientId.UniqueProcess ))
+                                pbi.InheritedFromUniqueProcessId = (ULONG_PTR)NtCurrentTeb()->UserReserved[5];
+                        }
+                    }
+                    SERVER_END_REQ;
+
+                    memcpy( info, &pbi, sizeof(PROCESS_BASIC_INFORMATION64) );''')
+revise('dlls/ntdll/unix/system.c','''            nt_process->UniqueProcessId = UlongToHandle(server_process->pid);
+            nt_process->ParentProcessId = UlongToHandle(server_process->parent_pid);''','''            nt_process->UniqueProcessId = UlongToHandle(server_process->pid);
+            nt_process->ParentProcessId = UlongToHandle(server_process->parent_pid);
+            if (NtCurrentTeb()->UserReserved[5] &&
+                server_process->pid == HandleToULong( NtCurrentTeb()->ClientId.UniqueProcess ))
+                nt_process->ParentProcessId = UlongToHandle( (ULONG_PTR)NtCurrentTeb()->UserReserved[5] );''')
 revise('dlls/ntdll/unix/file.c','#define stat(path,buffer) pw_wine_stat(path,buffer)\n#define fstat(fd,buffer) pw_wine_fstat(fd,buffer)\n#define lstat(path,buffer) pw_wine_lstat(path,buffer)', '#ifndef PW_WINE_POSIX_H\n#define stat(path,buffer) pw_wine_stat(path,buffer)\n#define fstat(fd,buffer) pw_wine_fstat(fd,buffer)\n#define lstat(path,buffer) pw_wine_lstat(path,buffer)\n#endif')
 # 2026-12-06: files written while the console's clock was unset carry dates near 1970-01-01 UTC, which the
 # console's local time (UTC-8) makes 1969. MSVC's C runtime refuses a year before 1970 when _stat or _findfirst

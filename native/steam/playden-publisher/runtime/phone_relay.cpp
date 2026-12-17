@@ -466,7 +466,14 @@ PhoneRelayStatus PhoneRelay::Status() const {
 }
 
 void PhoneRelay::Close() {
-  if (state_) state_->stop = true;
+  if (!state_) return;
+  state_->stop = true;
+  // The submit callback can be in a publisher HTTPS exchange. Do not block Big Picture's UI thread
+  // waiting for it; Run owns a shared_ptr<State> until it finishes, so detaching is safe here.
+  if (state_->joinable) {
+    pthread_detach(state_->thread);
+    state_->joinable = false;
+  }
 }
 
 void PhoneRelay::Stop() {

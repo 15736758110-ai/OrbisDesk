@@ -1581,9 +1581,18 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
       plan.message = "There is no Windows executable to start (" + entry.skipped + ").";
       return plan;
     }
-    plan.ok = plan.online = true;
+    plan.online = true;
     plan.start = entry;
-    if (rockstar_staged && !set_rockstar_launch()) return plan;
+    if (rockstar_staged && !set_rockstar_launch()) {
+      plan.ok = false;
+      plan.helper_image.clear();
+      plan.helper_directory.clear();
+      plan.helper_ready.clear();
+      plan.helper_credential.clear();
+      plan.helper_wait = 0;
+      return plan;
+    }
+    plan.ok = true;
     return plan;
   }
   if (rockstar_staged) {
@@ -2114,19 +2123,45 @@ std::string OnlineEnvironment(std::uint32_t app, const orbisdesk::InstalledRecor
 bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRecord& record, const std::string& root,
                    orbisdesk::LaunchEntry* entry) {
   trace_note("PWSTEAM online prepare begin app=%u", game.app);
+  std::string rockstar_pack_dir;
+  playden::runtime::PublisherStageManifest rockstar_manifest;
+  bool rockstar_manifest_loaded = false;
+  const auto remove_rockstar_credential = [&] {
+    if (rockstar_manifest_loaded) {
+      std::string ignored;
+      if (!playden::runtime::RemovePublisherCredential(rockstar_manifest, root, &ignored))
+        note("PWSTEAM rockstar credential cleanup failed app=%u reason=%s", game.app, ignored.c_str());
+    }
+  };
   if (game.app == 12210) {
     Splash("PREPARING GRAND THEFT AUTO IV");
-    std::string pack_dir, reason;
-    playden::runtime::PublisherStageManifest manifest;
-    if (!orbisdesk::rockstar::EnsurePack(shell.context.ca, &pack_dir, &reason) ||
-        !orbisdesk::rockstar::LoadManifest(pack_dir, &manifest, &reason) ||
-        !orbisdesk::rockstar::PrepareTitle(shell.context.ca, pack_dir, manifest, root, &reason)) {
+    std::string reason;
+    if (!orbisdesk::rockstar::EnsurePack(shell.context.ca, &rockstar_pack_dir, &reason) ||
+        !orbisdesk::rockstar::LoadManifest(rockstar_pack_dir, &rockstar_manifest, &reason)) {
       StorageMessage("PLAY\n" + game.name + "\n" + Upper(reason.empty() ? "ROCKSTAR SUPPORT COULD NOT BE PREPARED." : reason));
+      return false;
+    }
+    rockstar_manifest_loaded = true;
+    if (!orbisdesk::rockstar::PrepareTitle(shell.context.ca, rockstar_pack_dir, rockstar_manifest, root, &reason)) {
+      remove_rockstar_credential();
+      StorageMessage("PLAY\n" + game.name + "\n" + Upper(reason.empty() ? "ROCKSTAR SUPPORT COULD NOT BE PREPARED." : reason));
+      return false;
+    }
+    // RefreshLaunchPlan ran when Big Picture opened, before PrepareTitle staged Playden's helper.
+    // Persist the newly complete plan now so steam-open sees the same helper settings as this launch.
+    RefreshLaunchPlan(game.app);
+    std::string refreshed_plan;
+    int read_error = 0;
+    const std::string plan_path = std::string(kLaunchPlanDir) + "/" + std::to_string(game.app) + ".plan";
+    if (!ReadAll(plan_path, &refreshed_plan, &read_error) || refreshed_plan.find("helper_image=") == std::string::npos) {
+      remove_rockstar_credential();
+      StorageMessage("PLAY\n" + game.name + "\nTHE ROCKSTAR HANDOFF PLAN COULD NOT BE SAVED.");
       return false;
     }
   }
   const auto plan = PlanLaunch(game.app, record, root);
   if (!plan.ok || !plan.online) {
+    remove_rockstar_credential();
     StorageMessage("PLAY\n" + game.name + "\n" +
                    (plan.message.empty() ? "THE ONLINE START PLAN COULD NOT BE PREPARED." : Upper(plan.message)));
     return false;
@@ -2134,6 +2169,7 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
   *entry = plan.start;
   trace_note("PWSTEAM online entry app=%u ok=%d chosen=%d", game.app, entry->ok, entry->chosen);
   if (!entry->ok) {
+    remove_rockstar_credential();
     StorageMessage("PLAY\n" + game.name + "\nTHERE IS NO WINDOWS EXECUTABLE TO START: " + Upper(entry->skipped) + ".");
     return false;
   }
@@ -2147,6 +2183,7 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
   note("PWSTEAM valve registration app=%u ok=%d depots=%zu reason=%s", game.app, registered, record.depots.size(),
        registered ? "none" : registration_error.c_str());
   if (!ColdClientCompatibilityProfile(*entry, false) || !WriteSteamAppIdFiles(*entry, game.app)) {
+    remove_rockstar_credential();
     StorageMessage("PLAY\n" + game.name + "\nTHE STEAM APP ID OR STARTUP PROFILE COULD NOT BE PREPARED.");
     return false;
   }
@@ -2156,7 +2193,10 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
     note("PWSTEAM online environment app=%u steam2 set=0", game.app);
   }
   trace_note("PWSTEAM online prepare ready app=%u", game.app);
-  if (!StartSteamHost(shell, game)) return false;
+  if (!StartSteamHost(shell, game)) {
+    remove_rockstar_credential();
+    return false;
+  }
   if (!plan.helper_image.empty()) {
     // Steam stays the signed-in owner and starts the game through its native host. steam-open then
     // performs the staged Playden helper handoff from the already-prepared launch plan.

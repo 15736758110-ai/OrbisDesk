@@ -13,6 +13,6 @@ One compatibility adjustment: `runtime/publisher_account.cpp` uses the older pin
 API for the non-secret first-run notice. Playden's newer `WriteAtomicOpen` is not present in OrbisDesk's pinned
 Steam host and changes file permissions for FTP access, which this marker does not need.
 
-`runtime/unsupported_7z_decode.c` is an OrbisDesk compatibility stub for the generic 7-Zip decoder entry point.
-Playden's `publisher_runtime.cpp` decodes the Social Club installer codecs directly and does not call this API; the
-stub lets us avoid adding an unused LZMA2 implementation to the hosted Steam object.
+The hosted Steam build includes the pinned SDK's `7zDec.c` with `Z7_NO_METHODS_FILTERS` and
+`Z7_NO_METHOD_LZMA2`. Playden's Social Club installer reader calls `SzArEx_Open`, whose 7z parser needs
+`SzAr_DecodeFolder` to unpack compressed archive headers before the reader decodes file payloads itself.

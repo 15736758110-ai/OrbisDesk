@@ -114,6 +114,8 @@ static inline void ps4_guest_set( TEB *teb, struct ps4_guest *guest )
 {
     *(struct ps4_guest **)teb->UserReserved = guest;
     teb->UserReserved[4] = ps4_guest_memory_mark( guest );  /* 05.91 */
+    /* The Unix NTDLL side cannot interpret the PE guest structure layout. Publish just the launcher PID. */
+    teb->UserReserved[5] = guest ? (void *)(ULONG_PTR)guest->launcher_pid : NULL;
 }
 /* W274 (W273: Max Payne's rlmfc.dll takes its folder from GetCommandLineA in its DllMain, while the guest EXE
  * loads): kernelbase process.c; the guest whose image a thread is loading */
@@ -3243,51 +3245,8 @@ revise('kernelbase','process','''    UINT i;
 # W208 (W207: Pale Moon's unhandled fault took the whole title down through ntdll's
 # NtTerminateProcess): an unhandled exception on a guest thread ends the guest only.
 revise('kernelbase','debug','#include "kernelbase.h"','#include "kernelbase.h"\n#include "ps4_guest.h"','Guest state.')
-revise('ntdll','process','''#include "unix_private.h"''','''#include "unix_private.h"
-#include "ps4_guest.h"''','Read the game-scoped launcher identity from shared guest state.', 'dlls/ntdll/unix/process.c')
-revise('ntdll','system','''#include "unix_private.h"''','''#include "unix_private.h"
-#include "ps4_guest.h"''','Read the game-scoped launcher identity from shared guest state.', 'dlls/ntdll/unix/system.c')
-revise('ntdll','process','''                            pbi.UniqueProcessId = reply->pid;
-                            pbi.InheritedFromUniqueProcessId = reply->ppid;
-                            if (is_old_wow64())''','''                            pbi.UniqueProcessId = reply->pid;
-                            pbi.InheritedFromUniqueProcessId = reply->ppid;
-                            /* This guest's helper is its visible parent; other guests keep Wine's real parent. */
-                            {
-                                struct ps4_guest *guest = ps4_guest_current();
-                                if (guest && guest->launcher_pid &&
-                                    reply->pid == HandleToULong( NtCurrentTeb()->ClientId.UniqueProcess ))
-                                    pbi.InheritedFromUniqueProcessId = UlongToHandle( guest->launcher_pid );
-                            }
-                            if (is_old_wow64())''',
-       'Report the helper PID as ProcessBasicInformation parent for its game guest.', 'dlls/ntdll/unix/process.c')
-revise('ntdll','process','''                            pbi.UniqueProcessId = reply->pid;
-                            pbi.InheritedFromUniqueProcessId = reply->ppid;
-                        }
-                    }
-                    SERVER_END_REQ;
-
-                    memcpy( info, &pbi, sizeof(PROCESS_BASIC_INFORMATION64) );''','''                            pbi.UniqueProcessId = reply->pid;
-                            pbi.InheritedFromUniqueProcessId = reply->ppid;
-                            {
-                                struct ps4_guest *guest = ps4_guest_current();
-                                if (guest && guest->launcher_pid &&
-                                    reply->pid == HandleToULong( NtCurrentTeb()->ClientId.UniqueProcess ))
-                                    pbi.InheritedFromUniqueProcessId = UlongToHandle( guest->launcher_pid );
-                            }
-                        }
-                    }
-                    SERVER_END_REQ;
-
-                    memcpy( info, &pbi, sizeof(PROCESS_BASIC_INFORMATION64) );''',
-       'Report the helper PID as NtWow64QueryInformationProcess64 parent for its game guest.', 'dlls/ntdll/unix/process.c')
-revise('ntdll','system','''            nt_process->UniqueProcessId = UlongToHandle(server_process->pid);
-            nt_process->ParentProcessId = UlongToHandle(server_process->parent_pid);''','''            struct ps4_guest *guest = ps4_guest_current();
-            nt_process->UniqueProcessId = UlongToHandle(server_process->pid);
-            nt_process->ParentProcessId = UlongToHandle(server_process->parent_pid);
-            if (guest && guest->launcher_pid &&
-                server_process->pid == HandleToULong( NtCurrentTeb()->ClientId.UniqueProcess ))
-                nt_process->ParentProcessId = UlongToHandle( guest->launcher_pid );''',
-       'Report the helper PID as SystemProcessInformation parent for its game guest.', 'dlls/ntdll/unix/system.c')
+# Parent identity is consumed by the PS4 Unix NTDLL overlay (tools/prepare-wine-boot.py),
+# not the PE ntdll.dll built here.
 revise('kernelbase','debug','''/***********************************************************************
  *         EnumProcessModulesEx   (kernelbase.@)''','''/* A separate launcher process cannot be read through the shared explorer address space. Report its identity as
  * one synthetic module, and only to threads of the game that was started beside that launcher. */
