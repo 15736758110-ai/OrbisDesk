@@ -1185,6 +1185,38 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
                  guest_actctx != INVALID_HANDLE_VALUE, guest_actctx != INVALID_HANDLE_VALUE ? 0 : GetLastError() );
     }
 #endif
+#ifndef _WIN64
+    /* 07.05 (Fallout 3 GOTY from GOG, run-0608): FalloutLauncher.exe holds 0x400000, so Fallout3.exe, which wants it
+     * too and has relocations, was moved (0x0E250000). Its xlive.dll reads Fallout3.exe at a fixed address (0xAFDEE6)
+     * in DllMain, faulted, the load failed with 998, and the launcher said the game was not installed. On Windows an
+     * EXE always gets its preferred base in a process of its own. Whether this one is moved is known before the load
+     * (its preferred base is not free); a moved EXE whose load then fails is refused as one without relocations is
+     * (W262): ERROR_INVALID_ADDRESS, and its starter relaunches it alone. One that loads moved still runs here. */
+    ULONG ps4_moved_base = 0;
+    {
+        HANDLE file = CreateFileW( app_name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                   OPEN_EXISTING, 0, NULL );
+
+        if (file != INVALID_HANDLE_VALUE)
+        {
+            IMAGE_DOS_HEADER dos;
+            IMAGE_NT_HEADERS32 headers;
+            MEMORY_BASIC_INFORMATION info;
+            DWORD got = 0;
+
+            if (ReadFile( file, &dos, sizeof(dos), &got, NULL ) && got == sizeof(dos) &&
+                dos.e_magic == IMAGE_DOS_SIGNATURE && dos.e_lfanew > 0 &&
+                SetFilePointer( file, dos.e_lfanew, NULL, FILE_BEGIN ) != INVALID_SET_FILE_POINTER &&
+                ReadFile( file, &headers, sizeof(headers), &got, NULL ) && got == sizeof(headers) &&
+                headers.Signature == IMAGE_NT_SIGNATURE &&
+                headers.OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC &&
+                VirtualQuery( (void *)(ULONG_PTR)headers.OptionalHeader.ImageBase, &info, sizeof(info) ) &&
+                info.State != MEM_FREE)
+                ps4_moved_base = headers.OptionalHeader.ImageBase;
+            CloseHandle( file );
+        }
+    }
+#endif
     ps4_guest_loading = guest;  /* W274 */
     NtCurrentTeb()->UserReserved[2] = PS4_GUEST_LOADING;
     /* W214 (W212: the relaunch from W210's helper thread found no mozglue.dll): its imports are
@@ -1205,6 +1237,14 @@ static BOOL ps4_guest_launch( const WCHAR *app_name, const WCHAR *cmd_line, DWOR
 #endif
         /* W066: the console made for it would stay open with no program */
         if (allocated) FreeConsole();
+#ifndef _WIN64
+        if (ps4_moved_base)  /* 07.05 */
+        {
+            ERR( "PWWOW guest32 moved_load_failed app=%s preferred=%#lx error=%lu: refused, relaunched alone\\n",
+                 debugstr_w(app_name), (unsigned long)ps4_moved_base, GetLastError() );
+            SetLastError( ERROR_INVALID_ADDRESS );
+        }
+#endif
         return FALSE;
     }
     guest->entry = (char *)guest->module + nt->OptionalHeader.AddressOfEntryPoint;
