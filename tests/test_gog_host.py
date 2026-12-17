@@ -18,6 +18,8 @@ def patched_playden(work):
     shutil.copyfile(r/'native/gog/shim/gog/session.h',src/'gog/session.h')
     (src/'stores').mkdir(exist_ok=True)
     shutil.copyfile(r/'native/gog/shim/stores/game_details.h',src/'stores/game_details.h')
+    # an update put in place: Playden's stores/gog_update with OrbisDesk's record (native/gog/playden/stores)
+    for name in ('gog_update.h','gog_update.cpp'):shutil.copyfile(r/'native/gog/playden/stores'/name,src/'stores'/name)
     return src
 with tempfile.TemporaryDirectory(prefix='orbisdesk-gog-',dir=sys.argv[1] if len(sys.argv)>1 else None) as temp:
     work=pathlib.Path(temp)
@@ -25,8 +27,9 @@ with tempfile.TemporaryDirectory(prefix='orbisdesk-gog-',dir=sys.argv[1] if len(
     script=(r/'tools/build-steam-hosted.py').read_text()
     protocol=re.findall(r"'(\w+)'",script[script.index('GOG_PROTOCOL=['):script.index(']',script.index('GOG_PROTOCOL=['))])
     sources=['tests/gog_host.cpp','native/gog/gog_account.cpp','native/gog/gog_library.cpp','native/gog/gog_session.cpp',
-             'native/gog/gog_install.cpp','native/gog/gog_details.cpp','native/steam/steam_session.cpp',
+             'native/gog/gog_install.cpp','native/gog/gog_redist.cpp','native/gog/gog_details.cpp','native/steam/steam_session.cpp',
              *[str(playden/'gog'/(n+'.cpp')) for n in protocol],
+             str(playden/'installs/install_record.cpp'),str(playden/'stores/gog_update.cpp'),
              str(playden/'steam/backend/json.cpp'),str(playden/'steam/backend/http_client.cpp')]
     miniz=r/'upstream/playden-ps4/third_party/miniz'
     if not (miniz/'miniz.h').is_file():raise SystemExit('upstream/playden-ps4 (third_party/miniz) is missing: tools/restore-dependencies.py')

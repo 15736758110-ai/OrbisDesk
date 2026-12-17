@@ -6,7 +6,11 @@
 // 2. each product's goggame-<id>.script runs once: support files copied into the game's folder, INI values set;
 // 3. the scripts' registry values become the game's registry.seed (docs/STEAM_REGISTRY_SEEDS.md), which Play applies
 //    on the game's first start;
-// 4. OrbisDesk's record, .orbisdesk-gog, is written last, and the installer's journal folder goes.
+// 4. OrbisDesk's record, .orbisdesk-gog, is written last, with the redistributables the build names (downloaded
+//    under .playden-gog/redist/, run by the first Play: gog_redist.h), and the installer's journal folder goes.
+//
+// An installed game is updated (RunUpdate) to GOG's live build the same way, after Playden's GogInstallRunner::Update:
+// only the files that changed are staged beside the game, then put in place by Playden's stores/gog_update.h.
 //
 // The GOG folder of a drive sits beside its Steam and Epic folders: /data/orbisdesk/gog-games on the internal drive
 // and "<drive>/GOG Games" on a USB drive.
@@ -48,9 +52,11 @@ struct InstallRecord {
   std::int64_t installed_at = 0;
   std::vector<std::uint64_t> products;  // the base game and the DLC installed with it
   // The redistributables the build names (Visual C++, DirectX, PhysX...): the program of each, game-relative, and its
-  // arguments, as the installer's redist list has them. Play runs none of them yet.
+  // arguments, as the installer's redist list has them, or why the list skips it (`skip`: missing, no_program,
+  // refused). Play runs the ones the Wine prefix lacks, once (gog_redist.h).
   struct Redist {
     std::string id, program, arguments;
+    std::string skip;
   };
   std::vector<Redist> redist;
   std::size_t registry_values = 0;  // in registry.seed
@@ -60,6 +66,9 @@ std::string EncodeInstallRecord(const InstallRecord& record);
 std::optional<InstallRecord> DecodeInstallRecord(const std::string& text);
 std::optional<InstallRecord> ReadInstallRecord(const std::string& root);
 bool WriteInstallRecord(const std::string& root, const InstallRecord& record);
+// The same, for a record at `path` (an update's work folder keeps the new build's record there until it is in place).
+std::optional<InstallRecord> ReadInstallRecordFile(const std::string& path);
+bool WriteInstallRecordFile(const std::string& path, const InstallRecord& record);
 
 struct InstallJob {
   std::uint64_t product_id = 0;
@@ -99,5 +108,40 @@ InstallOutcome RunInstall(Account& account, const InstallJob& job, const Install
 
 // A stopped install's folder: the installer's journal is there and the record isn't.
 bool IsPartialInstall(const std::string& root);
+
+// ---- updates ----
+// An update stages only the files of GOG's live build (with the owned DLC, as an install takes them) that differ from
+// the installed ones, beside the game in <root>/.playden-update, without touching the game; then, once the game isn't
+// running, it puts them in place (Playden's stores/gog_update.h: by rename, the files the new build dropped deleted,
+// the plan, file list and record moved to the new build), which can carry on after an interruption without the
+// network. Once that starts the game can't be played until it finishes. The installed GOG language is kept.
+enum class UpdateStep {
+  kNone,
+  kStaging,   // stopped while downloading: going on downloads only what is missing, or it can be discarded
+  kReady,     // everything downloaded (the game was running): finishing needs no session and no network
+  kApplying,  // files being put in place: Play waits until it finishes
+};
+const char* UpdateStepName(UpdateStep step);
+// What is under way at `root`.
+UpdateStep PendingUpdate(const std::string& root);
+// Deletes a stopped update's work folder (not one being put in place), leaving the game as it was.
+bool DiscardUpdate(const std::string& root, std::string* failure = nullptr);
+// Whether GOG's live build of the game differs from the installed one: another build, or other owned DLC (one bought
+// since, or one no longer owned), as Playden's UpdateTarget names an update. `products` are the live plan's.
+bool UpdateAvailable(const InstallRecord& record, const std::string& build_id, int generation,
+                     const std::vector<std::uint64_t>& products);
+
+struct UpdateOutcome {
+  InstallOutcome::Error error = InstallOutcome::Error::kProtocol;
+  bool waiting_for_game = false;  // staged; `may_apply` said the game runs (error kCanceled)
+  InstallRecord record;           // kNone: the record in place now
+  std::uint64_t download_bytes = 0, staged_files = 0, removed_files = 0, replaced = 0, deleted = 0;
+  std::size_t scripts = 0, script_failures = 0;
+};
+// Updates (or carries on updating) the game at `root` to GOG's live build. `windows_root` is {app} for the install
+// scripts, as InstallJob's. `may_apply` (when given) is asked before any game file changes.
+UpdateOutcome RunUpdate(Account& account, const std::string& root, const std::string& windows_root,
+                        const InstallHooks& hooks, const std::atomic<bool>& cancel,
+                        const InstallProgressFn& progress = {}, const std::function<bool()>& may_apply = {});
 
 }  // namespace orbisdesk::gog

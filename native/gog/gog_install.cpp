@@ -21,8 +21,12 @@
 #include "gog/install_script.h"
 #include "gog/installer.h"
 #include "gog/languages.h"
+#include "gog/plan_file.h"
 #include "gog/session.h"
+#include "gog/update_diff.h"
+#include "installs/install_record.h"
 #include "platform/secret.h"
+#include "stores/gog_update.h"
 
 namespace orbisdesk::gog {
 namespace {
@@ -153,6 +157,141 @@ std::string RegistrySeed(const std::vector<pg::RegistrySetting>& settings, std::
          seed;
 }
 
+// A small file's text (registry.seed's, to tell whether an update changes it); empty when it can't be read.
+std::string ReadSmallFile(const std::string& path) {
+  FILE* file = fopen(path.c_str(), "rb");
+  if (!file) return {};
+  std::string text;
+  char buffer[4096];
+  std::size_t got;
+  while ((got = fread(buffer, 1, sizeof(buffer), file)) > 0 && text.size() < (1u << 20)) text.append(buffer, got);
+  fclose(file);
+  return text;
+}
+
+// Each of `products`' goggame-<id>.script at the top of `root`, once with its copies (2. of the top of gog_install.h),
+// and their registry values (3.). `log` gets the lines without their "PWGOG <game> " start.
+struct ScriptsRun {
+  std::size_t scripts = 0, failures = 0;
+  std::vector<pg::RegistrySetting> registry;
+};
+ScriptsRun RunScripts(const std::string& root, const std::vector<std::uint64_t>& products,
+                      const std::string& gog_language, const std::string& windows_root,
+                      const std::function<void(const std::string&)>& log) {
+  ScriptsRun result;
+  for (const auto product : products) {
+    const auto path = pg::FindScriptFile(root, product);
+    if (!path) continue;
+    ++result.scripts;
+    const auto script = pg::ReadScript(*path);
+    if (!script) {
+      ++result.failures;
+      log("step=script product=" + std::to_string(product) + " result=unreadable");
+      continue;
+    }
+    pg::ScriptContext context;
+    context.game_root = root;
+    context.support_root = root + "/" + pg::kGogDirName + "/support/" + std::to_string(product);
+    context.product = std::to_string(product);
+    context.gog_language = gog_language;
+    context.windows_app = windows_root;
+    std::size_t left_out = 0, registry_skipped = 0;
+    // Copies never go over a file that is there (supportData's overwrite aside): a player's file stays.
+    const auto steps = pg::PlanScript(*script, context, /*skip_copies=*/false, &left_out);
+    const auto run = pg::RunScript(steps);
+    if (run.failed) ++result.failures;
+    const auto values = pg::PlanRegistry(*script, context, &registry_skipped);
+    result.registry.insert(result.registry.end(), values.begin(), values.end());
+    log("step=script product=" + std::to_string(product) + " result=" + (run.failed ? "failed" : "ok") +
+        " steps=" + std::to_string(steps.size()) + " changed=" + std::to_string(run.changed) + " skipped=" +
+        std::to_string(left_out + run.skipped) + " failed=" + std::to_string(run.failed) + " registry=" +
+        std::to_string(values.size()) + " registry_skipped=" + std::to_string(registry_skipped));
+  }
+  return result;
+}
+
+// The scripts' registry values as <root>/registry.seed; no values: no seed (an update's old one goes, though what it
+// set in the prefix stays). False when it couldn't be written. `changed`: the seed's text is another now.
+bool WriteSeed(const std::string& root, const std::vector<pg::RegistrySetting>& registry, std::size_t* values,
+               bool* changed) {
+  const std::string seed = RegistrySeed(registry, values);
+  const std::string path = root + "/" + kSeedFile;
+  const std::string before = ReadSmallFile(path);
+  *changed = seed != before;
+  if (!*changed) return true;
+  if (seed.empty()) return unlink(path.c_str()) == 0 || errno == ENOENT;
+  return WriteFileSynced(path, seed);
+}
+
+// The vendored installer's hooks over the signed-in account and the caller's hooks. `log` gets the installer's lines.
+pg::GogInstaller::Hooks InstallerHooks(Account& account, const InstallHooks& hooks,
+                                       const std::function<void(const std::string&)>& log) {
+  pg::GogInstaller::Hooks installer_hooks;
+  installer_hooks.make_transport = hooks.make_transport;
+  installer_hooks.token = [&account](const std::atomic<bool>& stop) {
+    WorkToken work = account.Token(stop);
+    pg::AccessToken token;
+    switch (work.status) {
+      case WorkToken::Status::kOk: token.status = pg::AccessToken::Status::kOk; break;
+      case WorkToken::Status::kNetwork: token.status = pg::AccessToken::Status::kNetwork; break;
+      case WorkToken::Status::kCanceled: token.status = pg::AccessToken::Status::kCanceled; break;
+      case WorkToken::Status::kSignedOut: token.status = pg::AccessToken::Status::kSignedOut; break;
+    }
+    token.token = work.token;
+    token.generation = work.generation;
+    return token;
+  };
+  installer_hooks.invalidate = [&account](std::uint64_t generation, std::string_view) {
+    account.InvalidateToken(generation);
+  };
+  installer_hooks.free_bytes = hooks.free_bytes ? hooks.free_bytes : [](const std::string& path) -> std::uint64_t {
+    struct statvfs info {};
+    if (statvfs(path.c_str(), &info) != 0) return std::numeric_limits<std::uint64_t>::max();
+    return static_cast<std::uint64_t>(info.f_bavail) * info.f_frsize;
+  };
+  installer_hooks.pause = [](std::uint32_t ms, const std::atomic<bool>& stop) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    while (!stop.load() && std::chrono::steady_clock::now() < until)
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  };
+  installer_hooks.now_seconds = hooks.unix_seconds ? hooks.unix_seconds
+                                                   : [] { return static_cast<std::int64_t>(time(nullptr)); };
+  installer_hooks.log = log;
+  installer_hooks.parallel = hooks.parallel;
+  return installer_hooks;
+}
+
+// The base product's primary play task from the goggame-<id>.info at the top of `folder`, into `record`. Returns the
+// info step's result for the log ("ok", "unreadable", "missing") and the number of play tasks.
+const char* ReadLaunch(const std::string& folder, std::uint64_t product, InstallRecord* record, std::size_t* count) {
+  const auto info_path = pg::FindInfoFile(folder, product);
+  const auto info = info_path ? pg::ReadInfo(*info_path) : std::nullopt;
+  const auto launches = info ? pg::LaunchesFromInfo(*info) : std::vector<playden::stores::LaunchOption>{};
+  record->launch_exe.clear();
+  record->launch_working_dir.clear();
+  record->launch_arguments.clear();
+  if (!launches.empty()) {
+    record->launch_exe = Slashes(launches.front().executable);
+    record->launch_working_dir = Slashes(launches.front().working_directory);
+    record->launch_arguments = launches.front().arguments;
+  }
+  *count = launches.size();
+  return info ? "ok" : info_path ? "unreadable" : "missing";
+}
+
+// The redistributables the build at `root` names: Play runs the ones the prefix lacks (gog_redist.h), the page shows
+// them all, with why the installer's list skipped any. `refused`: the list itself was refused.
+std::vector<InstallRecord::Redist> RedistOf(const std::string& root, bool* refused = nullptr) {
+  std::vector<InstallRecord::Redist> out;
+  const auto redist = pg::ReadRedistList(root);
+  if (refused) *refused = redist.status == pg::RedistList::Status::kRefused;
+  for (const auto& entry : redist.entries) {
+    if (entry.package) out.push_back({entry.id, entry.program, entry.arguments, ""});
+    else out.push_back({entry.id, "", "", pg::RedistSkipName(entry.skip)});
+  }
+  return out;
+}
+
 // .playden-download holds only the installer's journal files: each goes, then the folder.
 bool RemoveDownloadFolder(const std::string& root) {
   const std::string folder = root + "/" + pg::kDownloadDirName;
@@ -197,8 +336,11 @@ std::string EncodeInstallRecord(const InstallRecord& r) {
   line("installed_at", std::to_string(r.installed_at));
   line("registry_values", std::to_string(r.registry_values));
   for (const auto product : r.products) line("product", std::to_string(product));
-  // redist=<id>\t<program>\t<arguments>
-  for (const auto& redist : r.redist) line("redist", redist.id + "\t" + redist.program + "\t" + redist.arguments);
+  // redist=<id>\t<program>\t<arguments>, redist_skip=<id>\t<reason>
+  for (const auto& redist : r.redist) {
+    if (redist.skip.empty()) line("redist", redist.id + "\t" + redist.program + "\t" + redist.arguments);
+    else line("redist_skip", redist.id + "\t" + redist.skip);
+  }
   return out;
 }
 
@@ -235,15 +377,19 @@ std::optional<InstallRecord> DecodeInstallRecord(const std::string& text) {
       const auto tab = value.find('\t');
       const auto tab2 = tab == std::string::npos ? tab : value.find('\t', tab + 1);
       if (tab2 != std::string::npos)
-        r.redist.push_back({value.substr(0, tab), value.substr(tab + 1, tab2 - tab - 1), value.substr(tab2 + 1)});
+        r.redist.push_back({value.substr(0, tab), value.substr(tab + 1, tab2 - tab - 1), value.substr(tab2 + 1), ""});
+    } else if (key == "redist_skip") {
+      const auto tab = value.find('\t');
+      if (tab != std::string::npos && tab > 0 && tab + 1 < value.size())
+        r.redist.push_back({value.substr(0, tab), "", "", value.substr(tab + 1)});
     }
   }
   if (r.product_id == 0) return std::nullopt;
   return r;
 }
 
-std::optional<InstallRecord> ReadInstallRecord(const std::string& root) {
-  FILE* file = fopen((root + "/" + kInstallRecordName).c_str(), "rb");
+std::optional<InstallRecord> ReadInstallRecordFile(const std::string& path) {
+  FILE* file = fopen(path.c_str(), "rb");
   if (!file) return std::nullopt;
   std::string text;
   char buffer[4096];
@@ -253,8 +399,16 @@ std::optional<InstallRecord> ReadInstallRecord(const std::string& root) {
   return DecodeInstallRecord(text);
 }
 
+bool WriteInstallRecordFile(const std::string& path, const InstallRecord& record) {
+  return WriteFileSynced(path, EncodeInstallRecord(record));
+}
+
+std::optional<InstallRecord> ReadInstallRecord(const std::string& root) {
+  return ReadInstallRecordFile(root + "/" + kInstallRecordName);
+}
+
 bool WriteInstallRecord(const std::string& root, const InstallRecord& record) {
-  return WriteFileSynced(root + "/" + kInstallRecordName, EncodeInstallRecord(record));
+  return WriteInstallRecordFile(root + "/" + kInstallRecordName, record);
 }
 
 bool IsPartialInstall(const std::string& root) {
@@ -307,39 +461,7 @@ InstallOutcome RunInstall(Account& account, const InstallJob& job, const Install
     result.error = Error::kStorage;
     return result;
   }
-  pg::GogInstaller::Hooks installer_hooks;
-  installer_hooks.make_transport = hooks.make_transport;
-  installer_hooks.token = [&account](const std::atomic<bool>& stop) {
-    WorkToken work = account.Token(stop);
-    pg::AccessToken token;
-    switch (work.status) {
-      case WorkToken::Status::kOk: token.status = pg::AccessToken::Status::kOk; break;
-      case WorkToken::Status::kNetwork: token.status = pg::AccessToken::Status::kNetwork; break;
-      case WorkToken::Status::kCanceled: token.status = pg::AccessToken::Status::kCanceled; break;
-      case WorkToken::Status::kSignedOut: token.status = pg::AccessToken::Status::kSignedOut; break;
-    }
-    token.token = work.token;
-    token.generation = work.generation;
-    return token;
-  };
-  installer_hooks.invalidate = [&account](std::uint64_t generation, std::string_view) {
-    account.InvalidateToken(generation);
-  };
-  installer_hooks.free_bytes = hooks.free_bytes ? hooks.free_bytes : [](const std::string& path) -> std::uint64_t {
-    struct statvfs info {};
-    if (statvfs(path.c_str(), &info) != 0) return std::numeric_limits<std::uint64_t>::max();
-    return static_cast<std::uint64_t>(info.f_bavail) * info.f_frsize;
-  };
-  installer_hooks.pause = [](std::uint32_t ms, const std::atomic<bool>& stop) {
-    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
-    while (!stop.load() && std::chrono::steady_clock::now() < until)
-      std::this_thread::sleep_for(std::chrono::milliseconds(50));
-  };
-  installer_hooks.now_seconds = hooks.unix_seconds ? hooks.unix_seconds
-                                                   : [] { return static_cast<std::int64_t>(time(nullptr)); };
-  installer_hooks.log = [&](const std::string& line) { log(line); };
-  installer_hooks.parallel = hooks.parallel;
-  pg::GogInstaller installer(installer_hooks);
+  pg::GogInstaller installer(InstallerHooks(account, hooks, [&](const std::string& line) { log(line); }));
   pg::GogInstaller::Target target;
   target.product = job.product_id;
   target.root = job.root;
@@ -371,57 +493,25 @@ InstallOutcome RunInstall(Account& account, const InstallJob& job, const Install
   record.installed_at = hooks.unix_seconds ? hooks.unix_seconds() : static_cast<std::int64_t>(time(nullptr));
 
   // 1. the base game's primary play task
-  const auto info_path = pg::FindInfoFile(job.root, job.product_id);
-  const auto info = info_path ? pg::ReadInfo(*info_path) : std::nullopt;
-  const auto launches = info ? pg::LaunchesFromInfo(*info) : std::vector<playden::stores::LaunchOption>{};
-  if (!launches.empty()) {
-    record.launch_exe = Slashes(launches.front().executable);
-    record.launch_working_dir = Slashes(launches.front().working_directory);
-    record.launch_arguments = launches.front().arguments;
-  }
-  log(game + " step=info result=" + (info ? "ok" : info_path ? "unreadable" : "missing") + " launches=" +
-      std::to_string(launches.size()));
+  std::size_t launches = 0;
+  const char* info = ReadLaunch(job.root, job.product_id, &record, &launches);
+  log(game + " step=info result=" + info + " launches=" + std::to_string(launches));
 
   // 2. each product's script, with its copies; 3. their registry values
-  std::vector<pg::RegistrySetting> registry;
-  for (const auto product : outcome.products) {
-    const auto path = pg::FindScriptFile(job.root, product);
-    if (!path) continue;
-    ++result.scripts;
-    const auto script = pg::ReadScript(*path);
-    if (!script) {
-      ++result.script_failures;
-      log(game + " step=script product=" + std::to_string(product) + " result=unreadable");
-      continue;
-    }
-    pg::ScriptContext context;
-    context.game_root = job.root;
-    context.support_root = job.root + "/" + pg::kGogDirName + "/support/" + std::to_string(product);
-    context.product = std::to_string(product);
-    context.gog_language = outcome.language;
-    context.windows_app = job.windows_root;
-    std::size_t left_out = 0, registry_skipped = 0;
-    const auto steps = pg::PlanScript(*script, context, /*skip_copies=*/false, &left_out);
-    const auto run = pg::RunScript(steps);
-    if (run.failed) ++result.script_failures;
-    const auto values = pg::PlanRegistry(*script, context, &registry_skipped);
-    registry.insert(registry.end(), values.begin(), values.end());
-    log(game + " step=script product=" + std::to_string(product) + " result=" + (run.failed ? "failed" : "ok") +
-        " steps=" + std::to_string(steps.size()) + " changed=" + std::to_string(run.changed) + " skipped=" +
-        std::to_string(left_out + run.skipped) + " failed=" + std::to_string(run.failed) + " registry=" +
-        std::to_string(values.size()) + " registry_skipped=" + std::to_string(registry_skipped));
-  }
-  const std::string seed = RegistrySeed(registry, &record.registry_values);
-  const std::string seed_path = job.root + "/" + kSeedFile;
-  if (!seed.empty() && !WriteFileSynced(seed_path, seed)) {
+  const auto scripts = RunScripts(job.root, outcome.products, outcome.language, job.windows_root,
+                                  [&](const std::string& line) { log(game + " " + line); });
+  result.scripts = scripts.scripts;
+  result.script_failures = scripts.failures;
+  bool seed_changed = false;
+  if (!WriteSeed(job.root, scripts.registry, &record.registry_values, &seed_changed)) {
     log(game + " step=registry result=failed errno=" + std::to_string(errno));
     record.registry_values = 0;
   }
 
-  // the redistributables the build names, for the page (Play runs none yet)
-  const auto redist = pg::ReadRedistList(job.root);
-  for (const auto& entry : redist.entries)
-    if (entry.package) record.redist.push_back({entry.id, entry.program, entry.arguments});
+  // the redistributables the build names (RedistOf)
+  bool redist_refused = false;
+  record.redist = RedistOf(job.root, &redist_refused);
+  if (redist_refused) log(game + " step=redist result=refused");
 
   // 4. the record, last
   result.record_saved = WriteInstallRecord(job.root, record);
@@ -433,4 +523,225 @@ InstallOutcome RunInstall(Account& account, const InstallJob& job, const Install
   return result;
 }
 
+// ---- updates, after Playden's GogInstallRunner::Update (playden-ps5 src/stores/gog_install.cpp) ----
+
+const char* UpdateStepName(UpdateStep step) {
+  switch (step) {
+    case UpdateStep::kNone: return "none";
+    case UpdateStep::kStaging: return "staging";
+    case UpdateStep::kReady: return "ready";
+    case UpdateStep::kApplying: return "applying";
+  }
+  return "?";
+}
+
+UpdateStep PendingUpdate(const std::string& root) {
+  if (!IsFolder(root + "/" + playden::installs::kUpdateDirName)) return UpdateStep::kNone;
+  const auto state = playden::installs::ReadUpdateState(root);
+  // a work folder whose state is gone: a finished update's leftovers (its last step deletes the state, then sweeps
+  // the folder, which the console's readdir can leave behind). Staging writes its state right after making the folder,
+  // before any download, and a staged update needs it too (GogUpdateStaged).
+  if (!state) return UpdateStep::kNone;
+  if (state && state->phase != playden::installs::UpdatePhase::kStaging) return UpdateStep::kApplying;
+  return playden::stores::GogUpdateStaged(root) ? UpdateStep::kReady : UpdateStep::kStaging;
+}
+
+bool DiscardUpdate(const std::string& root, std::string* failure) {
+  return playden::stores::DiscardGogUpdate(root, failure);
+}
+
+bool UpdateAvailable(const InstallRecord& record, const std::string& build_id, int generation,
+                     const std::vector<std::uint64_t>& products) {
+  if (build_id.empty()) return false;
+  return pg::UpdateTarget(build_id, generation, products) !=
+         pg::UpdateTarget(record.build_id, record.generation, record.products);
+}
+
+UpdateOutcome RunUpdate(Account& account, const std::string& root, const std::string& windows_root,
+                        const InstallHooks& hooks, const std::atomic<bool>& cancel,
+                        const InstallProgressFn& progress, const std::function<bool()>& may_apply) {
+  namespace pi = playden::installs;
+  namespace ps = playden::stores;
+  using PgError = pg::GogInstaller::Outcome::Error;
+  const auto log = [&](const std::string& line) {
+    if (hooks.log) hooks.log("PWGOG update " + line);
+  };
+  UpdateOutcome result;
+  const std::string work = root + "/" + pi::kUpdateDirName;
+  const std::string record_path = work + "/" + ps::kGogUpdateRecordName;
+  const auto apply = [&]() {
+    ps::GogUpdateHooks apply_hooks;
+    // Each installed product's script, as an install runs it, with the products and language of the new plan (in
+    // place by now); their registry values become the seed, and the new record (still in the work folder) takes the
+    // seed's count and the new build's redistributables. Runs again when a finish is carried on.
+    apply_hooks.after_replace = [&](const std::string& folder) {
+      const auto header = pg::ReadPlanHeader(folder + "/" + pg::kPlanPath);
+      if (!header) {
+        log("step=script result=no_plan");
+        return;
+      }
+      const auto scripts = RunScripts(folder, header->products, header->language, windows_root,
+                                      [&](const std::string& line) { log(line); });
+      result.scripts = scripts.scripts;
+      result.script_failures = scripts.failures;
+      auto next = ReadInstallRecordFile(record_path);
+      if (!next) return;  // put in place by an earlier try: it has both already
+      bool changed = false;  // Play applies the seed again whether or not it changed: the caller arms it
+      if (!WriteSeed(folder, scripts.registry, &next->registry_values, &changed)) {
+        log("step=registry result=failed errno=" + std::to_string(errno));
+        next->registry_values = 0;
+      }
+      next->redist = RedistOf(folder);
+      if (!WriteInstallRecordFile(record_path, *next)) log("step=record result=failed when=scripts");
+    };
+    const auto applied = ps::ApplyGogUpdate(root, cancel, apply_hooks);
+    result.replaced = applied.replaced;
+    result.deleted = applied.deleted;
+    result.error = MapError(applied.error);
+    log(std::string("step=apply result=") + (result.error == Error::kNone ? "ok" : InstallErrorName(result.error)) +
+        " replaced=" +
+        std::to_string(applied.replaced) + " deleted=" + std::to_string(applied.deleted) +
+        " skipped=" + std::to_string(applied.skipped) + " scripts=" + std::to_string(result.scripts));
+    if (result.error == Error::kNone) {
+      if (auto now = ReadInstallRecord(root)) result.record = std::move(*now);
+      log("step=finish result=ok build=" + result.record.build_id + " bytes=" +
+          std::to_string(result.record.install_bytes) + " products=" + std::to_string(result.record.products.size()) +
+          " registry_values=" + std::to_string(result.record.registry_values));
+    }
+    return result;
+  };
+  // The game's folder is gone (its drive unplugged): nothing is made where it was.
+  if (!IsFolder(root)) {
+    log("step=plan result=no_folder");
+    result.error = Error::kStorage;
+    return result;
+  }
+  // (a) Putting its files in place already: it finishes without a session or the network, once the game is closed.
+  if (PendingUpdate(root) == UpdateStep::kApplying) {
+    if (may_apply && !may_apply()) {
+      log("step=apply result=game_running");
+      result.waiting_for_game = true;
+      result.error = Error::kCanceled;
+      return result;
+    }
+    return apply();
+  }
+  // (b) Staging: the installed build's record, then the changed files beside the game.
+  const auto installed = ReadInstallRecord(root);
+  if (!installed) {
+    log("step=plan result=no_record");
+    result.error = Error::kProtocol;
+    return result;
+  }
+  const std::string state_path = work + "/" + pi::kUpdateStateName;
+  // The language the game has, as a Steam code: it selects the depots, so an update keeps it.
+  std::string steam_language = pg::SteamCodeFor(installed->language);
+  if (steam_language.empty()) steam_language = "english";
+  pi::UpdateState staging_state;
+  staging_state.phase = pi::UpdatePhase::kStaging;
+  staging_state.language = steam_language;
+  // Everything staged already (the game was running when it finished): putting it in place needs no session.
+  if (ps::GogUpdateStaged(root)) {
+    log("step=stage result=ready");
+  } else {
+    if ((mkdir(work.c_str(), 0777) != 0 && errno != EEXIST) || !IsFolder(work) ||
+        (!pi::ReadUpdateState(root) && !WriteFileSynced(state_path, pi::FormatUpdateState(staging_state))) ||
+        (unlink(record_path.c_str()) != 0 && errno != ENOENT)) {
+      log("step=plan result=storage errno=" + std::to_string(errno));
+      result.error = Error::kStorage;
+      return result;
+    }
+    log("step=plan result=ok build=" + installed->build_id + " language=" + steam_language + " products=" +
+        std::to_string(installed->products.size()));
+    pg::GogInstaller installer(InstallerHooks(account, hooks, [&](const std::string& line) {
+      if (hooks.log) hooks.log("PWGOG " + line);
+    }));
+    pg::GogInstaller::Target target;
+    target.product = installed->product_id;
+    target.root = root;
+    target.language = steam_language;
+    // OrbisDesk installs every owned DLC (no DLC is turned off), so an update takes them all too: one bought since
+    // is added, one no longer owned is removed with the files the new plan lacks.
+    const auto outcome = installer.Stage(target, cancel, [&](const pg::GogInstaller::Progress& now) {
+      if (progress) progress(now.done, now.total);
+    });
+    result.error = MapError(outcome.error);
+    result.download_bytes = outcome.download_bytes;
+    result.staged_files = outcome.staged_files;
+    result.removed_files = outcome.removed_files;
+    log(std::string("step=stage result=") + (result.error == Error::kNone ? "ok" : InstallErrorName(result.error)) +
+        " build=" + outcome.build_id +
+        " files=" + std::to_string(outcome.files) + " changed=" + std::to_string(outcome.staged_files) +
+        " removed=" + std::to_string(outcome.removed_files) + " hashed=" + std::to_string(outcome.hashed_files) +
+        " bytes=" + std::to_string(outcome.download_bytes) + " products=" + std::to_string(outcome.products.size()));
+    if (outcome.error != PgError::kNone) return result;
+    // (c) The new record, before the phase leaves staging: an apply that is interrupted finishes from it. Its play
+    // task comes from the new info file when the update staged one, else from the installed one; its registry count
+    // and redistributables are the installed ones until the scripts run on the new files.
+    InstallRecord next = *installed;
+    next.generation = outcome.generation == 1 ? 1 : 2;
+    next.build_id = outcome.build_id;
+    next.meta_id = outcome.meta_id;
+    next.language = outcome.language;
+    next.install_bytes = outcome.install_bytes;
+    next.files = outcome.files;
+    next.products = outcome.products;
+    next.installed_at = hooks.unix_seconds ? hooks.unix_seconds() : static_cast<std::int64_t>(time(nullptr));
+    const std::string staging = work + "/" + pg::kUpdateStagingName;
+    std::size_t launches = 0;
+    const bool staged_info = pg::FindInfoFile(staging, installed->product_id).has_value();
+    const char* info = ReadLaunch(staged_info ? staging : root, installed->product_id, &next, &launches);
+    if (launches == 0 && !staged_info) {  // the installed info file is unreadable now: keep what the record had
+      next.launch_exe = installed->launch_exe;
+      next.launch_working_dir = installed->launch_working_dir;
+      next.launch_arguments = installed->launch_arguments;
+    }
+    const bool written = WriteInstallRecordFile(record_path, next);
+    log(std::string("step=record result=") + (written ? "ok" : "failed") + " info=" + info + " staged_info=" +
+        (staged_info ? "1" : "0") + " launches=" + std::to_string(launches));
+    if (!written) {
+      result.error = Error::kStorage;
+      return result;
+    }
+  }
+  // Every folder the new build needs can be made: once replacing starts the update can only finish, and something the
+  // game wrote where a folder goes would stop it there with the game locked.
+  if (!ps::GogUpdateFoldersClear(root)) {
+    log("step=apply result=blocked");
+    result.error = Error::kStorage;
+    return result;
+  }
+  // (d) From here the game's files change: not while it runs.
+  if (may_apply && !may_apply()) {
+    log("step=apply result=game_running");
+    result.waiting_for_game = true;
+    result.error = Error::kCanceled;
+    return result;
+  }
+  // (e) Replacing, then the files in place.
+  auto replacing = pi::ReadUpdateState(root).value_or(staging_state);
+  replacing.phase = pi::UpdatePhase::kReplacing;
+  if (!WriteFileSynced(state_path, pi::FormatUpdateState(replacing))) {
+    log("step=apply result=storage errno=" + std::to_string(errno));
+    result.error = Error::kStorage;
+    return result;
+  }
+  return apply();
+}
+
 }  // namespace orbisdesk::gog
+
+// The record an update reads (native/gog/playden/stores/gog_update.h): OrbisDesk's .orbisdesk-gog.
+namespace playden::stores {
+const char kGogGameRecordName[] = ".orbisdesk-gog";
+
+std::optional<GogUpdateRecord> ReadGogUpdateRecord(const std::string& path) {
+  const auto record = orbisdesk::gog::ReadInstallRecordFile(path);
+  if (!record) return std::nullopt;
+  GogUpdateRecord out;
+  out.build_id = record->build_id;
+  out.generation = record->generation;
+  out.install_bytes = record->install_bytes;
+  return out;
+}
+}  // namespace playden::stores

@@ -87,8 +87,8 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   // a paused game (Pause on its page, Square in Downloads) leaves the queue waiting: the user stopped the downloads
   const bool next_game = start_queued && !steam_client && !result.canceled && !queued_installs.empty();
   const bool next_queued = start_queued && (steam_client_queued || next_game);
-  // an Epic game's update (epic_ui.inc.cpp StartEpicUpdate): the game stays installed whatever the outcome
-  const bool epic_update = epic && download->epic_update;
+  // an Epic or GOG game's update (StartEpicUpdate, StartGogUpdate): the game stays installed whatever the outcome
+  const bool epic_update = epic && (download->epic_update || download->gog_update);
   const bool update_waits = epic_update && !result.ok && !result.canceled && result.failure == "the game is running";
   if (steam_client) {
     // not a game: Installs counts games
@@ -103,6 +103,8 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   finished.ok = result.ok;
   if (epic_update)
     finished.detail = result.ok ? "UPDATED ON " + download->drive + " \xc2\xb7 PLAY IT FROM ITS PAGE"
+                      : update_waits && download->gog
+                          ? "UPDATE READY \xc2\xb7 THE GAME WAS RUNNING; FINISH UPDATE ON ITS PAGE PUTS IT IN PLACE"
                       : update_waits ? "UPDATE READY \xc2\xb7 THE GAME WAS RUNNING; GO ON UPDATING ON ITS PAGE FINISHES IT"
                       : result.canceled ? "UPDATE STOPPED \xc2\xb7 GO ON UPDATING ON ITS PAGE KEEPS WHAT IT GOT"
                                         : "NOT UPDATED \xc2\xb7 " + Upper(result.failure) + " \xc2\xb7 THE GAME STAYS AS IT WAS";

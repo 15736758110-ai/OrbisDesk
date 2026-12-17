@@ -120,6 +120,8 @@ GOG_PROTOCOL=['api','auth','chunk_fetch','content','dependencies','depot_reader'
 shutil.copytree(ROOT/'native/gog/playden/gog',src/'gog')
 shutil.copyfile(ROOT/'native/gog/shim/gog/session.h',src/'gog/session.h')
 shutil.copyfile(ROOT/'native/gog/shim/stores/game_details.h',src/'stores/game_details.h')
+# an update put in place: Playden's stores/gog_update, with OrbisDesk's record (native/gog/playden/stores)
+for name in ('gog_update.h','gog_update.cpp'):shutil.copyfile(ROOT/'native/gog/playden/stores'/name,src/'stores'/name)
 # the phone sign-in page's web server and GOG relay (native/gog/gog_signin.h), with the page as a C++ string
 GOG_WEB=['http','router','server','gog_relay']
 shutil.copytree(ROOT/'native/gog/playden/web',src/'web',ignore=shutil.ignore_patterns('page'))
@@ -157,10 +159,11 @@ for name in EPIC_PROTOCOL:compile(cxx,src/'epic'/(name+'.cpp'),name='epic_'+name
 for name in GOG_PROTOCOL:compile(cxx,src/'gog'/(name+'.cpp'),name='gog_'+name,extra=('-include',PS4_STAT))
 compile(cxx,src/'installs/install_record.cpp',name='playden_install_record',extra=('-include',PS4_STAT))
 compile(cxx,src/'stores/epic_update.cpp',name='epic_update',extra=('-include',PS4_STAT))
+compile(cxx,src/'stores/gog_update.cpp',name='gog_update',extra=('-include',PS4_STAT))
 compile(cxx,ROOT/'native/epic/shim/ps4_stat.cpp',strict=True)
 for name in ('epic_session','epic_library','epic_account','epic_install','epic_launch','epic_details'):compile(cxx,ROOT/'native/epic'/(name+'.cpp'),strict=True)
 for name in GOG_WEB:compile(cxx,src/'web'/(name+'.cpp'),name='web_'+name)
-for name in ('gog_session','gog_library','gog_account','gog_signin','gog_install','gog_details'):
+for name in ('gog_session','gog_library','gog_account','gog_signin','gog_install','gog_redist','gog_details'):
     compile(cxx,ROOT/'native/gog'/(name+'.cpp'),strict=True,extra=('-include',PS4_STAT))
 compile(cxx,ROOT/'native/steam/orbis/storage_none.cpp')
 compile(cc,QRDIR/'qrcodegen.c')
