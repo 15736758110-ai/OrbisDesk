@@ -182,6 +182,7 @@ uint64_t sceKernelGetProcessTime(void){return now_us;}
 void pw_hw_pad_key(uint32_t vk,int down){}
 void pw_hw_pad_set_mouse(int on){}
 void pw_hw_cursor_moved(void){}
+void pw_cpu_profile_set_active(const struct pw_cpu_profile *p){(void)p;}  /* issue 386: pw_hw_overlay_program */
 int pw_hw_overlay_exit_title(int ask){return 0;}
 unsigned int pw_wine_vk_presents(void){return 0;}
 void pw_hw_pad_profile_reload(const char *exe){}
@@ -488,6 +489,34 @@ int main(int argc,char **argv){
  pw_profiles_note(&profile_history,"Unity64.exe",64,0);assert(profile_select("Unity64.exe"));reply_get();
  share_open();pw_hw_overlay_share_poll(req,sizeof(req));pw_hw_overlay_share_result("0 exclusive 2 Unity64.exe\t");
  assert(share.bits==64 && !share.render && !strcmp(share.mode,"exclusive") && strstr(share_snippet,"bits=64;mode=exclusive;fps="));
+ /* issue 386: an install of a shared launcher has its own overlay settings, its launcher's until it saves one; the
+  * settings Wine reads by the EXE's name (DXVK here) stay the launcher's */
+ {
+  char kept[64];snprintf(kept,sizeof(kept),"%s",edit_program);
+  assert(pw_profile_allowed("DOSBox.exe@gog-1207658730") && !pw_profile_allowed("DOSBox.exe@GOG") &&
+         !pw_profile_allowed("@gog-1") && !pw_profile_allowed("explorer.exe@x") && !pw_profile_allowed("DOSBox.exe@"));
+  snprintf(edit_program,sizeof(edit_program),"DOSBox.exe");
+  assert(profile_store(IT_FPS,60) && profile_store(IT_STRETCH,1));
+  snprintf(edit_program,sizeof(edit_program),"DOSBox.exe@gog-1207658730");
+  assert(profile_value(IT_FPS)==60 && profile_value(IT_STRETCH)==1 && cursor_slot(edit_program,0)<0);
+  assert(profile_store(IT_FPS,30) && profile_value(IT_FPS)==30 && profile_value(IT_STRETCH)==1);
+  assert(profile_value_of("DOSBox.exe",IT_FPS)==60 && profile_value_of("DOSBox.exe@gog-1207658901",IT_FPS)==60);
+  assert(profile_store(IT_DXVK,1) && profile_value_of("DOSBox.exe",IT_DXVK)==1 && profile_value(IT_DXVK)==1);
+  const char *config=slurp(CONFIG_FILE);
+  assert(strstr(config,"cursor.DOSBox.exe@gog-1207658730=") && strstr(config,"stretch.DOSBox.exe@gog-1207658730=on"));
+  assert(strstr(config,"dxvk.DOSBox.exe=") && !strstr(config,"dxvk.DOSBox.exe@"));
+  /* the program list names it by the key of the path it started from, and applies its own values */
+  pw_hw_overlay_program("Z:\\orbisdesk\\gog-games\\1207658730\\DOSBOX\\DOSBox.exe",1);
+  assert(program_count && !strcmp(programs[program_count-1],"DOSBox.exe@gog-1207658730") && fps_limit==30 && stretch_on);
+  assert(!strcmp(program_path("DOSBox.exe@gog-1207658730"),"-") || strstr(program_path("DOSBox.exe@gog-1207658730"),"1207658730"));
+  pw_hw_overlay_program("Z:\\orbisdesk\\gog-games\\1207658901\\DOSBOX\\DOSBox.exe",1);
+  assert(!strcmp(programs[program_count-1],"DOSBox.exe@gog-1207658901") && fps_limit==60);
+  pw_hw_overlay_program("Z:\\orbisdesk\\gog-games\\1207658901\\DOSBOX\\DOSBox.exe",0);
+  pw_hw_overlay_program("Z:\\orbisdesk\\gog-games\\1207658730\\DOSBOX\\DOSBox.exe",0);
+  assert(profile_select("DOSBox.exe@gog-1207658730") && !strcmp(render_program,"DOSBox.exe"));
+  reply_get();
+  snprintf(edit_program,sizeof(edit_program),"%s",kept);
+ }
  view=VIEW_PANEL;edit_program[0]=0;share_open();assert(view==VIEW_PANEL && toast_until_us);
  for(int l=0;l<LANGS;l++)for(int i=0;i<STRINGS;i++)assert(strings[l][i]);
  free(pixels);

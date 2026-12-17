@@ -15,7 +15,9 @@ static int profile_select(const char *name)
     }
     if(wine_request && (wine_taken || wine_request!=WINE_GET)) {set_toast(str(S_WINE_WAIT));return 0;}
     snprintf(edit_program,sizeof(edit_program),"%s",name);
-    snprintf(render_program,sizeof(render_program),"%s",name);
+    /* issue 386: Wine's settings (renderer, EXECUTION MODE, DLL OVERRIDES) are an install's launcher's */
+    hw_install_exe(name,render_program,sizeof(render_program));
+    install_label(edit_program,edit_program,edit_label,sizeof(edit_label));
     profile_default_pad=pad_default();
     render_saved=-1;render_choice=0;render_taken=render_error=0;render_request=RENDER_GET;
     render_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
@@ -41,6 +43,7 @@ static void profile_row_add(const char *name,int bits)
     if(!pw_profile_allowed(name)) return;
     for(int i=0;i<profile_rows_count;i++) if(!strcasecmp(name,profile_rows[i].name)) return;
     if(profile_rows_count==PROFILE_ROWS) return;
+    install_label(name,name,profile_labels[profile_rows_count],sizeof(profile_labels[0]));  /* issue 386 */
     struct pw_profile *row=&profile_rows[profile_rows_count++];
     snprintf(row->name,sizeof(row->name),"%s",name);row->bits=bits;
 }

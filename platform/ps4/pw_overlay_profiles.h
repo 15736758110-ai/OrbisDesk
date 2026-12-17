@@ -16,10 +16,20 @@ static int pw_profile_allowed(const char *name)
         /* the Steam client's helpers (native/steam): never a game's profile */
         "steam-open.exe","steamclient_loader_x64.exe"};
     size_t n=name?strlen(name):0;
-    if(n<=4 || n>=64 || strcasecmp(name+n-4,".exe") || name[0]==' ' || name[0]=='.') return 0;
-    for(const unsigned char *p=(const unsigned char *)name;*p;p++)
-        if(*p<32 || *p==127 || strchr("/\\:*?\"<>|=",*p)) return 0;
-    for(unsigned i=0;i<sizeof(internal)/sizeof(internal[0]);i++) if(!strcasecmp(name,internal[i])) return 0;
+    /* issue 386: an install of a shared launcher, "<exe>@<install>" (native/hw_install_key.h): the EXE's rules, then
+     * [a-z0-9._-] after the @ */
+    const char *install=name?strchr(name,'@'):NULL;
+    if(install) {
+        if(!install[1] || n>=64) return 0;
+        for(const char *p=install+1;*p;p++)
+            if(!((*p>='a' && *p<='z') || (*p>='0' && *p<='9') || *p=='.' || *p=='-' || *p=='_')) return 0;
+        n=(size_t)(install-name);
+    }
+    if(n<=4 || n>=64 || strncasecmp(name+n-4,".exe",4) || name[0]==' ' || name[0]=='.') return 0;
+    for(const unsigned char *p=(const unsigned char *)name;p<(const unsigned char *)name+n;p++)
+        if(*p<32 || *p==127 || *p=='@' || strchr("/\\:*?\"<>|=",*p)) return 0;
+    for(unsigned i=0;i<sizeof(internal)/sizeof(internal[0]);i++)
+        if(strlen(internal[i])==n && !strncasecmp(name,internal[i],n)) return 0;
     return 1;
 }
 /* MRU first. append is for saved-only entries: it does not displace recent launches. */

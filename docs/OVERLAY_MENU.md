@@ -281,7 +281,7 @@ CONTROLS → KEY MAPPING gives each button and stick direction a keyboard key or
 - **A file with no key line left is removed.** The pad then works as with no profile.
 - **A new file** starts with a comment that names the program and this screen.
 
-**Shared launchers (issue 386).** Many games run through one EXE: every GOG DOS game is `DOSBOX\DOSBox.exe`. For such a launcher (`DOSBox.exe`, `dosbox-x.exe`, `scummvm.exe`; the list is in `native/hw_install_key.h`), the map is kept per install, as `C:\orbis\padmaps\<exe>@<install>.ini`:
+**Shared launchers (issue 386).** Many games run through one EXE: every GOG DOS game is `DOSBOX\DOSBox.exe`. For such a launcher, the map is kept per install, as `C:\orbis\padmaps\<exe>@<install>.ini`. The shared launchers are `DOSBox.exe`, `dosbox-x.exe` and `scummvm.exe` (built into `native/hw_install_key.h`), and any EXE started from a second game folder: the pad notes the first folder an EXE runs from in `C:\orbis\launchers.txt` (`<exe> <folder hash>`), and a second one adds `<exe> shared`. `C:\windows\` doesn't count. The install's name:
 
 | The program's path | Install |
 | --- | --- |
@@ -294,7 +294,10 @@ CONTROLS → KEY MAPPING gives each button and stick direction a keyboard key or
 - The title names the install: a GOG game's own name (`goggame-<id>.info`), else the game's folder, e.g. `PROGRAM: DOSBox.exe (Duke Nukem 3D)`.
 - A game's own `<stem>.padmap.ini` is copied to the install's name.
 - The Steam layout files (`C:\orbis\steam-layouts\`) follow the same rule: the install's `.app` and `.vdf`, else the launcher's.
-- Every other program keeps its EXE name. The overlay's other per-EXE settings (FPS limit, stretch, …) are still per EXE.
+- Every other program keeps its EXE name.
+- **The overlay's own settings are per install too.** FPS LIMIT, frame generation, cursor, stretch, scaler, CONTROL, the stick and button swaps and RIGHT STICK MOUSE are kept as `<setting>.<exe>@<install>` in `C:\orbis\overlay.ini`. An install without them uses the launcher's (`<setting>.<exe>`). The first one saved for an install copies the launcher's, then changes that one.
+- **What Wine reads by the EXE's name stays the launcher's:** DXVK, RESOLUTION, the CPU profile, the renderer, EXECUTION MODE and DLL OVERRIDES. For an install, these rows edit the launcher's values.
+- EXE PROFILE lists an install as its EXE, with the install on the line below (e.g. `DOSBox.exe`, then `RUNNING  32-bit  Duke Nukem 3D`). The panel shows it the same way.
 
 **STEAM APP.** L1 edits the Steam app id whose layouts R1 and Play ask for. While editing, SQUARE clears the id shown, with the layout Steam gave for it: the install's own, else the launcher's. The Steam client wrote those files, so it removes them (the console's FTP server can't). Play then uses the game's own app id, or the one its name finds.
 

@@ -493,6 +493,7 @@ void pw_hw_pad_profile(const char *exe)
 {
     const char *base=exe;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    if(base!=exe && hw_install_note(exe)) fprintf(stderr,"PWPAD %s runs from a second game folder: shared launcher\n",base);
     if(base!=exe) padmap_from_folder(exe);  /* issue 278 */
     char key[HW_INSTALL_KEY_MAX],used[HW_INSTALL_KEY_MAX],line[160];
     if(base!=exe) hw_install_key(exe,key,sizeof(key));
@@ -667,9 +668,11 @@ void pw_wine_pad_profile(const char *exe,int load)
     if(exe && !strncmp(exe,"<overlay-result>",16)) {pw_hw_overlay_exit_result(exe+16);return;}
     const char *base=exe;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    /* issue 386: a second game folder for an EXE makes it a shared launcher, before anything names it below */
+    if(load && base!=exe && hw_install_note(exe)) fprintf(stderr,"PWPAD %s runs from a second game folder: shared launcher\n",base);
     if(load && base!=exe) {extern void pw_hw_overlay_program_path(const char *path);pw_hw_overlay_program_path(exe);}
     if(load && base!=exe) padmap_from_folder(exe);  /* issue 278: before the profile request below reads padmaps */
-    pw_hw_overlay_program(base,load);
+    pw_hw_overlay_program(exe,load);  /* issue 386: the path, for an install's key */
     /* issue 284: the freeze report's program (the name only) */
     if(base && *base && load) snprintf(guest_program,sizeof(guest_program),"%s",base);
     else if(base && *base && !strcmp(guest_program,base)) guest_program[0]=0;  /* it ended: the desktop's freeze */
