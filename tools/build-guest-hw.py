@@ -669,8 +669,15 @@ static UINT ps4_guest_destroy_windows( DWORD tid )
 {
     HMODULE user32 = GetModuleHandleW( L"user32.dll" );
     BOOL (WINAPI *children)( HWND, BOOL (CALLBACK *)( HWND, LPARAM ), LPARAM ) = (void *)GetProcAddress( user32, "EnumChildWindows" );
+    /* 06.91 (run-0520: TBoGT's crash exit stopped in its own WM_DESTROY): a 32-bit user32 has no SetWindowLongPtrW,
+     * which is SetWindowLongW there, so W209 was skipped for every 32-bit guest */
+#ifdef _WIN64
     struct ps4_default_proc dp = { (void *)GetProcAddress( user32, "SetWindowLongPtrW" ),
                                    (void *)GetProcAddress( user32, "DefWindowProcW" ) };
+#else
+    struct ps4_default_proc dp = { (void *)GetProcAddress( user32, "SetWindowLongW" ),
+                                   (void *)GetProcAddress( user32, "DefWindowProcW" ) };
+#endif
     HWND (WINAPI *find)( HWND, HWND, const WCHAR *, const WCHAR * ) = (void *)GetProcAddress( user32, "FindWindowExW" );
     DWORD (WINAPI *owner)( HWND, DWORD * ) = (void *)GetProcAddress( user32, "GetWindowThreadProcessId" );
     BOOL (WINAPI *destroy)( HWND ) = (void *)GetProcAddress( user32, "DestroyWindow" );
@@ -753,6 +760,10 @@ static void WINAPI ps4_guest_exit_process( struct ps4_guest *guest, DWORD status
         ERR( "PS4 guest module %p: other_threads_wait=%lu count=%u\\n", guest->module, wait, other_count );
     }
     if (loader_locked) LdrUnlockLoaderLock( 0, loader_magic );
+    /* 06.91 (run-0520: TBoGT's crash exit stopped in its WM_DESTROY, so the hundreds of files it had open stayed open and the rest of
+     * the title failed with EMFILE): the files and named objects go once the other threads are gone, before anything
+     * that can run the program's code; ps4_guest_unload's own call then finds nothing left */
+    ps4_guest_close_files( guest );
     destroyed = ps4_guest_destroy_windows( self );
     ERR( "PS4 guest module %p: %u other threads ended, %u windows of this thread destroyed\\n",
          guest->module, other_count, destroyed );
@@ -2058,6 +2069,19 @@ revise('kernelbase','sync','''    status = NtCreateSemaphore( &ret, access, &att
         SetLastError( RtlNtStatusToDosError(status) );
     if (name && ret && ps4_guest_current()) ps4_guest_semaphore_made( ret, __builtin_return_address( 0 ) );  /* 05.82 */
     return ret;''','Record the named semaphores a guest makes (CreateSemaphoreExW, and kernel32\'s A variants).')
+revise('kernelbase','file','''    WCHAR *nameW;
+
+    if ((GetVersion() & 0x80000000) && IsBadStringPtrA( name, -1 )) return INVALID_HANDLE_VALUE;
+    if (!(nameW = file_name_AtoW( name, FALSE ))) return INVALID_HANDLE_VALUE;
+    return CreateFileW( nameW, access, sharing, sa, creation, attributes, template );''','''    WCHAR *nameW;
+    HANDLE ret;
+
+    if ((GetVersion() & 0x80000000) && IsBadStringPtrA( name, -1 )) return INVALID_HANDLE_VALUE;
+    if (!(nameW = file_name_AtoW( name, FALSE ))) return INVALID_HANDLE_VALUE;
+    ret = CreateFileW( nameW, access, sharing, sa, creation, attributes, template );
+    /* 06.91 (run-0520, GTA IV): CreateFileW sees this function as its caller, Windows code, and does not record it */
+    if (ret != INVALID_HANDLE_VALUE && ps4_guest_current()) ps4_guest_file_opened( ret, __builtin_return_address( 0 ) );
+    return ret;''','Record the files a guest opens with CreateFileA too.')
 revise('kernelbase','file','''    TRACE("returning %p\\n", ret);
     return ret;
 }''','''    /* W206: closed when the guest exits (ps4_guest_unload) */
@@ -2173,8 +2197,16 @@ void ps4_guest_file_opened( HANDLE handle, void *caller )
 static void ps4_guest_handle_add( struct ps4_guest *guest, HANDLE handle, LONGLONG index )
 {
     static BOOL full_reported;
+    UINT i;
 
     RtlEnterCriticalSection( &guest->lock );
+    /* 06.91: CreateFileA and CreateFileW can both record one open */
+    for (i = guest->file_count; i--;)
+        if (guest->files[i].handle == handle && guest->files[i].index == index)
+        {
+            RtlLeaveCriticalSection( &guest->lock );
+            return;
+        }
     if (guest->file_count == guest->file_size)
     {
         UINT size = guest->file_size ? guest->file_size * 2 : 64;
