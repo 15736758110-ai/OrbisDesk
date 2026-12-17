@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 """Compatibility reports: parse a GitHub issue form, validate, and keep personal data out.
 
+Two forms share their labels: compat-report.yml (typed by hand, dropdowns) and compat-report-console.yml (opened
+by OrbisDesk's QR code with every field filled in, as text). Text answers take the dropdowns' words or the stored ones.
+
 Standard library only. Used by the compat-validate/compat-ingest workflows and by tools/build-compat-site.py.
 
   compat_report.py parse --event "$GITHUB_EVENT_PATH" --out report.json --comment comment.md
@@ -22,7 +25,7 @@ SCHEMA_VERSION = 1
 
 STATUS = ('works', 'playable-issues', 'menus-only', 'does-not-start')
 GOOD_STATUS = ('works', 'playable-issues')
-SOURCES = ('steam', 'retail-disc', 'other')  # GOG is not supported yet
+SOURCES = ('steam', 'gog', 'epic', 'retail-disc', 'other')
 BITS = ('32', '64', 'dos', 'unknown')
 MODELS = ('ps4', 'ps4-slim', 'ps4-pro')
 EXECUTION_MODES = ('auto', 'guest', 'separate', 'exclusive', 'translator')
@@ -71,6 +74,7 @@ LABELS = {
     'FPS limit': 'fps_limit',
     'Overlay toggles': 'toggles',
     'Controller': 'controller',
+    'Controller layout Steam app id': 'steam_layout_app',
     'Cursor': 'cursor',
     'Key mapping': 'key_mapping',
     'Registry seed entries': 'registry_seed',
@@ -80,17 +84,22 @@ LABELS = {
     'Privacy': 'privacy',
 }
 
-# Dropdown option text -> stored value. Each option starts with its stored word, so the first word decides.
+# Dropdown option text (or the console form's text) -> stored value: the longest prefix, ignoring case and with '-'
+# read as a space, so the stored words themselves ('retail-disc', 'ps4-pro', 'does-not-start') are taken too. The
+# other dropdowns start with their stored word, so the first word decides.
 DROPDOWN_WORDS = {
-    'source': {'Steam': 'steam', 'Retail': 'retail-disc', 'Other': 'other'},
-    'status': {'Works': 'works', 'Playable': 'playable-issues', 'Menus': 'menus-only', "Doesn't": 'does-not-start'},
+    'source': {'Steam': 'steam', 'GOG': 'gog', 'Epic': 'epic', 'Retail': 'retail-disc', 'Other': 'other'},
+    'status': {'Works': 'works', 'Playable': 'playable-issues', 'Menus': 'menus-only', "Doesn't": 'does-not-start',
+               'Does': 'does-not-start'},
     'console_model': {'PS4 Pro': 'ps4-pro', 'PS4 Slim': 'ps4-slim', 'PS4': 'ps4'},
-    'bits': {'32-bit': '32', '64-bit': '64', 'DOS': 'dos', 'Unknown': 'unknown'},
+    'bits': {'32-bit': '32', '64-bit': '64', '32': '32', '64': '64', 'DOS': 'dos', 'Unknown': 'unknown'},
 }
 TOGGLE_LABELS = {
     'Frame generation': 'frame_gen', 'Stretch': 'stretch', 'Swap sticks': 'swap_sticks',
     'Swap A/B and X/Y': 'swap_buttons', 'Right stick mouse': 'right_stick_mouse',
 }
+# the console form's toggles: a list of these words (or the labels), or "none"
+TOGGLE_WORDS = {**{name: name for name in TOGGLES}, **{label.lower(): name for label, name in TOGGLE_LABELS.items()}}
 NO_RESPONSE = '_No response_'
 
 # Snippet written by OrbisDesk's future SHARE SETTINGS action: "odc1;key=value;..."; dll=name:order|name:order.
@@ -99,6 +108,7 @@ SNIPPET_KEYS = {
     'dll': 'dll_overrides', 'render': 'renderer', 'fps': 'fps_limit', 'fg': 'frame_gen', 'stretch': 'stretch',
     'swapsticks': 'swap_sticks', 'swapbuttons': 'swap_buttons', 'rsmouse': 'right_stick_mouse', 'pad': 'controller',
     'cursor': 'cursor', 'keys': 'key_mapping', 'ver': 'orbisdesk_version', 'rel': 'orbisdesk_release',
+    'lapp': 'steam_layout_app',
 }
 
 # Personal data and secrets. A match rejects the report and names the field, never the matched text.
@@ -153,11 +163,32 @@ def dropdown(field, text):
         return ''
     words = DROPDOWN_WORDS.get(field)
     if words:
+        plain = text.replace('-', ' ').lower()
         for prefix in sorted(words, key=len, reverse=True):
-            if text.startswith(prefix):
+            if plain.startswith(prefix.replace('-', ' ').lower()):
                 return words[prefix]
-        return text
+        return text.lower()
     return text.split()[0].lower()
+
+
+def parse_toggles(text):
+    """The checkboxes' '- [x] Label' lines, or the console form's list of words; {name: bool}."""
+    toggles = {name: False for name in TOGGLES}
+    if re.search(r'^- \[[ xX]\]', text, re.MULTILINE):
+        for line in text.splitlines():
+            checked = re.match(r'^- \[[xX]\]\s+(.+?)\s*$', line)
+            if checked and checked[1] in TOGGLE_LABELS:
+                toggles[TOGGLE_LABELS[checked[1]]] = True
+        return toggles
+    for item in re.split(r'[,;\n]+', text):
+        word = item.strip().lower()
+        if word in ('', 'none', '-'):
+            continue
+        if word not in TOGGLE_WORDS:
+            raise Invalid('Overlay toggles: write the ones that are on, from %s, or `none`.'
+                          % ', '.join('`%s`' % name for name in TOGGLES))
+        toggles[TOGGLE_WORDS[word]] = True
+    return toggles
 
 
 def parse_snippet(text):
@@ -254,11 +285,11 @@ def build_report(fields, issue_number, created_at):
     for key in ('source', 'status', 'console_model', 'bits', 'execution_mode', 'steam_launch_mode', 'renderer',
                 'fps_limit', 'controller', 'cursor', 'key_mapping'):
         merged[key] = dropdown(key, merged.get(key, ''))
-    toggles = {name: False for name in TOGGLES}
-    for line in merged.get('toggles', '').splitlines():
-        checked = re.match(r'^- \[[xX]\]\s+(.+?)\s*$', line)
-        if checked and checked[1] in TOGGLE_LABELS:
-            toggles[TOGGLE_LABELS[checked[1]]] = True
+    try:
+        toggles = parse_toggles(merged.get('toggles', ''))
+    except Invalid as error:
+        problems.append(str(error))
+        toggles = {name: False for name in TOGGLES}
     for key, value in snippet.items():
         if key in TOGGLES:
             toggles[key] = value
@@ -330,6 +361,9 @@ def build_report(fields, issue_number, created_at):
         if not isinstance(toggles[name], bool):
             problems.append('OrbisDesk settings snippet: `%s` must be 0 or 1.' % name)
         overlay[name] = bool(toggles[name])
+    layout = need('steam_layout_app', pattern=re.compile(r'^\d{1,10}$'), optional=True)
+    if layout and int(layout):
+        overlay['steam_layout_app'] = int(layout)
     report['overlay'] = overlay
     try:
         seed = parse_registry_seed(str(merged.get('registry_seed', '')))
@@ -354,7 +388,8 @@ def build_report(fields, issue_number, created_at):
         problems.append('Privacy: tick the box confirming the report has no keys, accounts, IPs or console ids.')
     report['date'] = (created_at or '')[:10]
     report['source_issue'] = int(issue_number)
-    report['exported'] = bool(snippet)
+    # the console form's snippet field holds only the marker "odc1"
+    report['exported'] = bool(snippet) or str(fields.get('snippet', '')).strip().strip('`').strip().startswith('odc1')
     if problems:
         raise Invalid('\n'.join(dict.fromkeys(problems)))
     validate_report(report)
@@ -405,7 +440,11 @@ def validate_report(report):
     for name, order in (report.get('dll_overrides') or {}).items():
         check(DLL_RE.match(name) and order in DLL_ORDERS, 'dll_overrides.%s' % name)
     overlay = report.get('overlay') or {}
-    check(set(overlay) == {'fps_limit', 'renderer', 'controller', 'cursor', 'key_mapping', *TOGGLES}, 'overlay keys')
+    check(set(overlay) - {'steam_layout_app'} == {'fps_limit', 'renderer', 'controller', 'cursor', 'key_mapping', *TOGGLES},
+          'overlay keys')
+    if 'steam_layout_app' in overlay:
+        check(isinstance(overlay['steam_layout_app'], int) and 0 < overlay['steam_layout_app'] < 10 ** 10,
+              'overlay.steam_layout_app')
     check(overlay.get('fps_limit') in FPS_LIMITS, 'overlay.fps_limit')
     check(overlay.get('renderer') in RENDERERS, 'overlay.renderer')
     check(overlay.get('controller') in CONTROLLERS, 'overlay.controller')

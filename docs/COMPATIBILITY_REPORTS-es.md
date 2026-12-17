@@ -12,10 +12,14 @@ probó cada uno. Para reportar hace falta una cuenta de GitHub, pero no saber gi
 ## Mandar un reporte
 
 Abrí un issue nuevo con el formulario **Compatibility report** (`.github/ISSUE_TEMPLATE/compat-report.yml`), o usá
-**Reportar un juego** en el sitio. El formulario pide:
+**Reportar un juego** en el sitio. El código QR de [COMPARTIR AJUSTES](#exportar-la-configuración-compartir-ajustes)
+de OrbisDesk abre un segundo formulario, **Compatibility report (from the console)** (`compat-report-console.yml`), ya
+completo. Tiene las mismas etiquetas, pero sus campos son de texto, porque GitHub no completa listas desplegables
+desde un link. Los dos se leen igual, así que las etiquetas de ambos formularios tienen que ser idénticas. El
+formulario pide:
 
 - El juego: nombre, nombre del ejecutable (sin carpeta), app id de Steam para juegos de Steam, y de dónde viene
-  (`steam`, `retail-disc`, `other`). GOG todavía no está soportado.
+  (`steam`, `gog`, `epic`, `retail-disc`, `other`).
 - El resultado: `works`, `playable-issues`, `menus-only` o `does-not-start`.
 - La versión de OrbisDesk (se ve en la pantalla de carga, `NN.NN`) y la etiqueta de release, el modelo de consola
   (`ps4`, `ps4-slim`, `ps4-pro`) y el firmware.
@@ -32,6 +36,7 @@ Abrí un issue nuevo con el formulario **Compatibility report** (`.github/ISSUE_
 | Límite de FPS | L3+R3 → PERFORMANCE | `30` (predeterminado), `off`, `60`, `auto` |
 | Generación de cuadros, estirar, intercambiar sticks, intercambiar A/B y X/Y, mouse en el stick derecho | L3+R3 | activado o no |
 | Control | L3+R3 → CONTROLS | `generic`, `x360`, `xone`, `dualsense` |
+| App id de Steam del layout del control | L3+R3 → CONTROLS → KEY MAPPING → STEAM APP | un número; vacío si no hay |
 | Cursor | L3+R3 → CONTROLS | `game`, `always`, `hidden` |
 | Mapeo de teclas | L3+R3 → CONTROLS → KEY MAPPING | `none`, `default`, `custom` |
 | Entradas de registry seed | `registry.seed` en la carpeta del juego | solo la sección y el nombre del valor |
@@ -41,6 +46,10 @@ Abrí un issue nuevo con el formulario **Compatibility report** (`.github/ISSUE_
 
 Una entrada de registry seed guarda **dónde** va un valor, nunca el valor. Algunos valores son claves de CD (el
 `HKCU\Software\Valve\Half-Life\Settings "Key"` de Half-Life); una línea con un valor se rechaza.
+
+En el formulario de la consola las opciones se escriben: las palabras de las listas o las guardadas, en mayúsculas o
+minúsculas (`GOG`, `retail-disc`, `Playable with issues`), y los interruptores como una lista de los que están
+activados (`frame_gen, stretch`) o `none`.
 
 El campo **OrbisDesk settings snippet** acepta una línea como
 `odc1;exe=mdk.exe;bits=32;mode=translator;dll=dxgi:native,builtin;fps=30;fg=0` y reemplaza los campos que coinciden.

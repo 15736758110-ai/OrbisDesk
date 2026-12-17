@@ -1,4 +1,6 @@
 # Labels and option words are parsed by tools/compat_report.py (LABELS, DROPDOWN_WORDS); keep both in step.
+# The console's QR code opens compat-report-console.yml instead: the same labels as text fields (GitHub fills no
+# dropdown from a URL). Keep the two forms' labels identical.
 name: Compatibility report
 description: Tell others whether a game works on OrbisDesk and with which settings. / Contá si un juego anda en OrbisDesk y con qué configuración.
 title: "[Compat] "
@@ -39,7 +41,7 @@ body:
     id: source
     attributes:
       label: Where the game comes from
-      options: [Steam, Retail disc, Other]
+      options: [Steam, GOG, Epic, Retail disc, Other]
     validations:
       required: true
   - type: dropdown
@@ -158,6 +160,12 @@ body:
       label: Controller
       options: [generic (default), x360 (Xbox 360), xone (Xbox One), dualsense (DualSense)]
       default: 0
+  - type: input
+    id: steam_layout_app
+    attributes:
+      label: Controller layout Steam app id
+      description: Only if KEY MAPPING uses a Steam controller layout (L3+R3 → KEY MAPPING → STEAM APP). / Solo si KEY MAPPING usa un layout de Steam.
+      placeholder: "70"
   - type: dropdown
     id: cursor
     attributes:

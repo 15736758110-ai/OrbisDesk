@@ -1,0 +1,164 @@
+# Opened by the QR code of OrbisDesk's SHARE SETTINGS (native/hw_share.h pw_share_url), with every field filled in.
+# The labels are compat-report.yml's, so tools/compat_report.py reads both forms alike; the fields are text because
+# GitHub fills no dropdown from a URL, and the ids are short so the whole report fits the QR code. Keep the labels
+# identical to compat-report.yml's and the ids identical to pw_share_url's.
+name: Compatibility report (from the console)
+description: Opened by the QR code in OrbisDesk (L3+R3 → SYSTEM → SHARE SETTINGS) with everything filled in. To report by hand, use "Compatibility report". / Lo abre el código QR de OrbisDesk ya completo.
+title: "[Compat] "
+labels: [compatibility]
+projects: ["jl-casella/2"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        OrbisDesk filled this in. Check it, tick the privacy box and submit. Reports are public and appear on the compatibility site after a maintainer accepts them.
+        **Never include** CD keys or product keys, account names, Steam ids, IP addresses, console ids or folder paths with your name.
+
+        OrbisDesk completó el formulario: revisalo, marcá la casilla de privacidad y envialo. **No pongas** claves de CD, cuentas, IDs de Steam, IPs, IDs de consola ni rutas con tu nombre.
+  - type: input
+    id: g
+    attributes:
+      label: Game
+    validations:
+      required: true
+  - type: input
+    id: x
+    attributes:
+      label: Executable
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: Steam app id
+  - type: input
+    id: src
+    attributes:
+      label: Where the game comes from
+      description: Steam, GOG, Epic, Retail disc or Other.
+    validations:
+      required: true
+  - type: input
+    id: st
+    attributes:
+      label: Status
+      description: Works, Playable with issues, Menus only or Doesn't start.
+    validations:
+      required: true
+  - type: input
+    id: v
+    attributes:
+      label: OrbisDesk version
+    validations:
+      required: true
+  - type: input
+    id: rel
+    attributes:
+      label: OrbisDesk release
+  - type: input
+    id: m
+    attributes:
+      label: Console model
+      description: PS4, PS4 Slim or PS4 Pro (OrbisDesk tells a Pro apart, not a Slim).
+    validations:
+      required: true
+  - type: input
+    id: fw
+    attributes:
+      label: Console firmware
+    validations:
+      required: true
+  - type: input
+    id: b
+    attributes:
+      label: Architecture
+      description: 32-bit, 64-bit, DOS or Unknown.
+    validations:
+      required: true
+  - type: input
+    id: mode
+    attributes:
+      label: Execution mode
+      description: auto, guest, separate, exclusive or translator.
+    validations:
+      required: true
+  - type: input
+    id: sm
+    attributes:
+      label: Steam launch mode
+      description: Steam games only. direct, api, coldclient, compat or online.
+  - type: input
+    id: sx
+    attributes:
+      label: Steam launch executable
+  - type: textarea
+    id: dll
+    attributes:
+      label: DLL overrides
+      description: One per line as `dll=order`.
+      render: text
+  - type: input
+    id: r
+    attributes:
+      label: Renderer
+      description: 32-bit programs. default, dxvk-vulkan, dxvk-gl, wined3d-vulkan or wined3d-gl.
+  - type: input
+    id: fps
+    attributes:
+      label: FPS limit
+      description: 30, off, 60 or auto.
+  - type: input
+    id: tg
+    attributes:
+      label: Overlay toggles
+      description: The ones that are on, or none. frame_gen, stretch, swap_sticks, swap_buttons, right_stick_mouse.
+  - type: input
+    id: pad
+    attributes:
+      label: Controller
+      description: generic, x360, xone or dualsense.
+  - type: input
+    id: lapp
+    attributes:
+      label: Controller layout Steam app id
+  - type: input
+    id: cur
+    attributes:
+      label: Cursor
+      description: game, always or hidden.
+  - type: input
+    id: keys
+    attributes:
+      label: Key mapping
+      description: none, default or custom.
+  - type: textarea
+    id: seed
+    attributes:
+      label: Registry seed entries
+      description: |
+        Only if the game needed a `registry.seed`. Section and value name only, one per line. **Never the value**: some are CD keys.
+      render: text
+  - type: textarea
+    id: snip
+    attributes:
+      label: OrbisDesk settings snippet
+      description: Marks the report as exported from the console. / Marca el reporte como exportado desde la consola.
+      render: text
+  - type: textarea
+    id: comment
+    attributes:
+      label: Comment
+      description: Optional, at most 500 characters, plain text. / Opcional, hasta 500 caracteres.
+  - type: input
+    id: video
+    attributes:
+      label: Gameplay video
+      description: Optional. A YouTube link to a gameplay video of this game on OrbisDesk. / Opcional, un link de YouTube.
+      placeholder: https://www.youtube.com/watch?v=...
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: This report has no keys, account names, IPs or console ids. / No incluye claves, cuentas, IPs ni IDs de consola.
+          required: true

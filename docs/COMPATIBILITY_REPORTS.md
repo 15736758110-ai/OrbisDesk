@@ -12,10 +12,13 @@ Submitting needs a GitHub account but no git.
 ## Submitting a report
 
 Open a new issue with the **Compatibility report** form (`.github/ISSUE_TEMPLATE/compat-report.yml`), or use **Report a
-game** on the site. The form asks for:
+game** on the site. OrbisDesk's [SHARE SETTINGS](#exporting-settings-share-settings) QR code opens a second form,
+**Compatibility report (from the console)** (`compat-report-console.yml`), with everything filled in. It has the same
+labels, but its fields are text, because GitHub fills no dropdown from a link. Both are read alike, so keep the two
+forms' labels identical. The form asks for:
 
 - The game: name, executable file name (no folder), Steam app id for Steam games, and where it comes from (`steam`,
-  `retail-disc`, `other`). GOG is not supported yet.
+  `gog`, `epic`, `retail-disc`, `other`).
 - The result: `works`, `playable-issues`, `menus-only` or `does-not-start`.
 - OrbisDesk's version (shown on the loading screen, `NN.NN`) and release label, the console model (`ps4`, `ps4-slim`,
   `ps4-pro`) and firmware.
@@ -32,6 +35,7 @@ game** on the site. The form asks for:
 | FPS limit | L3+R3 → PERFORMANCE | `30` (default), `off`, `60`, `auto` |
 | Frame generation, stretch, swap sticks, swap A/B and X/Y, right stick mouse | L3+R3 | on or off |
 | Controller | L3+R3 → CONTROLS | `generic`, `x360`, `xone`, `dualsense` |
+| Controller layout Steam app id | L3+R3 → CONTROLS → KEY MAPPING → STEAM APP | a number; empty for none |
 | Cursor | L3+R3 → CONTROLS | `game`, `always`, `hidden` |
 | Key mapping | L3+R3 → CONTROLS → KEY MAPPING | `none`, `default`, `custom` |
 | Registry seed entries | `registry.seed` in the game folder | section and value name only |
@@ -42,6 +46,9 @@ game** on the site. The form asks for:
 
 A registry seed entry records **where** a value goes, never the value. Some values are CD keys (Half-Life's
 `HKCU\Software\Valve\Half-Life\Settings "Key"`); a line with a value is rejected.
+
+In the console form the choices are typed: the dropdowns' words or the stored ones, in any case (`GOG`, `retail-disc`,
+`Playable with issues`), and the toggles as a list of the ones that are on (`frame_gen, stretch`) or `none`.
 
 The **OrbisDesk settings snippet** field takes a line such as
 `odc1;exe=mdk.exe;bits=32;mode=translator;dll=dxgi:native,builtin;fps=30;fg=0` and overrides the matching fields. The
