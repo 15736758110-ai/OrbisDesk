@@ -286,6 +286,23 @@ CONTROLS → KEY MAPPING gives each button and stick direction a keyboard key or
 - **A file with no key line left is removed.** The pad then works as with no profile.
 - **A new file** starts with a comment that names the program and this screen.
 
+**Shared launchers (issue 386).** Many games run through one EXE: every GOG DOS game is `DOSBOX\DOSBox.exe`. For such a launcher (`DOSBox.exe`, `dosbox-x.exe`, `scummvm.exe`; the list is in `native/hw_install_key.h`), the map is kept per install, as `C:\orbis\padmaps\<exe>@<install>.ini`:
+
+| The program's path | Install |
+| --- | --- |
+| `Z:\orbisdesk\gog-games\<product id>\…` | `gog-<product id>` |
+| `Z:\orbisdesk\epic-games\<folder>\…`, `<drive>:\Epic Games\<folder>\…` | `epic-<folder>`, lower case |
+| anything else | 8 hex digits of the game folder's path; a launcher's own subfolder (`DOSBOX\`) counts as its parent |
+
+- An install without its own map uses the launcher's (`DOSBox.exe.ini`), so existing maps keep working.
+- KEY MAPPING opens the install's map, or the launcher's when it has none, and OPTIONS saves the install's own. A saved install map with no key lines stays as a file, so the launcher's map doesn't apply to that install.
+- The title names the install: a GOG game's own name (`goggame-<id>.info`), else the game's folder, e.g. `PROGRAM: DOSBox.exe (Duke Nukem 3D)`.
+- A game's own `<stem>.padmap.ini` is copied to the install's name.
+- The Steam layout files (`C:\orbis\steam-layouts\`) follow the same rule: the install's `.app` and `.vdf`, else the launcher's.
+- Every other program keeps its EXE name. The overlay's other per-EXE settings (FPS limit, stretch, …) are still per EXE.
+
+**STEAM APP.** L1 edits the Steam app id whose layouts R1 and Play ask for. While editing, SQUARE clears the id shown, with the layout Steam gave for it: the install's own, else the launcher's. The Steam client wrote those files, so it removes them (the console's FTP server can't). Play then uses the game's own app id, or the one its name finds.
+
 **The screen.**
 
 - **Left:** a DualShock 4 is drawn: L1/L2/R1/R2, the d-pad, the four face buttons, SHARE, OPTIONS, the touchpad, both sticks and the PS button.

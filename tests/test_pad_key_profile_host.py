@@ -16,7 +16,7 @@ def declaration(prefix):
 
 
 def function(name):
-    match = re.search(r"^(?:static )?(?:void|uint32_t|int) " + name + r"\([^;]*?\)\n\{", source, re.M)
+    match = re.search(r"^(?:static )?(?:void |uint32_t |int |FILE \*)" + name + r"\([^;]*?\)\n\{", source, re.M)
     assert match, name
     start = match.start()
     at = source.index("{", start)
@@ -43,6 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
 #include <sys/stat.h>
 #include <unistd.h>
 #include "'''+str(root / 'native/hw_winpath.h')+'''"
+#include "'''+str(root / 'native/hw_install_key.h')+'''"
 enum {VK_BACK=0x08,VK_TAB=0x09,VK_RETURN=0x0d,VK_SHIFT=0x10,VK_CONTROL=0x11,VK_MENU=0x12,
       VK_ESCAPE=0x1b,VK_SPACE=0x20,VK_LEFT=0x25,VK_UP=0x26,VK_RIGHT=0x27,VK_DOWN=0x28};
 enum {STICK_UP=1,STICK_DOWN=2,STICK_LEFT=4,STICK_RIGHT=8,RSTICK_UP=16,RSTICK_DOWN=32,RSTICK_LEFT=64,RSTICK_RIGHT=128,
@@ -55,13 +56,17 @@ int profile_active,profile_stick_mouse,profile_touchpad,rstick_mouse,rstick_spee
 char profile_name[96];
 char title_program[64];
 '''+''.join(f"#define {name} (1u<<{i})\n" for i,name in enumerate(pad_buttons))+declaration('static const struct {const char *name;uint32_t button,stick;} profile_sources[]=')+r'''
-'''+function('profile_vk')+function('padmap_from_folder').replace('"/data/wine-prefix/drive_c/orbis/padmaps"',f'"{c_directory}"')+function('xinput_game_mark').replace('XINPUT_GAME_DIR',f'"{c_directory}/layouts"')+function('pw_hw_pad_profile').replace('"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini"',f'"{c_directory}/%s.ini"')+r'''
+'''+function('profile_vk')+function('padmap_from_folder').replace('"/data/wine-prefix/drive_c/orbis/padmaps"',f'"{c_directory}"')+function('xinput_game_mark').replace('XINPUT_GAME_DIR',f'"{c_directory}/layouts"')+function('padmap_open').replace('"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini"',f'"{c_directory}/%s.ini"')+function('pw_hw_pad_profile')+r'''
 static void reset_profile(void) {
  memset(profile_keys,0,sizeof(profile_keys));profile_count=0;profile_active=0;profile_stick_mouse=0;
  profile_touchpad=0;rstick_mouse=0;rstick_speed=900;rstick_deadzone=24;profile_name[0]=0;
 }
 static void write_profile(const char *contents) {
  FILE *f=fopen("PROFILE_PATH","w");assert(f);fputs(contents,f);fclose(f);
+}
+static void write_named(const char *name,const char *contents) {
+ char path[512];snprintf(path,sizeof(path),"PROFILE_DIR/%s.ini",name);
+ FILE *f=fopen(path,"w");assert(f);fputs(contents,f);fclose(f);
 }
 int main(void) {
  write_profile("cross = space\n");
@@ -107,6 +112,19 @@ int main(void) {
  reset_profile();write_profile("l1 = bracket_left\nr1 = ]\nstick_left = comma\n");
  pw_hw_pad_profile("sample.exe");
  assert(profile_count==6 && profile_keys[0].vk==0xdb && profile_keys[1].vk==0xdd && profile_keys[2].vk==0xbc);
+ /* issue 386: an install of a shared launcher reads the launcher's map until it has its own */
+ reset_profile();write_named("DOSBox.exe","options = escape\n");
+ pw_hw_pad_profile("DOSBox.exe@gog-1207658730");
+ assert(profile_active && profile_keys[0].vk==VK_ESCAPE && !strcmp(profile_name,"DOSBox.exe@gog-1207658730"));
+ reset_profile();write_named("DOSBox.exe@gog-1207658730","options = space\n");
+ pw_hw_pad_profile("DOSBox.exe@gog-1207658730");
+ assert(profile_keys[0].vk==VK_SPACE);
+ reset_profile();pw_hw_pad_profile("DOSBox.exe@gog-1207658901");
+ assert(profile_keys[0].vk==VK_ESCAPE);
+ /* an install's map with no keys is its own: the launcher's does not apply */
+ reset_profile();write_named("DOSBox.exe@gog-1207658730","; no keys\n");
+ pw_hw_pad_profile("DOSBox.exe@gog-1207658730");
+ assert(!profile_active && !profile_count);
 
  /* Steam layouts skip XInput games: <exe, lower case>.xinput, written once, the folder made when missing */
  struct stat st;
@@ -118,7 +136,7 @@ int main(void) {
  puts("PASS: production profile loader assigns WASD defaults, honors explicit directions, preserves stick=mouse and lists mapped buttons and named stick directions; punctuation keys; marks XInput games for the Steam layouts");
  return 0;
 }
-'''.replace('PROFILE_PATH',str(directory / 'sample.exe.ini')).replace('LAYOUT_DIR',str(directory / 'layouts'))
+'''.replace('PROFILE_PATH',str(directory / 'sample.exe.ini')).replace('LAYOUT_DIR',str(directory / 'layouts')).replace('PROFILE_DIR',str(directory))
     c_file = directory / "check.c"
     c_file.write_text(code)
     binary = directory / "check"

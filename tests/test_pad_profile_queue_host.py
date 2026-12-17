@@ -17,7 +17,7 @@ def between(start, end):
 
 
 def function(name):
-    match = re.search(r"^static void " + name + r"\([^;]*?\)\n\{", source, re.M)
+    match = re.search(r"^static (?:void |FILE \*)" + name + r"\([^;]*?\)\n\{", source, re.M)
     assert match, name
     at = source.index("{", match.start()) + 1
     depth = 1
@@ -30,8 +30,12 @@ def function(name):
 with tempfile.TemporaryDirectory() as tmp:
     directory = Path(tmp)
     queue = between("static pthread_mutex_t profile_request_lock", "/* 04.36: the overlay's KEY MAPPING")
-    apply_one = function("profile_apply_one").replace('"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini"',
-                                                     '"' + str(directory) + '/%s.ini"')
+    padmaps = ('"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini"', '"' + str(directory) + '/%s.ini"')
+    apply_one = function("profile_apply_one").replace(*padmaps)
+    # issue 386 (#388): the map's file is looked up by padmap_open, when the source has it
+    if "static FILE *padmap_open(" in source:
+        apply_one = '\n#include "' + str(root / "native/hw_install_key.h") + '"\n' + \
+            function("padmap_open").replace(*padmaps) + apply_one
     code = r'''#include <assert.h>
 #include <pthread.h>
 #include <stdint.h>

@@ -30,6 +30,9 @@ code = r'''#include <sys/stat.h>
 #include "steam/secret.h"
 #include "steam_session.h"
 #include <mutex>
+#include <fstream>
+#include <sstream>
+#include "hw_install_key.h"
 #define CA_BUNDLE "cacert.pem"
 #define DATA_DIR "steam-data"
 namespace steam = playden::steam;
@@ -43,8 +46,9 @@ struct Context{steam::HttpClient* http=nullptr;steam::CmClient* cm=nullptr;};
 struct Shell{Context& context;const playden::StoredSession& session;};
 void Splash(const std::string&,int=-1){}
 void note(const char* f,...){va_list a;va_start(a,f);vprintf(f,a);va_end(a);puts("");}
-bool WriteText(const std::string&,const std::string&,mode_t){return false;}
-bool ReadAll(const std::string&,std::string*,int* e){*e=2;return false;}
+bool WriteText(const std::string& p,const std::string& text,mode_t){std::ofstream f(p);f<<text;return bool(f);}
+bool ReadAll(const std::string& p,std::string* text,int* e){std::ifstream f(p);if(!f){*e=2;return false;}
+  std::stringstream s;s<<f.rdbuf();*text=s.str();return true;}
 bool DeviceSeed(const std::string&,std::string*){return false;}
 // inside an unnamed namespace, as steam_client.cpp includes it: what main doesn't reach isn't built
 namespace {
@@ -85,6 +89,28 @@ int main(){
     FILE* f=fopen(mark.c_str(),"w");if(!f)return 15;fputs("odxinput 1\n",f);fclose(f);
     if(SteamLayoutWanted("Z:\\Games\\TQ.exe")||!SteamLayoutWanted("Z:\\Games\\Oblivion.exe"))return 16;
     unlink(mark.c_str());
+  }
+  { /* issue 386: a shared launcher's files are its install's; an install without its own reads the launcher's */
+    const std::string duke="Z:\\orbisdesk\\gog-games\\1207658730\\DOSBOX\\DOSBox.exe";
+    const std::string other="Z:\\orbisdesk\\gog-games\\1207658901\\DOSBOX\\DOSBox.exe";
+    if(LayoutName(duke)!="dosbox.exe@gog-1207658730"||LayoutShared(LayoutName(duke))!="dosbox.exe"||!LayoutShared("oblivion.exe").empty())return 20;
+    mkdir(kLayoutDir,0755);
+    WriteText(LayoutPath("dosbox.exe",".app"),"434050 user\n",0644);
+    WriteText(LayoutPath("dosbox.exe",".vdf"),"layout\n",0644);
+    std::string source;
+    if(LayoutApp(LayoutName(duke),&source)!=434050||source!="user"||OverlayLayoutApp(other,0)!=434050)return 21;
+    if(OverlayLayoutApp(other,22330)!=22330||OverlayLayoutApp(duke,0)!=434050)return 22;
+    if(!orbisdesk::PathExists(LayoutPath("dosbox.exe@gog-1207658901",".app")))return 23;
+    /* clearing an install's own leaves the launcher's; clearing what an install reads from the launcher removes that */
+    if(OverlayLayoutApp(other,kLayoutAppClear)!=434050||orbisdesk::PathExists(LayoutPath("dosbox.exe@gog-1207658901",".app")))return 24;
+    if(OverlayLayoutApp(duke,kLayoutAppClear)!=0||orbisdesk::PathExists(LayoutPath("dosbox.exe",".app"))||
+       orbisdesk::PathExists(LayoutPath("dosbox.exe",".vdf")))return 25;
+    if(OverlayLayoutApp(duke,0)!=0||OverlayLayoutApp(other,0)!=0)return 26;
+    /* any other program: its own file, cleared */
+    const std::string oblivion="C:\\Games\\Oblivion\\Oblivion.exe";
+    if(OverlayLayoutApp(oblivion,22330)!=22330||OverlayLayoutApp(oblivion,kLayoutAppClear)!=0||
+       orbisdesk::PathExists(LayoutPath("oblivion.exe",".app")))return 27;
+    if(OverlayLayoutApp(oblivion,kLayoutAppClear)!=0)return 28;  /* nothing to clear */
   }
   puts("ok");return 0;}
 namespace playden::steam {
