@@ -79,7 +79,7 @@ def test_rejections():
     for link in ('https://vimeo.com/123', 'https://youtube.com.evil.example/watch?v=A1b2C3d4E5f',
                  'javascript:alert(1)', 'https://www.youtube.com/watch?v=short'):
         rejects('Gameplay video: a YouTube link', **{'Gameplay video': link})
-    rejects('Where the game comes from must be one of', **{'Where the game comes from': 'GOG'})
+    rejects('Where the game comes from must be one of', **{'Where the game comes from': 'itch.io'})
     try:
         cr.validate_report(dict(build(), comment='<b>x</b>'))
     except cr.Invalid as error:
@@ -138,6 +138,88 @@ def test_form_options_avoid_reserved_none():
         options += [o.strip().strip('"\'') for o in inline.split(',')]
     options += [o.strip().strip('"\'') for o in re.findall(r'^\s*-\s+(?!label:|type:)([^\n]+)$', form, re.M)]
     assert options and not [o for o in options if o.lower() == 'none'], options
+
+
+
+def console_body(**over):
+    """An issue as the console's QR code opens compat-report-console.yml: every answer typed as text."""
+    fields = {
+        'Game': 'Diablo', 'Executable': 'Diablo.exe', 'Steam app id': '_No response_', 'Where the game comes from': 'GOG',
+        'Status': "Doesn't start", 'OrbisDesk version': '06.97', 'OrbisDesk release': 'BETA-2', 'Console model': 'PS4',
+        'Console firmware': '11.00', 'Architecture': '32-bit', 'Execution mode': 'auto',
+        'Steam launch mode': '_No response_', 'Steam launch executable': '_No response_',
+        'DLL overrides': '```text\nddraw=native,builtin\ndsound=builtin\n```', 'Renderer': 'wined3d-gl',
+        'FPS limit': '60', 'Overlay toggles': 'frame_gen, stretch', 'Controller': 'x360',
+        'Controller layout Steam app id': '489830', 'Cursor': 'always', 'Key mapping': 'custom',
+        'Registry seed entries': '_No response_', 'OrbisDesk settings snippet': '```text\nodc1\n```',
+        'Comment': '_No response_', 'Gameplay video': '_No response_',
+        'Privacy': '- [X] This report has no keys, account names, IPs or console ids. / x',
+    }
+    fields.update(over)
+    return '\n\n'.join('### %s\n\n%s' % item for item in fields.items())
+
+
+def build_console(**over):
+    return cr.build_report(cr.parse_issue_body(console_body(**over)), 43, '2026-12-17T10:00:00Z')
+
+
+def test_console_form():
+    report = build_console()
+    assert report['source'] == 'gog' and report['status'] == 'does-not-start' and report['bits'] == '32'
+    assert report['console'] == {'model': 'ps4', 'firmware': '11.00'} and report['execution_mode'] == 'auto'
+    assert report['dll_overrides'] == {'ddraw': 'native,builtin', 'dsound': 'builtin'}
+    overlay = report['overlay']
+    assert overlay['frame_gen'] and overlay['stretch'] and not overlay['swap_sticks'] and overlay['renderer'] == 'wined3d-gl'
+    assert overlay['fps_limit'] == '60' and overlay['controller'] == 'x360' and overlay['cursor'] == 'always'
+    assert overlay['key_mapping'] == 'custom' and overlay['steam_layout_app'] == 489830
+    assert report['exported'] is True and 'steam' not in report
+    cr.validate_report(report)
+    # the stored words and other casing are taken as well as the dropdowns' labels
+    assert build_console(**{'Where the game comes from': 'epic'})['source'] == 'epic'
+    assert build_console(**{'Where the game comes from': 'retail-disc'})['source'] == 'retail-disc'
+    assert build_console(**{'Console model': 'ps4-pro'})['console']['model'] == 'ps4-pro'
+    assert build_console(**{'Status': 'does-not-start'})['status'] == 'does-not-start'
+    assert build_console(**{'Status': 'playable with issues'})['status'] == 'playable-issues'
+    assert build_console(**{'Architecture': '64'})['bits'] == '64'
+    none = build_console(**{'Overlay toggles': 'none', 'Controller layout Steam app id': '_No response_'})['overlay']
+    assert not any(none[name] for name in cr.TOGGLES) and 'steam_layout_app' not in none
+    steam = build_console(**{'Where the game comes from': 'Steam', 'Steam app id': '489830', 'Steam launch mode': 'coldclient',
+                             'Steam launch executable': 'Binaries\\Win64\\Game-Win64-Shipping.exe'})
+    assert steam['steam'] == {'launch_mode': 'coldclient', 'launch_exe': 'Binaries\\Win64\\Game-Win64-Shipping.exe'}
+    try:
+        build_console(**{'Overlay toggles': 'frame_gen, turbo'})
+    except cr.Invalid as error:
+        assert 'Overlay toggles' in str(error)
+    else:
+        raise AssertionError('an unknown toggle was accepted')
+    try:
+        build_console(**{'Where the game comes from': 'itch'})
+    except cr.Invalid as error:
+        assert 'Where the game comes from must be one of' in str(error)
+    else:
+        raise AssertionError('an unknown source was accepted')
+
+
+def test_hand_form_sources_and_layout():
+    report = build(**{'Where the game comes from': 'GOG', 'Controller layout Steam app id': '70'})
+    assert report['source'] == 'gog' and report['overlay']['steam_layout_app'] == 70
+    assert build(**{'Where the game comes from': 'Epic'})['source'] == 'epic'
+    assert build(**{'Where the game comes from': 'Retail disc'})['source'] == 'retail-disc'
+    snippet = build(**{'OrbisDesk settings snippet': '```text\nodc1;exe=mdk.exe;lapp=70\n```'})
+    assert snippet['overlay']['steam_layout_app'] == 70 and snippet['exported'] is True
+
+
+def test_forms_share_labels():
+    # tools/compat_report.py reads both forms by their labels: the same labels, in the same order, all known
+    import re
+    labels = {}
+    for name in ('compat-report.yml', 'compat-report-console.yml'):
+        form = (ROOT / '.github' / 'ISSUE_TEMPLATE' / name).read_text(encoding='utf-8')
+        labels[name] = re.findall(r'^      label: (.+)$', form, re.M)
+    assert labels['compat-report.yml'] == labels['compat-report-console.yml'], labels
+    assert set(labels['compat-report.yml']) == set(cr.LABELS), set(labels['compat-report.yml']) ^ set(cr.LABELS)
+    console = (ROOT / '.github' / 'ISSUE_TEMPLATE' / 'compat-report-console.yml').read_text(encoding='utf-8')
+    assert 'type: dropdown' not in console  # GitHub fills no dropdown from a URL
 
 
 if __name__ == '__main__':

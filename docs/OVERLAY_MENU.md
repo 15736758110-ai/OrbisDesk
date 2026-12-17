@@ -249,26 +249,32 @@ SYSTEM → SHARE SETTINGS (X) opens a screen over the whole output for the selec
 It asks Explorer's registry worker for the execution mode and DLL overrides, waits up to three seconds
 (`READING THE REGISTRY...`), then shows:
 
-- at the left, a QR code on white of the compatibility report form with this profile's settings filled in
+- at the left, a QR code on white of the console's compatibility report form with every field filled in
   ([compatibility reports](COMPATIBILITY_REPORTS.md#exporting-settings-share-settings));
-- at the right, the values it holds: version, architecture, execution mode, renderer, FPS limit, frame generation,
-  stretch, controller, cursor, the swaps, right stick mouse, key mapping and the DLL overrides, then where the text
-  file was saved, `C:\orbis\compat\<exe>.txt`.
+- at the right, RESULT, the one choice on the screen (`NOT CHOSEN` until left or right picks WORKS, PLAYABLE WITH
+  ISSUES, MENUS ONLY or DOESN'T START; kept for the program until another is shared), then the values it holds: game,
+  source, console (model and firmware), version, architecture, execution mode, renderer, FPS limit, frame generation,
+  stretch, controller, Steam layout app, cursor, the swaps, right stick mouse, key mapping and the DLL overrides, then
+  where the text file was saved, `C:\orbis\compat\<exe>.txt`.
 
-While a Steam game that Steam Big Picture started is running, the snippet also carries its app id and launch mode
-(`app=…;steam=…`), which fill the form's Steam app id and Steam launch mode. Big Picture hands them to the overlay
-when the game starts and clears them when it ends (`pw_hw_share_steam`); a non-Steam game carries neither.
+While a game that Steam Big Picture started is running, Big Picture hands the overlay its program, name and source
+(`pw_hw_share_game`), plus a Steam game's app id and launch mode (`pw_hw_share_steam`); it clears them when the game
+ends. They go only into that program's report. Without them the source comes from the folder the program started
+from. The model comes from the launcher's PS4 Pro check (`pw_neo_pro`) and the firmware from
+`sceKernelGetSystemSwVersion` (`pw_hw_firmware`, native/wine_hardware.c).
 
-X reads everything again and rewrites the file; O goes back to SYSTEM. It only reads settings, so the band says
+Left and right change RESULT and rebuild the code and the file at once; X reads everything again and rewrites the file;
+O goes back to SYSTEM. It only reads settings, so the band says
 `SELECTED PROFILE: READ ONLY`. Without a registry answer the screen says so and leaves the mode and DLL overrides out.
 The registry exchange is `<overlay-share-poll>` / `<overlay-share-result>` (native/hw_pad.c,
 platform/ps4/pw_overlay_registry_guest.inc.c); the snippet, link and file text are built by
-[hw_share.h](../native/hw_share.h). Log: `PWOVERLAY share exe=… registry=0|1 mode=… dlls=… render=… url=… qr=<version>
-saved=0|1`.
+[hw_share.h](../native/hw_share.h). Log: `PWOVERLAY share exe=… registry=0|1 mode=… dlls=… render=… source=…
+status=<-1..3> game=0|1 layout=<app> url=… qr=<version> saved=0|1`.
 
 Validation: `tests/test_overlay_share_host.py` drives the real overlay on the host (the item, one request, its
-answer, a wrong or late answer, the timeout, the file, a 64-bit profile, no profile), decodes the QR code with an
-independent reader and checks the snippet with `tools/compat_report.py`. Not yet built into a package or tried on a
+answer, a wrong or late answer, the timeout, the file, the result picker, a game Big Picture started, a 64-bit
+profile, no profile), decodes the QR code with an independent reader, and submits the link's fields as the console
+form would to `tools/compat_report.py`. Not yet built into a package or tried on a
 console.
 
 ## KEY MAPPING (04.36)

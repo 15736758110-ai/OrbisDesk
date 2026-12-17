@@ -30,7 +30,8 @@ OUTSIDE_MATRIX = (
     # the compatibility site: reports, page, its tools, test, issue form and workflows (docs/COMPATIBILITY_REPORTS.md)
     'compat/*', 'site/*', 'tools/compat_report.py', 'tools/build-compat-site.py', 'tests/test_compat_report.py',
     'tools/compat_covers.py', 'tests/test_compat_covers.py',
-    '.github/ISSUE_TEMPLATE/compat-report.yml', '.github/workflows/compat-*.yml',
+    '.github/ISSUE_TEMPLATE/compat-report.yml', '.github/ISSUE_TEMPLATE/compat-report-console.yml',
+    '.github/workflows/compat-*.yml',
 )
 
 # What the Steam host tests read, and what decides how they run. When in doubt, add a path: it then runs.

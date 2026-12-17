@@ -12,7 +12,7 @@
       allStatus: 'All statuses', allSources: 'All sources', count: '{n} game(s)', empty: 'No games match.',
       emptyAll: 'No reports yet. Be the first to report a game.', loadError: 'The game list could not be loaded.',
       'works': 'Works', 'playable-issues': 'Playable with issues', 'menus-only': 'Menus only', 'does-not-start': "Doesn't start",
-      steam: 'Steam', 'retail-disc': 'Retail disc', other: 'Other',
+      steam: 'Steam', gog: 'GOG', epic: 'Epic', 'retail-disc': 'Retail disc', other: 'Other',
       tested: 'Tested on {v}', bits: '{b}-bit', dos: 'DOS', unknown: 'Unknown architecture',
       v_tested_yours: 'Tested on your version', v_works_since: 'Works since {v}', v_works_yours: 'Works on your version',
       v_update_to: 'Update to {v} or later', v_update_dev: 'Works on development build {v}; not in a release yet',
@@ -23,7 +23,7 @@
       history: 'History by version', exported: 'exported from OrbisDesk', typed: 'typed by hand',
       copy: 'Copy settings', copied: 'Copied', video: 'Gameplay video', reportThis: 'Report this game', issue: 'Issue #{n}',
       s_mode: 'Execution mode', s_steam: 'Steam launch mode', s_launch_exe: 'Steam launch executable', s_dll: 'DLL overrides',
-      s_renderer: 'Renderer', s_fps: 'FPS limit', s_fg: 'Frame generation', s_stretch: 'Stretch', s_pad: 'Controller',
+      s_renderer: 'Renderer', s_fps: 'FPS limit', s_fg: 'Frame generation', s_stretch: 'Stretch', s_pad: 'Controller', s_layout: 'Controller layout Steam app id',
       s_swapsticks: 'Swap sticks', s_swapbuttons: 'Swap A/B and X/Y', s_rsmouse: 'Right stick mouse', s_cursor: 'Cursor',
       s_keys: 'Key mapping', s_seed: 'Registry seed (values never published)', on: 'on', off: 'off', none: 'none',
       ps4: 'PS4', 'ps4-slim': 'PS4 Slim', 'ps4-pro': 'PS4 Pro'
@@ -36,7 +36,7 @@
       allStatus: 'Todos los estados', allSources: 'Todas las fuentes', count: '{n} juego(s)', empty: 'Ningún juego coincide.',
       emptyAll: 'Todavía no hay reportes. Sé el primero en reportar un juego.', loadError: 'No se pudo cargar la lista de juegos.',
       'works': 'Funciona', 'playable-issues': 'Jugable con problemas', 'menus-only': 'Solo menús', 'does-not-start': 'No arranca',
-      steam: 'Steam', 'retail-disc': 'Disco', other: 'Otra',
+      steam: 'Steam', gog: 'GOG', epic: 'Epic', 'retail-disc': 'Disco', other: 'Otra',
       tested: 'Probado en {v}', bits: '{b} bits', dos: 'DOS', unknown: 'Arquitectura desconocida',
       v_tested_yours: 'Probado en tu versión', v_works_since: 'Funciona desde {v}', v_works_yours: 'Funciona en tu versión',
       v_update_to: 'Actualizá a {v} o posterior', v_update_dev: 'Funciona en la build de desarrollo {v}; todavía no salió',
@@ -48,7 +48,7 @@
       copy: 'Copiar configuración', copied: 'Copiado', video: 'Video de gameplay', reportThis: 'Reportar este juego', issue: 'Issue #{n}',
       s_mode: 'Modo de ejecución', s_steam: 'Modo de lanzamiento de Steam', s_launch_exe: 'Ejecutable de Steam',
       s_dll: 'DLL overrides', s_renderer: 'Renderer', s_fps: 'Límite de FPS', s_fg: 'Generación de cuadros',
-      s_stretch: 'Estirar', s_pad: 'Control', s_swapsticks: 'Intercambiar sticks', s_swapbuttons: 'Intercambiar A/B y X/Y',
+      s_stretch: 'Estirar', s_pad: 'Control', s_layout: 'App id de Steam del layout del control', s_swapsticks: 'Intercambiar sticks', s_swapbuttons: 'Intercambiar A/B y X/Y',
       s_rsmouse: 'Mouse en stick derecho', s_cursor: 'Cursor', s_keys: 'Mapeo de teclas',
       s_seed: 'Registry seed (los valores nunca se publican)', on: 'sí', off: 'no', none: 'ninguno',
       ps4: 'PS4', 'ps4-slim': 'PS4 Slim', 'ps4-pro': 'PS4 Pro'
@@ -58,7 +58,7 @@
   var STATUS_CLASS = {'works': 'ok', 'playable-issues': 'warn', 'menus-only': 'warn', 'does-not-start': 'bad'};
   var VERDICT_CLASS = {tested_yours: 'ok', works_since: 'ok', works_yours: 'ok', update_to: 'info', update_dev: 'neutral', update_only: 'warn', dont_update: 'warn',
     regression: 'bad', not_working: 'bad', no_report: 'neutral'};
-  var SOURCES = ['steam', 'retail-disc', 'other'];
+  var SOURCES = ['steam', 'gog', 'epic', 'retail-disc', 'other'];
   var data = null, lang = 'en', open = null;
 
   function store(key, value) {
@@ -148,8 +148,9 @@
     var dlls = Object.keys(r.dll_overrides || {}).map(function (k) { return k + '=' + r.dll_overrides[k]; });
     rows.push([t('s_dll'), dlls.length ? dlls.join('\n') : t('none')]);
     rows.push([t('s_renderer'), o.renderer], [t('s_fps'), o.fps_limit], [t('s_fg'), t(o.frame_gen ? 'on' : 'off')],
-      [t('s_stretch'), t(o.stretch ? 'on' : 'off')], [t('s_pad'), o.controller],
-      [t('s_swapsticks'), t(o.swap_sticks ? 'on' : 'off')], [t('s_swapbuttons'), t(o.swap_buttons ? 'on' : 'off')],
+      [t('s_stretch'), t(o.stretch ? 'on' : 'off')], [t('s_pad'), o.controller]);
+    if (o.steam_layout_app) rows.push([t('s_layout'), String(o.steam_layout_app)]);
+    rows.push([t('s_swapsticks'), t(o.swap_sticks ? 'on' : 'off')], [t('s_swapbuttons'), t(o.swap_buttons ? 'on' : 'off')],
       [t('s_rsmouse'), t(o.right_stick_mouse ? 'on' : 'off')], [t('s_cursor'), o.cursor], [t('s_keys'), o.key_mapping]);
     if (r.registry_seed && r.registry_seed.length) {
       rows.push([t('s_seed'), r.registry_seed.map(function (e) { return e.section + ' "' + e.name + '"'; }).join('\n')]);
@@ -165,6 +166,7 @@
     parts.push('render=' + o.renderer, 'fps=' + o.fps_limit, 'fg=' + (o.frame_gen ? 1 : 0), 'stretch=' + (o.stretch ? 1 : 0),
       'pad=' + o.controller, 'cursor=' + o.cursor, 'swapsticks=' + (o.swap_sticks ? 1 : 0),
       'swapbuttons=' + (o.swap_buttons ? 1 : 0), 'rsmouse=' + (o.right_stick_mouse ? 1 : 0), 'keys=' + o.key_mapping);
+    if (o.steam_layout_app) parts.push('lapp=' + o.steam_layout_app);
     return parts.join(';');
   }
 

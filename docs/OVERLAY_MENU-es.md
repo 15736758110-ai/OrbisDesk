@@ -257,27 +257,33 @@ SISTEMA → COMPARTIR AJUSTES (X) abre una pantalla sobre toda la salida para el
 TECLAS. Le pide al worker de registro de Explorer el modo de ejecución y los DLL overrides, espera hasta tres segundos
 (`LEYENDO EL REGISTRO...`) y después muestra:
 
-- a la izquierda, un código QR sobre blanco del formulario de reporte de compatibilidad con los ajustes de este perfil
-  ya completos ([reportes de compatibilidad](COMPATIBILITY_REPORTS-es.md#exportar-la-configuración-compartir-ajustes));
-- a la derecha, los valores que contiene: versión, arquitectura, modo de ejecución, renderizado, límite de FPS,
-  generación de cuadros, estirar, control, cursor, los intercambios, mouse en el stick derecho, mapeo de teclas y los
-  DLL overrides, y después dónde se guardó el archivo de texto, `C:\orbis\compat\<exe>.txt`.
+- a la izquierda, un código QR sobre blanco del formulario de reporte de compatibilidad de la consola con todos los
+  campos completos ([reportes de compatibilidad](COMPATIBILITY_REPORTS-es.md#exportar-la-configuración-compartir-ajustes));
+- a la derecha, RESULTADO, la única elección de la pantalla (`SIN ELEGIR` hasta que izquierda o derecha elige
+  FUNCIONA, JUGABLE CON PROBLEMAS, SOLO MENÚS o NO ARRANCA; se mantiene para el programa hasta que se comparte otro),
+  y después los valores que contiene: juego, origen, consola (modelo y firmware), versión, arquitectura, modo de
+  ejecución, renderizado, límite de FPS, generación de cuadros, estirar, control, app del layout de Steam, cursor, los
+  intercambios, mouse en el stick derecho, mapeo de teclas y los DLL overrides, y después dónde se guardó el archivo
+  de texto, `C:\orbis\compat\<exe>.txt`.
 
-Mientras corre un juego de Steam que inició Steam Big Picture, la línea de configuración también lleva su app id y su
-modo de inicio (`app=…;steam=…`), que completan los campos Steam app id y Steam launch mode del formulario. Big Picture
-se los pasa al overlay cuando el juego arranca y los borra cuando termina (`pw_hw_share_steam`); un juego que no es de
-Steam no lleva ninguno.
+Mientras corre un juego que inició Steam Big Picture, Big Picture le pasa al overlay su programa, su nombre y su origen
+(`pw_hw_share_game`), y el app id y el modo de inicio de un juego de Steam (`pw_hw_share_steam`); los borra cuando el
+juego termina. Van solo al reporte de ese programa. Sin ellos, el origen sale de la carpeta desde la que arrancó el
+programa. El modelo sale del control de PS4 Pro del lanzador (`pw_neo_pro`) y el firmware de
+`sceKernelGetSystemSwVersion` (`pw_hw_firmware`, native/wine_hardware.c).
 
-X vuelve a leer todo y reescribe el archivo; O vuelve a SISTEMA. Solo lee ajustes, así que la banda dice
+Izquierda y derecha cambian RESULTADO y rearman el código y el archivo en el momento; X vuelve a leer todo y reescribe
+el archivo; O vuelve a SISTEMA. Solo lee ajustes, así que la banda dice
 `PERFIL ELEGIDO: SOLO LECTURA`. Sin respuesta del registro, la pantalla lo dice y deja afuera el modo y los DLL
 overrides. El intercambio con el registro es `<overlay-share-poll>` / `<overlay-share-result>` (native/hw_pad.c,
 platform/ps4/pw_overlay_registry_guest.inc.c); la línea de configuración, el link y el texto del archivo los arma
-[hw_share.h](../native/hw_share.h). Log: `PWOVERLAY share exe=… registry=0|1 mode=… dlls=… render=… url=…
-qr=<versión> saved=0|1`.
+[hw_share.h](../native/hw_share.h). Log: `PWOVERLAY share exe=… registry=0|1 mode=… dlls=… render=… source=…
+status=<-1..3> game=0|1 layout=<app> url=… qr=<versión> saved=0|1`.
 
 Validación: `tests/test_overlay_share_host.py` maneja el overlay real en el host (el ítem, un pedido, su respuesta,
-una respuesta equivocada o tardía, el vencimiento, el archivo, un perfil de 64 bits, sin perfil), decodifica el QR con
-un lector independiente y controla la línea de configuración con `tools/compat_report.py`. Todavía no está en un
+una respuesta equivocada o tardía, el vencimiento, el archivo, la elección del resultado, un juego que inició Big
+Picture, un perfil de 64 bits, sin perfil), decodifica el QR con un lector independiente y manda los campos del link,
+como lo haría el formulario de la consola, a `tools/compat_report.py`. Todavía no está en un
 paquete ni se probó en una consola.
 
 ## MAPEO DE TECLAS (04.36)
