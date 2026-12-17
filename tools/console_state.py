@@ -21,10 +21,12 @@ CONSOLE_OWNED=('software\\wine\\appdefaults','control panel\\colors','control pa
 # 04.36: the pad key profiles OrbisDesk ships (fixtures/padmaps): the overlay's KEY MAPPING edits them on the console.
 # The build's copies also go to C:\orbis\padmaps-default, always updated, which its DEFAULT action restores. The
 # launcher's installer keeps at most 16 such paths (native/hw_install.h HW_INSTALL_MAX_ROOTS).
+# CPU identity profiles (fixtures/cpu-profiles.txt) are user-editable; preserve custom rows across runtime updates.
 import pathlib as _pathlib
 _PADMAPS=tuple('wine-prefix/drive_c/orbis/padmaps/'+p.name
                for p in sorted((_pathlib.Path(__file__).resolve().parent.parent/'fixtures/padmaps').glob('*.ini')))
-CONSOLE_OWNED_FILES=('wine-prefix/drive_c/users/orbis/AppData/Roaming/MangoHud/MangoHud.conf',)+_PADMAPS
+CONSOLE_OWNED_FILES=('wine-prefix/drive_c/users/orbis/AppData/Roaming/MangoHud/MangoHud.conf',)+_PADMAPS+(
+    'wine-prefix/drive_c/orbis/cpu-profiles.txt',)
 if len(CONSOLE_OWNED_FILES)>16:raise SystemExit('console_state: more than 16 console-owned files (hw_install.h keeps 16)')
 
 # 04.92 (2026-11-26, docs/VCRUNTIME_FALLBACK.md): the Visual C++ runtime DLLs of system32 and syswow64. A

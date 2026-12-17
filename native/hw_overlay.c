@@ -74,6 +74,7 @@
 #include "hw_qr.h"     /* SHARE SETTINGS: the QR code */
 #include "hw_share.h"  /* SHARE SETTINGS: the snippet, the form URL and the text file */
 #include "pw_dll_preset_table.h"  /* DLL OVERRIDES: the presets winecfg offers */
+#include "../platform/ps4/pw_cpu_profiles.h"  /* per-game CPUID identity profiles */
 
 extern void pw_hw_pad_key(uint32_t vk,int down);     /* native/hw_pad.c */
 extern void pw_hw_cursor_moved(void);                /* the sink shows the last frame again */
@@ -98,7 +99,7 @@ extern void pw_hw_pad_profile_reload(const char *exe);  /* 04.36: native/hw_pad.
 #endif
 /* 04.31: the items, grouped in sections (section_items below); EXIT is the rail's last section, drawn at its foot */
 enum {IT_FPS,IT_FRAMEGEN,IT_STATS,IT_RENDER,IT_STRETCH,IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD,IT_LANG,IT_EXIT,
-      IT_STEAM,IT_SHARE,IT_EXECMODE,IT_DLLPRESET,IT_STEAMMODE,IT_SNAP,IT_DXVK,IT_SCALER,IT_RESOLUTION,IT_NEO,ITEMS};
+      IT_STEAM,IT_SHARE,IT_EXECMODE,IT_DLLPRESET,IT_STEAMMODE,IT_SNAP,IT_DXVK,IT_SCALER,IT_RESOLUTION,IT_NEO,IT_CPUPROFILE,ITEMS};
 enum {SEC_PERF,SEC_GRAPHICS,SEC_CONTROLS,SEC_SYSTEM,SEC_STEAM,SEC_EXIT,SECTIONS};
 enum {FOCUS_RAIL,FOCUS_ITEMS,FOCUS_PROFILE};
 enum {NAV_UP=1,NAV_DOWN=2,NAV_LEFT=4,NAV_RIGHT=8};
@@ -174,7 +175,9 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_STEAM_DESC_DIRECT,S_STEAM_DESC_API,S_STEAM_DESC_COLD,S_STEAM_DESC_COMPAT,S_STEAM_DESC_ONLINE,
       S_T_STEAM_NEXT,S_T_STEAM_KEEP,S_T_STEAM_NONE,S_STEAM_APPLY_CLOSED,S_T_STEAM_NEXT_CLOSED,
       S_T_EXEC_SAVED,S_T_EXEC_NEEDS_SEPARATE,S_T_PRESET_SAVED,S_T_PRESET_SEPARATE,S_T_WINE_FAILED,
-      S_T_WINE_NO_ANSWER,S_T_WINE_NO_PROGRAM,S_WINE_WAIT,STRINGS};
+      S_T_WINE_NO_ANSWER,S_T_WINE_NO_PROGRAM,S_WINE_WAIT,
+      S_ITEM_CPUPROFILE,S_HELP_CPUPROFILE,S_CPU_AUTO,S_CPU_HOST,S_CPU_ONLY32,S_CPU_SAVED,
+      STRINGS};
 static const char *const strings[LANGS][STRINGS]={
     [LANG_ES]={
         [S_ITEM_EXEC]="MODO DE EJECUCIÓN",
@@ -284,6 +287,10 @@ static const char *const strings[LANGS][STRINGS]={
         [S_ENTRY_EXIT]="SALIR",[S_ENTRY_STATS]="ESTADÍSTICAS",[S_ENTRY_KEYBOARD]="TECLADO",[S_ENTRY_MOUSE]="MOUSE STICK DERECHO",
         [S_ENTRY_CONTROL]="CONTROL",
         [S_SEC_PERF]="RENDIMIENTO",[S_SEC_GRAPHICS]="GRÁFICOS",[S_SEC_CONTROLS]="CONTROLES",[S_SEC_SYSTEM]="SISTEMA",
+        [S_ITEM_CPUPROFILE]="CPU DEL JUEGO",
+        [S_HELP_CPUPROFILE]="ELIGE LA IDENTIDAD CPUID PARA ESTE EXE DE 32 BITS. FUNCIONA CON CPU NATIVA O TRADUCIDA, SIN MODIFICAR ARCHIVOS DEL JUEGO. AUTO DEJA LA CPU REAL. PERFILES EN C:\\ORBIS\\CPU-PROFILES.TXT.",
+        [S_CPU_AUTO]="AUTO",[S_CPU_HOST]="CPU REAL",[S_CPU_ONLY32]="SOLO 32 BITS",
+        [S_CPU_SAVED]="PERFIL DE CPU GUARDADO: PRÓXIMO INICIO",
         [S_ITEM_LANG]="IDIOMA",[S_ITEM_EXIT]="CERRAR EL PROGRAMA",[S_ITEM_EXIT_ALONE]="VOLVER AL ESCRITORIO",
         [S_FOOT_RAIL]="X: ENTRAR     O: CERRAR",[S_FOOT_CHOICE]="< >: ELEGIR     O: VOLVER",
         [S_FOOT_SAVE]="< >: ELEGIR     X: GUARDAR     O: VOLVER",[S_FOOT_TOGGLE]="X: SÍ / NO     O: VOLVER",
@@ -494,6 +501,10 @@ static const char *const strings[LANGS][STRINGS]={
         [S_ENTRY_EXIT]="EXIT",[S_ENTRY_STATS]="STATISTICS",[S_ENTRY_KEYBOARD]="KEYBOARD",[S_ENTRY_MOUSE]="RIGHT STICK MOUSE",
         [S_ENTRY_CONTROL]="CONTROLLER",
         [S_SEC_PERF]="PERFORMANCE",[S_SEC_GRAPHICS]="GRAPHICS",[S_SEC_CONTROLS]="CONTROLS",[S_SEC_SYSTEM]="SYSTEM",
+        [S_ITEM_CPUPROFILE]="GAME CPU",
+        [S_HELP_CPUPROFILE]="CHOOSE THE CPUID IDENTITY FOR THIS 32-BIT EXE. WORKS WITH NATIVE OR TRANSLATED CPU, WITHOUT CHANGING GAME FILES. AUTO KEEPS THE REAL CPU. EDIT C:\\ORBIS\\CPU-PROFILES.TXT.",
+        [S_CPU_AUTO]="AUTO",[S_CPU_HOST]="HOST CPU",[S_CPU_ONLY32]="32-BIT ONLY",
+        [S_CPU_SAVED]="CPU PROFILE SAVED: NEXT START",
         [S_ITEM_LANG]="LANGUAGE",[S_ITEM_EXIT]="CLOSE THE PROGRAM",[S_ITEM_EXIT_ALONE]="BACK TO THE DESKTOP",
         [S_FOOT_RAIL]="X: OPEN     O: CLOSE",[S_FOOT_CHOICE]="< >: CHOOSE     O: BACK",
         [S_FOOT_SAVE]="< >: CHOOSE     X: SAVE     O: BACK",[S_FOOT_TOGGLE]="X: ON / OFF     O: BACK",
@@ -608,6 +619,10 @@ static const char *const strings[LANGS][STRINGS]={
         [S_FOOT_SAVE]="< >: MUDAR     X: SALVAR     O: VOLTAR",[S_FOOT_TOGGLE]="X: SIM/NÃO     O: VOLTAR",
         [S_FOOT_HUD]="X: EXIBIR OU OCULTAR     O: VOLTAR",[S_FOOT_OPEN]="X: ABRIR     O: VOLTAR",
         [S_FOOT_EXIT]="X: FECHAR     O: VOLTAR",[S_FOOT_BACK]="O: VOLTAR",[S_RENDER_32_ONLY]="SÓ 32 BITS",
+        [S_ITEM_CPUPROFILE]="CPU DO JOGO",
+        [S_HELP_CPUPROFILE]="ESCOLHA A IDENTIDADE CPUID PARA ESTE EXE DE 32 BITS. FUNCIONA COM CPU NATIVA OU TRADUZIDA, SEM ALTERAR ARQUIVOS DO JOGO. AUTO MANTÉM A CPU REAL. EDITE C:\\ORBIS\\CPU-PROFILES.TXT.",
+        [S_CPU_AUTO]="AUTO",[S_CPU_HOST]="CPU REAL",[S_CPU_ONLY32]="SÓ 32 BITS",
+        [S_CPU_SAVED]="PERFIL DE CPU SALVO: PRÓXIMO INÍCIO",
         [S_T_RENDER_64]="RENDERIZAÇÃO: SÓ PROGRAMAS DE 32 BITS",[S_ENTRY_CURSOR]="CURSOR",[S_CURSOR_GAME]="JOGO",
         [S_CURSOR_ALWAYS]="SEMPRE",[S_CURSOR_HIDDEN]="OCULTO",[S_CURSOR_PROGRAM]="PROGRAMA:",
         [S_HELP_CURSOR]="JOGO: A SETA APARECE, EXCETO EM TELA CHEIA SE O JOGO NÃO DEFINE CURSOR. SEMPRE: APARECE "
@@ -816,6 +831,10 @@ static const char *const strings[LANGS][STRINGS]={
         [S_FOOT_SAVE]="< >: CHOIX     X: VALIDER     O: RETOUR",[S_FOOT_TOGGLE]="X: OUI/NON     O: RETOUR",
         [S_FOOT_HUD]="X: AFFICHER/MASQUER     O: RETOUR",[S_FOOT_OPEN]="X: OUVRIR    O: RETOUR",
         [S_FOOT_EXIT]="X: FERMER     O: RETOUR",[S_FOOT_BACK]="O: RETOUR",[S_RENDER_32_ONLY]="32 BITS SEUL",
+        [S_ITEM_CPUPROFILE]="CPU DU JEU",
+        [S_HELP_CPUPROFILE]="CHOISIT L'IDENTITÉ CPUID DE CET EXE 32 BITS. FONCTIONNE AVEC UN CPU NATIF OU TRADUIT, SANS MODIFIER LES FICHIERS DU JEU. AUTO GARDE LE VRAI CPU. MODIFIEZ C:\\ORBIS\\CPU-PROFILES.TXT.",
+        [S_CPU_AUTO]="AUTO",[S_CPU_HOST]="CPU RÉEL",[S_CPU_ONLY32]="32 BITS SEUL",
+        [S_CPU_SAVED]="PROFIL CPU ENREGISTRÉ: PROCHAIN LANCEMENT",
         [S_T_RENDER_64]="RENDU: PROGRAMMES 32 BITS SEULEMENT",[S_ENTRY_CURSOR]="CURSEUR",[S_CURSOR_GAME]="JEU",
         [S_CURSOR_ALWAYS]="VISIBLE",[S_CURSOR_HIDDEN]="MASQUÉ",[S_CURSOR_PROGRAM]="PROGRAMME:",
         [S_HELP_CURSOR]="JEU: FLÈCHE VISIBLE, SAUF EN PLEIN ÉCRAN SI LE JEU N'A PAS DE CURSEUR. VISIBLE: TOUJOURS. "
@@ -1027,6 +1046,10 @@ static const char *const strings[LANGS][STRINGS]={
         [S_FOOT_SAVE]="< >: WÄHLEN    X: SPEICHERN    O: ZURÜCK",[S_FOOT_TOGGLE]="X: AN/AUS     O: ZURÜCK",
         [S_FOOT_HUD]="X: EIN-/AUSBLENDEN     O: ZURÜCK",[S_FOOT_OPEN]="X: ÖFFNEN    O: ZURÜCK",
         [S_FOOT_EXIT]="X: BEENDEN     O: ZURÜCK",[S_FOOT_BACK]="O: ZURÜCK",[S_RENDER_32_ONLY]="NUR 32 BIT",
+        [S_ITEM_CPUPROFILE]="SPIEL-CPU",
+        [S_HELP_CPUPROFILE]="WÄHLT DIE CPUID-IDENTITÄT FÜR DIESE 32-BIT-EXE. FUNKTIONIERT MIT NATIVER ODER ÜBERSETZTER CPU, OHNE SPIELDATEIEN ZU ÄNDERN. AUTO BEHÄLT DIE ECHTE CPU. BEARBEITE C:\\ORBIS\\CPU-PROFILES.TXT.",
+        [S_CPU_AUTO]="AUTO",[S_CPU_HOST]="ECHTE CPU",[S_CPU_ONLY32]="NUR 32 BIT",
+        [S_CPU_SAVED]="CPU-PROFIL GESPEICHERT: NÄCHSTER START",
         [S_T_RENDER_64]="RENDERER: NUR 32-BIT-PROGRAMME",[S_ENTRY_CURSOR]="CURSOR",[S_CURSOR_GAME]="SPIEL",
         [S_CURSOR_ALWAYS]="IMMER",[S_CURSOR_HIDDEN]="AUS",[S_CURSOR_PROGRAM]="PROGRAMM:",
         [S_HELP_CURSOR]="SPIEL: PFEIL SICHTBAR, AUSSER IM VOLLBILD OHNE CURSOR DES SPIELS. IMMER: STETS SICHTBAR. "
@@ -1238,6 +1261,10 @@ static const char *const strings[LANGS][STRINGS]={
         [S_FOOT_TOGGLE]="X: SÌ / NO     O: TORNA",[S_FOOT_HUD]="X: MOSTRA O NASCONDI     O: TORNA",
         [S_FOOT_OPEN]="X: APRI     O: TORNA",[S_FOOT_EXIT]="X: CHIUDILO     O: TORNA",[S_FOOT_BACK]="O: TORNA",
         [S_RENDER_32_ONLY]="SOLO 32 BIT",[S_T_RENDER_64]="RENDERING: SOLO PROGRAMMI A 32 BIT",
+        [S_ITEM_CPUPROFILE]="CPU DEL GIOCO",
+        [S_HELP_CPUPROFILE]="SCEGLI L'IDENTITÀ CPUID PER QUESTO EXE A 32 BIT. FUNZIONA CON CPU NATIVA O TRADOTTA, SENZA MODIFICARE I FILE DEL GIOCO. AUTO MANTIENE LA CPU REALE. MODIFICA C:\\ORBIS\\CPU-PROFILES.TXT.",
+        [S_CPU_AUTO]="AUTO",[S_CPU_HOST]="CPU REALE",[S_CPU_ONLY32]="SOLO 32 BIT",
+        [S_CPU_SAVED]="PROFILO CPU SALVATO: PROSSIMO AVVIO",
         [S_ENTRY_CURSOR]="CURSORE",[S_CURSOR_GAME]="GIOCO",[S_CURSOR_ALWAYS]="SEMPRE",[S_CURSOR_HIDDEN]="NASCOSTO",
         [S_CURSOR_PROGRAM]="PROGRAMMA:",
         [S_HELP_CURSOR]="GIOCO: FRECCIA VISIBILE, TRANNE A SCHERMO INTERO SE IL GIOCO NON HA CURSORE. SEMPRE: "
@@ -1551,6 +1578,10 @@ static const char *const strings[LANGS][STRINGS]={
         [S_FOOT_HUD]="X: GÖSTER / GİZLE     O: GERİ",[S_FOOT_OPEN]="X: AÇ     O: GERİ",
         [S_FOOT_EXIT]="X: KAPAT     O: GERİ",[S_FOOT_BACK]="O: GERİ",
         [S_RENDER_32_ONLY]="SADECE 32-BİT",[S_T_RENDER_64]="RENDERER: SADECE 32-BİT PROGRAMLAR",
+        [S_ITEM_CPUPROFILE]="OYUN CPU",
+        [S_HELP_CPUPROFILE]="BU 32 BİT EXE İÇİN CPUID KİMLİĞİNİ SEÇ. YEREL VEYA ÇEVRİLMİŞ CPU İLE ÇALIŞIR, OYUN DOSYALARINI DEĞİŞTİRMEZ. AUTO GERÇEK CPU'YU KORUR. C:\\ORBIS\\CPU-PROFILES.TXT DOSYASINI DÜZENLE.",
+        [S_CPU_AUTO]="AUTO",[S_CPU_HOST]="GERÇEK CPU",[S_CPU_ONLY32]="YALNIZCA 32 BİT",
+        [S_CPU_SAVED]="CPU PROFİLİ KAYDEDİLDİ: SONRAKİ AÇILIŞ",
         [S_ENTRY_CURSOR]="İMLEÇ",[S_CURSOR_GAME]="OYUN",[S_CURSOR_ALWAYS]="HER ZAMAN",[S_CURSOR_HIDDEN]="GİZLİ",
         [S_CURSOR_PROGRAM]="PROGRAM:",[S_T_CURSOR_NO_PROGRAM]="İMLEÇ: AÇIK PROGRAM YOK",
         [S_ENTRY_STRETCH]="EKRANA YAY",
@@ -1652,7 +1683,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_APP_ZERO]="ÖNCE BİR APP ID GİRİN"}};
 
 /* 04.31: what each item is: its name, its help, and how it is changed (a choice of values, on/off, or an action) */
-enum {KIND_CHOICE,KIND_TOGGLE,KIND_ACTION};
+enum {KIND_CHOICE,KIND_TOGGLE,KIND_ACTION,KIND_CHOICE_COMPACT};
 static const struct {int name,help,kind;} item_info[ITEMS]={
     [IT_FPS]={S_ENTRY_FPS,S_HELP_FPS,KIND_CHOICE},[IT_FRAMEGEN]={S_ENTRY_FRAMEGEN,S_HELP_FRAMEGEN,KIND_TOGGLE},
     [IT_STATS]={S_ENTRY_STATS,S_HELP_STATS,KIND_TOGGLE},[IT_RENDER]={S_ENTRY_RENDER,S_HELP_RENDER,KIND_CHOICE},
@@ -1667,6 +1698,7 @@ static const struct {int name,help,kind;} item_info[ITEMS]={
     [IT_SHARE]={S_ITEM_SHARE,S_HELP_SHARE,KIND_ACTION},
     [IT_EXECMODE]={S_ITEM_EXEC,S_HELP_EXEC,KIND_CHOICE},[IT_DLLPRESET]={S_ITEM_PRESET,S_HELP_PRESET,KIND_ACTION},
     [IT_STEAMMODE]={S_ITEM_STEAMMODE,S_HELP_STEAMMODE,KIND_CHOICE},
+    [IT_CPUPROFILE]={S_ITEM_CPUPROFILE,S_HELP_CPUPROFILE,KIND_CHOICE_COMPACT},
     [IT_SNAP]={S_ITEM_SNAP,S_HELP_SNAP,KIND_TOGGLE},  /* #215 */
     [IT_NEO]={S_ITEM_NEO,S_HELP_NEO,KIND_TOGGLE}};  /* #354 */
 /* each section's items, -1 after the last; PERFORMANCE, GRAPHICS and CONTROLS hold per-program settings and show
@@ -1675,7 +1707,7 @@ enum {SECTION_ITEMS=7};
 static const int section_items[SECTIONS][SECTION_ITEMS]={
     [SEC_PERF]={IT_FPS,IT_FRAMEGEN,IT_STATS,-1,-1,-1,-1},[SEC_GRAPHICS]={IT_STRETCH,IT_RENDER,IT_RESOLUTION,IT_SCALER,IT_DXVK,-1,-1},
     [SEC_CONTROLS]={IT_CONTROL,IT_SWAPSTICKS,IT_SWAPBUTTONS,IT_KEYMAP,IT_MOUSE,IT_CURSOR,IT_KEYBOARD},
-    [SEC_SYSTEM]={IT_EXECMODE,IT_DLLPRESET,IT_SNAP,IT_NEO,IT_SHARE,IT_LANG,-1},
+    [SEC_SYSTEM]={IT_EXECMODE,IT_CPUPROFILE,IT_DLLPRESET,IT_SNAP,IT_NEO,IT_SHARE,IT_LANG},  /* 7: no end mark needed */
     [SEC_STEAM]={IT_STEAMMODE,IT_STEAM,-1,-1,-1,-1,-1},  /* 05.86: STEAM BIG PICTURE only here, not in EXIT */
     [SEC_EXIT]={IT_EXIT,-1,-1,-1,-1,-1,-1}};
 static const int section_names[SECTIONS]={S_SEC_PERF,S_SEC_GRAPHICS,S_SEC_CONTROLS,S_SEC_SYSTEM,S_SEC_STEAM,S_ENTRY_EXIT};
@@ -1782,10 +1814,13 @@ static int profile_rows_count,profile_row,profile_scroll,profile_default_pad;
 static char edit_program[64],profile_name[64];
 static int profile_caret;
 static void reset_choices(void);
+static void init(void);
 
 /* overlay.ini: cursor, stretch, fpslimit, framegen; 04.26: pad (a TYPE_, -1 without a line) */
 /* dxvkmode: the execution mode the game had before DXVK 3.1.1 switched it to exclusive, -1 none */
-static struct {char name[64];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse,dxvk,dxvkmode,scaler,resolution;} cursor_saved[CURSOR_SAVED];
+static struct {char name[64];int mode,stretch,fps,fg,pad,swapsticks,swapbuttons,rsmouse,dxvk,dxvkmode,scaler,resolution;char cpuid[24];} cursor_saved[CURSOR_SAVED];
+static struct pw_cpu_profile cpu_profiles[PW_CPU_PROFILE_MAX];
+static int cpu_profile_count,cpu_profile_choice;
 static unsigned input_options; /* atomically published; no file reads in pad polling */
 static volatile int stretch_on;      /* W266: read by the sink without the lock */
 static volatile int scaler_on;       /* ESCALADO: SCALER_* for the program in front, read by the sink without the lock */
@@ -1885,6 +1920,20 @@ static const char *type_name(int type)
     if(type<0 || type>=TYPES) return "--";
     return type==TYPE_GENERIC?str(S_PAD_GENERIC):type_names[type];
 }
+static int cpu_profile_index(const char *id)
+{
+    if(!id || !id[0]) return 0;  /* AUTO: use the real host CPU identity */
+    for(int i=0;i<cpu_profile_count;i++) if(!strcmp(id,cpu_profiles[i].id)) return i+1;
+    return 0;
+}
+static const char *cpu_profile_id(int choice)
+{
+    return choice>0 && choice<=cpu_profile_count?cpu_profiles[choice-1].id:"";
+}
+static const char *cpu_profile_label(int choice)
+{
+    return choice>0 && choice<=cpu_profile_count?cpu_profiles[choice-1].label:str(S_CPU_HOST);
+}
 /* C:\orbis\overlay.ini: "key=value" lines: lang (es, en, pt, fr, de, it, tr); W261: cursor.<exe> (game, always, hidden) */
 static void read_config(void)
 {
@@ -1979,6 +2028,15 @@ static void read_config(void)
             cursor_saved[slot].pad=type;
             continue;
         }
+        if(!strncmp(line,"cpuid.",6) && (eq=strrchr(line,'=')) && eq>line+6) {
+            int choice;
+            *eq=0;choice=cpu_profile_index(eq+1);
+            if(choice<=0 || (slot=cursor_slot(line+6,1))<0) {
+                fprintf(stderr,"PWOVERLAY config line ignored: %s=%s\n",line,eq+1);continue;
+            }
+            snprintf(cursor_saved[slot].cpuid,sizeof(cursor_saved[slot].cpuid),"%s",cpu_profile_id(choice));
+            continue;
+        }
         if(strncmp(line,"cursor.",7) || !(eq=strrchr(line,'=')) || eq==line+7) continue;
         *eq=0;
         for(int m=0;m<CURSOR_MODES;m++) if(!strcmp(eq+1,cursor_words[m])) mode=m;
@@ -2019,6 +2077,8 @@ static int write_config(int new_lang)
         if(ok && cursor_saved[i].fg) ok=fprintf(file,"framegen.%s=on\n",cursor_saved[i].name)>0;
         if(ok && cursor_saved[i].pad>=0)  /* 04.26 */
             ok=fprintf(file,"pad.%s=%s\n",cursor_saved[i].name,type_words[cursor_saved[i].pad])>0;
+        if(ok && cursor_saved[i].cpuid[0])
+            ok=fprintf(file,"cpuid.%s=%s\n",cursor_saved[i].name,cursor_saved[i].cpuid)>0;
     }
     if(file && fclose(file)) ok=0;
     if(ok && rename(CONFIG_FILE ".tmp",CONFIG_FILE))ok=0;
@@ -2072,13 +2132,14 @@ static void pad_apply(const char *why)
 }
 static void init(void)
 {
+    cpu_profile_count=pw_cpu_profiles_read(cpu_profiles,PW_CPU_PROFILE_MAX);
     read_type();
     read_config();
     pad_apply("boot");
     type_choice=pad_type;
     title_alone=pw_hw_overlay_exit_title(0);
-    fprintf(stderr,"PWOVERLAY ready type=%s lang=%s title_alone=%d\n",pad_type>=0?type_words[pad_type]:"-",
-            lang_words[lang],title_alone);
+    fprintf(stderr,"PWOVERLAY ready type=%s lang=%s cpu_profiles=%d title_alone=%d\n",pad_type>=0?type_words[pad_type]:"-",
+            lang_words[lang],cpu_profile_count,title_alone);
 }
 static void set_toast(const char *text)
 {
@@ -2200,6 +2261,7 @@ static int profile_value_of(const char *exe,int field)
     case IT_SWAPBUTTONS:return cursor_saved[slot].swapbuttons;
     case IT_MOUSE:return cursor_saved[slot].rsmouse;
     case IT_CONTROL:return cursor_saved[slot].pad>=0?cursor_saved[slot].pad:profile_default_pad;
+    case IT_CPUPROFILE:return cpu_profile_index(cursor_saved[slot].cpuid);
     }
     return 0;
 }
@@ -2224,6 +2286,9 @@ static int profile_store(int field,int value)
     case IT_SWAPBUTTONS:cursor_saved[slot].swapbuttons=value;break;
     case IT_MOUSE:cursor_saved[slot].rsmouse=value;break;
     case IT_CONTROL:cursor_saved[slot].pad=value;break;
+    case IT_CPUPROFILE:
+        if(value<0 || value>cpu_profile_count) return 0;
+        snprintf(cursor_saved[slot].cpuid,sizeof(cursor_saved[slot].cpuid),"%s",cpu_profile_id(value));break;
     default:return 0;
     }
     int ok=write_config(lang);
@@ -2344,7 +2409,7 @@ void pw_hw_overlay_program(const char *exe,int load);
 void pw_hw_overlay_program(const char *exe,int load)
 {
     const char *base=exe;
-    int changed,want;
+    int changed,want,clear_cpu_profile=0;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
     if(!base || !base[0]) return;
     if(program_background(base)) {
@@ -2357,6 +2422,7 @@ void pw_hw_overlay_program(const char *exe,int load)
         if(!strncasecmp(programs[i],base,sizeof(programs[0])-1)) {
             memmove(programs+i,programs+i+1,(size_t)(program_count-i-1)*sizeof(programs[0]));program_count--;break;
         }
+    if(!load && !program_count) clear_cpu_profile=1;
     if(load) {
         int bits=0;
         for(int i=0;i<PROGRAM_BITS;i++) if(!strcasecmp(program_bits[i].name,base)) bits=program_bits[i].bits;
@@ -2369,6 +2435,10 @@ void pw_hw_overlay_program(const char *exe,int load)
     changed|=busy_program_event(base,load);  /* W293 */
     want=pad_type;  /* 04.32: the type pad_apply just wrote (or kept) for this program */
     pthread_mutex_unlock(&lock);
+    /* A profile belongs to the live title session. Keep it across that title's child EXEs, then clear it when the
+     * last foreground guest exits so a later game with Auto cannot inherit the prior game's identity. */
+    if(clear_cpu_profile) {extern void pw_cpu_profile_set_active(const struct pw_cpu_profile *);
+        pw_cpu_profile_set_active(NULL);}
     steam_program(base,load);  /* 05.84 */
     if(changed) pw_hw_cursor_moved();
     if(load) pad_wait(base,want);  /* 04.30 */
@@ -2702,6 +2772,13 @@ static void wine_choose(int it)
     wine_request=WINE_MODE;wine_request_value=wine_mode_choice;
     wine_taken=0;wine_deadline_us=sceKernelGetProcessTime()+RENDER_ANSWER_US;
     if(pw_trace_on()) fprintf(stderr,"PWOVERLAY wine mode for %s requested\n",render_program);
+}
+/* lock held: CPU identity is independent of backend; native WoW64 intercepts loaded CPUID instructions and the
+ * translator applies the same profile in its existing CPUID emulation. */
+static void cpu_profile_choose(void)
+{
+    if(!pw_profile_allowed(edit_program)) {set_toast(str(S_PROFILE_EMPTY));return;}
+    if(profile_store(IT_CPUPROFILE,cpu_profile_choice)) set_toast(str(S_CPU_SAVED));
 }
 /* ---- DLL OVERRIDES: one row per DLL (WINE: no override; NATIVE; or the order winecfg left, kept until changed) ---- */
 static int dll_native(const char *order) {return !strncmp(order,"native",6);}
@@ -4150,6 +4227,7 @@ static void close_overlay(void)
 static void reset_choices(void)
 {
     type_choice=profile_value(IT_CONTROL);lang_choice=lang;cursor_choice=profile_value(IT_CURSOR);scaler_choice=profile_value(IT_SCALER);resolution_choice=profile_value(IT_RESOLUTION);
+    cpu_profile_choice=profile_value(IT_CPUPROFILE);
     render_choice=render_saved>=0?render_saved:0;fps_choice=fps_index(profile_value(IT_FPS));
     wine_mode_choice=wine_mode>=0?wine_mode:0;
     steam_tab_refresh();
@@ -4169,6 +4247,7 @@ static int *choice_of(int it,int *count,int *current)
     case IT_LANG: *count=LANGS;*current=lang;return &lang_choice;
     case IT_EXECMODE: *count=EXEC_MODES;*current=wine_mode;return &wine_mode_choice;
     case IT_STEAMMODE: *count=STEAM_MODES;*current=steam_tab.app?steam_mode_shown():-1;return &steam_mode_choice;
+    case IT_CPUPROFILE: *count=cpu_profile_count+1;*current=profile_value(IT_CPUPROFILE);return &cpu_profile_choice;
     }
     *count=0;*current=-1;
     return NULL;
@@ -4197,7 +4276,7 @@ static int panel_input(uint32_t pressed,uint32_t nav)
     if(item>=section_count(section)) item=0;
     it=section_items[section][item];
     choice=choice_of(it,&count,&current);
-    if(it==IT_RENDER && render_unavailable()) choice=NULL;  /* a 64-bit program: nothing to choose */
+    if((it==IT_RENDER || it==IT_CPUPROFILE) && render_unavailable()) choice=NULL;  /* both are 32-bit-only */
     if(it==IT_EXECMODE && !wine_known) choice=NULL;  /* nothing read yet */
     if(it==IT_STEAMMODE && !steam_tab.app) choice=NULL;  /* 05.86: the profile's program is no Steam game */
     if(nav&(NAV_UP|NAV_DOWN)) {
@@ -4271,6 +4350,9 @@ static int panel_input(uint32_t pressed,uint32_t nav)
         render_choose();
         break;
     case IT_EXECMODE: wine_choose(it);break;
+    case IT_CPUPROFILE:
+        if(render_unavailable()) {set_toast(str(S_CPU_ONLY32));break;}  /* a 64-bit program: nothing is saved */
+        cpu_profile_choose();break;
     case IT_DLLPRESET: dlls_open();break;
     case IT_STEAMMODE: steam_choose();break;  /* 05.84 */
     case IT_DXVK:
@@ -4747,6 +4829,7 @@ static const char *choice_value(int it,int pending)
     if(it==IT_LANG) return pending<LANGS?lang_names[pending]:"--";
     if(it==IT_EXECMODE) return pending<EXEC_MODES?str(exec_names[pending]):"--";
     if(it==IT_STEAMMODE) return pending<STEAM_MODES?str(steam_mode_names[pending]):"--";
+    if(it==IT_CPUPROFILE) return pending<=cpu_profile_count?cpu_profile_label(pending):"--";
     choice_names(it,names);
     return names[pending]?names[pending]:"--";
 }
@@ -4761,7 +4844,7 @@ static const char *item_help(int it,int alone,int hud)
 static const char *item_buttons(int it,int hud)
 {
     int count,current,*choice=choice_of(it,&count,&current);
-    if(it==IT_RENDER && render_unavailable()) return str(S_FOOT_BACK);
+    if((it==IT_RENDER || it==IT_CPUPROFILE) && render_unavailable()) return str(S_FOOT_BACK);
     if(it==IT_RENDER && render_error && render_saved<0) return str(S_RENDER_RETRY_FOOT);
     if((it==IT_EXECMODE || it==IT_DLLPRESET) && !wine_known) return str(wine_error?S_RENDER_RETRY_FOOT:S_FOOT_BACK);
     if(it==IT_STEAMMODE && !steam_tab.app) return str(S_FOOT_BACK);
@@ -4829,7 +4912,7 @@ static void draw_panel(const struct surface *s,int alone,int hud)
     y+=GAP;
     /* the items */
     for(int i=0;i<count;i++) {
-        int it=section_items[section][i],off=it==IT_RENDER && render_unavailable();  /* 04.31: a 64-bit program */
+        int it=section_items[section][i],off=(it==IT_RENDER || it==IT_CPUPROFILE) && render_unavailable();
         int kind=item_info[it].kind,rh=kind==KIND_CHOICE && !off?CHOICE_H:ROW_H;
         int selected=in_items && i==item,right=cx+cw-12;
         if(it==IT_LANG && i==count-1 && i && foot-GAP-rh>y) y=foot-GAP-rh;  /* LANGUAGE at SYSTEM's foot */
@@ -4837,7 +4920,10 @@ static void draw_panel(const struct surface *s,int alone,int hud)
         if(it==IT_EXIT && alone) name=str(S_ITEM_EXIT_ALONE);
         if(selected) fill(s,cx,y,cw,rh,C_SELECTED);
         text(s,cx+12,y+15,name,it==IT_EXIT?C_OFF:off || (it==IT_NEO && !NEO_USABLE)?C_DIM:C_TEXT,2);
-        if(off) text(s,right-text_width(str(S_RENDER_32_ONLY),2),y+15,str(S_RENDER_32_ONLY),C_DIM,2);
+        if(off) {
+            const char *only=it==IT_CPUPROFILE?str(S_CPU_ONLY32):str(S_RENDER_32_ONLY);
+            text(s,right-text_width(only,2),y+15,only,C_DIM,2);
+        }
         else if(it==IT_RENDER && render_request==RENDER_GET) {
             text(s,right-text_width(str(S_PROFILE_READING),2),y+15,str(S_PROFILE_READING),C_DIM,2);
         } else if(it==IT_RENDER && render_error && render_saved<0) {
@@ -4854,6 +4940,12 @@ static void draw_panel(const struct surface *s,int alone,int hud)
             choice_names(it,names);
             text(s,right-text_width(value,2),y+15,value,pending!=current?C_EDGE:C_TEXT,2);
             slider(s,cx+16,cw-32,y+44,names,n,pending>=0 && pending<n?pending:current,current);
+        } else if(kind==KIND_CHOICE_COMPACT) {
+            int n,current,*choice=choice_of(it,&n,&current),pending=*choice;
+            const char *value=choice_value(it,pending>=0 && pending<n?pending:current);
+            /* the profile's label at the items' size when it fits beside the name, smaller when it does not */
+            int size=cx+12+text_width(name,2)+24<=right-text_width(value,2)?2:1;
+            text(s,right-text_width(value,size),y+(size==2?15:16),value,pending!=current?C_EDGE:C_TEXT,size);
         } else if(kind==KIND_TOGGLE) {
             if(it==IT_STATS && hud) text(s,right-text_width("MANGOHUD",2),y+15,"MANGOHUD",C_ON,2);
             else toggle(s,right,y+11,it==IT_STATS?stats_on:it==IT_SNAP?!snap_off:it==IT_NEO?NEO_USABLE && !neo_off:profile_value(it));
@@ -4879,7 +4971,7 @@ static void draw_panel(const struct surface *s,int alone,int hud)
     {
         int it=section_items[section][in_items && item<count?item:0];
         int wine=it==IT_EXECMODE || it==IT_DLLPRESET;
-        int scoped=wine || it==IT_FPS || it==IT_FRAMEGEN || it==IT_RENDER || it==IT_STRETCH || it==IT_SCALER || it==IT_RESOLUTION || it==IT_CONTROL || it==IT_KEYMAP || it==IT_CURSOR || it==IT_SWAPSTICKS || it==IT_SWAPBUTTONS || it==IT_MOUSE;
+        int scoped=wine || it==IT_FPS || it==IT_FRAMEGEN || it==IT_RENDER || it==IT_CPUPROFILE || it==IT_STRETCH || it==IT_SCALER || it==IT_RESOLUTION || it==IT_CONTROL || it==IT_KEYMAP || it==IT_CURSOR || it==IT_SWAPSTICKS || it==IT_SWAPBUTTONS || it==IT_MOUSE;
         const char *scope=it==IT_STEAMMODE?str(S_STEAM_SCOPE):it==IT_SNAP?str(S_SCOPE_ALL):it==IT_NEO?str(S_NEO_NEXT):scoped?str(wine || it==IT_RENDER || it==IT_RESOLUTION || !profile_live()?S_PROFILE_NEXT:S_PROFILE_NOW):
             str(it==IT_SHARE?S_SHARE_SCOPE:S_PROFILE_SESSION);  /* SHARE SETTINGS reads the selected profile */
         text(s,x0+16,foot+10,scope,C_EDGE,1);

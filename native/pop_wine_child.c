@@ -14,6 +14,7 @@
 #include "pw_wine_platform.h"
 #include "pw_wine_fs.h"
 #include "pw_compiler_policy.h"
+#include "../platform/ps4/pw_cpu_profiles.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -23,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 extern void __wine_main(int, char **);
@@ -41,6 +43,9 @@ extern void __real_exit(int) __attribute__((noreturn));
 extern int __real_sceKernelDebugOutText(int, const char *);
 
 static int child_log = -1;
+
+/* The separate Wine child links the shared PE loader, which reads the overlay's per-EXE CPU profile itself
+ * (pw_cpu_profile_for_exe in platform/ps4/pw_cpu_profiles.h). */
 
 static void clog(const char *fmt, ...){
     char line[600];
@@ -466,7 +471,11 @@ static void job_prepare(const char *image){
     job_read_desktop(job_token);   /* 06.29: the caller's desktop, before ntdll fills the process parameters */
     char unix_image[1024];
     unsigned machine = dos_to_unix(image, unix_image, sizeof(unix_image)) ? pe_machine(unix_image) : 0;
-    if(machine == 0x14c){ setenv("WINE_PS4_WOW64_CPU", "wow64native.dll", 1); setenv("PW_NATIVE_SIGNALS", "1", 1); }
+    if(machine == 0x14c){
+        extern void pw_cpu_profile_set_backend(int native_wow64);
+        setenv("WINE_PS4_WOW64_CPU", "wow64native.dll", 1); setenv("PW_NATIVE_SIGNALS", "1", 1);
+        pw_cpu_profile_set_backend(1);   /* native WoW64: the loader marks CPUID sites for a selected CPU profile */
+    }
     int cd = job_cwd[0] ? pw_wine_chdir(0, job_cwd) : -2;
     clog("{\"build\":\"P019\",\"event\":\"job_prepared\",\"machine\":\"%04x\",\"cwd\":\"%s\",\"chdir\":%d,\"argc\":%d}",
          machine, job_cwd, cd, job_argc);

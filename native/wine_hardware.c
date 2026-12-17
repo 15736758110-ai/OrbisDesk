@@ -1916,6 +1916,7 @@ int main(void)
         const char *source;
         const char *backend=pw_hw_guest_cpu(wow64_cpu,sizeof(wow64_cpu),&source);
         int translator=!strcmp(backend,"wowprospero.dll");
+        {extern void pw_cpu_profile_set_backend(int);pw_cpu_profile_set_backend(!translator);}
         args[argc++]=wow64_cpu;cpu=translator?"wowprospero":"wow64native";
         note(HW_BUILD " wow64_cpu backend=%s source=%s\n",backend,source);
         if(pw_trace_on()) args[debug_arg]=pe32_log;args[d3d_arg]=d3d_vulkan;
@@ -1930,6 +1931,7 @@ int main(void)
      * explorer without them, as before B0 */
     else {
         OrbisKernelStat relaunch_marker;
+        {extern void pw_cpu_profile_set_backend(int);pw_cpu_profile_set_backend(1);}
         if(sceKernelStat("/data/wine-prefix/drive_c/orbis/pe32relaunch.txt",&relaunch_marker)!=0) {
             args[argc++]=native_signals;
             args[argc++]=wow64_cpu;

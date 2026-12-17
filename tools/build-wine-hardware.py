@@ -102,6 +102,10 @@ sink_obj=work/'sink.o';run([*flags,'-I'+str(ROOT/'native'),'-DPW_SINK_MAX_DUMPS=
 pad=work/'hw_pad.o';run([*flags,'-c',ROOT/'native/hw_pad.c','-o',pad])
 # W236: the control overlay (L3+R3), driven by the pad thread and drawn by the sink
 overlay_obj=work/'hw_overlay.o';run([*flags,'-I'+str(ROOT/'native'),'-c',ROOT/'native/hw_overlay.c','-o',overlay_obj])
+# Per-EXE CPUID identity: HDE32 decodes loaded PE32 code before marking exact CPUID sites as same-size UD2 traps.
+hde32_obj=work/'hde32.o';run([*flags,'-I'+str(ROOT/'third_party/hde32'),'-c',ROOT/'third_party/hde32/hde32.c','-o',hde32_obj])
+cpu_profile_obj=work/'pw_cpu_profile_runtime.o';run([*flags,'-I'+str(ROOT/'platform/ps4'),'-I'+str(ROOT/'third_party/hde32'),
+    '-c',ROOT/'platform/ps4/pw_cpu_profile_runtime.c','-o',cpu_profile_obj])
 # PS4 Home-screen tiles (docs/HOME_TILES.md): the manager Big Picture calls to install and remove a game's tile,
 # and the generator of the tile's package, with the game's name and picture (native/home_link_pkg.c,
 # LGPL-3.0-or-later, from LibOrbisPkg), and the tile's picture for the start screen (native/home_link_cover.c, the
@@ -174,6 +178,16 @@ if not text.startswith('SECTIONS\n{'):raise SystemExit('unexpected SDK link.x st
 text='SECTIONS\n{\n\t. = 0x%x;\n\tHIDDEN(__dso_handle = .);\n'%EBOOT_BASE+text[len('SECTIONS\n{'):]
 link_script.write_text(text)
 command=base['bootstrap_command'].copy();command[command.index('-o')+1]=str(work/'wine.elf')
+# The CPU-profile runtime and its HDE32 decoder are linked into the proven boot
+# probe, but the hardware image builds its own copies with the final hardware
+# flags below. Older cached link reports can also retain copies from the boot
+# work directory, so remove every inherited copy before adding the hardware
+# objects. Otherwise a reused build workspace links the same global symbols
+# twice (or mixes objects built with different flags).
+command=[arg for arg in command if not (
+    pathlib.PurePosixPath(arg).name in ('pw_cpu_profile_runtime.o','hde32.o')
+    and '/build/' in arg
+)]
 system_original=str(ROOT/'build/wine-boot/system.o')
 if command.count(system_original)!=1:raise SystemExit('Expected one proven Wine system object in link')
 command=[str(ROOT/telemetry_build['object']) if arg==system_original else arg for arg in command]
@@ -228,7 +242,7 @@ command[1:1]=['--wrap=sceKernelMapDirectMemory',str(map_hint)]
 # 05.17: the stall sampler (platform/ps4/pw_stall_sample.c): SIGPROF to running Wine threads, only with
 # /data/orbisdesk/stallsample.on (native/wine_hardware.c sets PW_STALLSAMPLE)
 stall_sample=work/'pw_stall_sample.o';run([*flags,'-c',ROOT/'platform/ps4/pw_stall_sample.c','-o',stall_sample])
-command[1:1]=[str(stall_sample)]
+command[1:1]=[str(stall_sample),str(cpu_profile_obj),str(hde32_obj)]
 command[command.index('--script')+1]=str(link_script)
 first_lib=next(i for i,arg in enumerate(command) if arg.startswith('-L'))
 command[first_lib:first_lib]=[str(dl_override),str(vk_probe),str(vk_runtime),str(sink_gpu),'--whole-archive',*map(str,mesa_libs),'--no-whole-archive',
@@ -659,6 +673,7 @@ shutil.copyfile(work/'separate_probe64.exe',prefix/'drive_c/orbis/separate_probe
 # updates); C:\orbis\padmaps-default holds the shipped ones, which its DEFAULT action restores (native/hw_overlay.c).
 (prefix/'drive_c/orbis/padmaps').mkdir(exist_ok=True)
 (prefix/'drive_c/orbis/padmaps-default').mkdir(exist_ok=True)
+shutil.copyfile(ROOT/'fixtures/cpu-profiles.txt',prefix/'drive_c/orbis/cpu-profiles.txt')
 for profile in sorted((ROOT/'fixtures/padmaps').glob('*.ini')):
     shutil.copyfile(profile,prefix/'drive_c/orbis/padmaps'/profile.name)
     shutil.copyfile(profile,prefix/'drive_c/orbis/padmaps-default'/profile.name)
@@ -1823,7 +1838,11 @@ manifest={'build':'W303','app_version':args.app_version,'sfo_neo':args.neo,'titl
     'runtime_root':str(data.relative_to(ROOT)),
     'directories':runtime_directories,'runtime_files':runtime_files,
     'source_hashes':{str(p.relative_to(ROOT)):sha(p) for p in (ROOT/'native/wine_hardware.c',ROOT/'native/hw_text.h',ROOT/'platform/ps4/pw_wine_fs.c',ROOT/'platform/ps4/pw_wine_platform.c',
-        ROOT/'native/wine_boot.c',ROOT/'native/hw_pad.c',ROOT/'native/hw_overlay.c',ROOT/'platform/ps4/pw_wine_sink_ps4.c',ROOT/'tools/build-wine-hardware.py',ROOT/'tools/orbis_package.py',ROOT/'native/hw_install.h',ROOT/'tools/console_state.py')},
+        ROOT/'native/wine_boot.c',ROOT/'native/hw_pad.c',ROOT/'native/hw_overlay.c',ROOT/'platform/ps4/pw_wine_signals.c',ROOT/'platform/ps4/pw_cpu_profiles.h',
+        ROOT/'platform/ps4/pw_cpu_profile_runtime.h',ROOT/'platform/ps4/pw_cpu_profile_runtime.c',ROOT/'fixtures/cpu-profiles.txt',ROOT/'third_party/hde32/LICENSE.txt',
+        ROOT/'third_party/hde32/hde32.c',ROOT/'third_party/hde32/hde32.h',ROOT/'third_party/hde32/table32.h',
+        ROOT/'platform/ps4/pw_wine_sink_ps4.c',ROOT/'tools/build-wowprospero-ps4.py',ROOT/'tools/build-wow64-world-ps4.py',ROOT/'tools/build-wine-hardware.py',
+        ROOT/'tools/orbis_package.py',ROOT/'native/hw_install.h',ROOT/'tools/console_state.py')},
     'link_command':command,'eboot_base':hex(EBOOT_BASE),'drive_mounts':{'dosdevices/c:':'../drive_c','dosdevices/z:':'../..'},
     'expected_result':'reports/increment15/native-prefix-console32/result.txt'}
 # Reference directory naming differs in older evidence; the canonical increment11
