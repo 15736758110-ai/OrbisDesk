@@ -215,7 +215,7 @@ conoce. La pantalla está en [el menú del overlay](OVERLAY_MENU-es.md#compartir
 
 - **Qué contiene:** el resultado elegido en la pantalla. El nombre y el origen del juego cuando lo inició Big Picture;
   si no, el origen sale de la carpeta desde la que arrancó el programa: la biblioteca de Steam es `Steam`,
-  `/data/orbisdesk/gog-games` es `GOG`, `/data/orbisdesk/epic-games` es `Epic`, cualquier otra `Other`. El app id y el modo de inicio
+  `/data/orbisdesk/gog-games` es `GOG`, `/data/orbisdesk/epic-games` (o `Epic Games` en un USB) es `Epic`, cualquier otra `Other`; Big Picture nombra él mismo un juego de Epic. El app id y el modo de inicio
   de un juego de Steam, y el ejecutable dentro de su carpeta cuando el usuario eligió uno. El modelo de consola
   (`PS4 Pro` en una Pro, si no `PS4`; una Slim no se distingue) y el firmware. El nombre del EXE (se omite cuando el
   formulario lo rechazaría), la arquitectura que conoce el overlay, el modo de ejecución, los DLL overrides, el

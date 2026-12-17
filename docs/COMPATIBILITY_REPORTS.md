@@ -205,7 +205,7 @@ for the screen.
 
 - **What it contains:** the result chosen on the screen. The game's name and source when Big Picture started it, and
   otherwise the source from the folder the program started from: Steam's library is `Steam`,
-  `/data/orbisdesk/gog-games` is `GOG`, `/data/orbisdesk/epic-games` is `Epic`, anything else `Other`. A Steam game's app id and launch
+  `/data/orbisdesk/gog-games` is `GOG`, `/data/orbisdesk/epic-games` (or `Epic Games` on a USB drive) is `Epic`, anything else `Other`; Big Picture names an Epic game itself. A Steam game's app id and launch
   mode, and the executable inside its folder when the user chose one. The console model (`PS4 Pro` on a Pro, else
   `PS4`; a Slim is not told apart) and firmware. The EXE name (left out when the form would refuse it), the
   architecture the overlay knows, the execution mode, the DLL overrides, the renderer (32-bit programs), FPS limit,

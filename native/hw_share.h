@@ -122,13 +122,14 @@ static const char *pw_share_find(const char *in,const char *word)
     return NULL;
 }
 /* where a game comes from, by the Windows path it started from: Steam's library, OrbisDesk's GOG or Epic folders
- * (/data/orbisdesk/gog-games and epic-games, Z:\orbisdesk\... in Wine); "Other" for any other path, NULL for none */
+ * (/data/orbisdesk/gog-games and epic-games, Z:\orbisdesk\... in Wine; "Epic Games" on a USB drive); "Other" for
+ * any other path, NULL for none */
 static __attribute__((unused)) const char *pw_share_source(const char *path)
 {
     if(!path || !path[0] || !strcmp(path,"-")) return NULL;
     if(pw_share_find(path,"\\steamapps\\common\\")) return "Steam";
     if(pw_share_find(path,"\\orbisdesk\\gog-games\\")) return "GOG";
-    if(pw_share_find(path,"\\orbisdesk\\epic-games\\")) return "Epic";
+    if(pw_share_find(path,"\\orbisdesk\\epic-games\\") || pw_share_find(path,"\\Epic Games\\")) return "Epic";
     return "Other";
 }
 /* a Steam game's executable inside its folder (steamapps\common\<game>\...), "" outside one */

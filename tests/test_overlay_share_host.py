@@ -572,12 +572,16 @@ int main(int argc,char **argv){
  pw_hw_overlay_share_result("0 auto 0 MDK.exe\t");assert(!share_answered);  /* late: ignored */
  share_input(ORBIS_PAD_BUTTON_CIRCLE,0);assert(view==VIEW_PANEL);
  /* a game Big Picture started: its name and source for its own program only, a Steam game's chosen executable */
- pw_hw_share_game("D:\\SteamLibrary\\steamapps\\common\\MDK\\bin\\MDK.exe","MDK",1,1);
+ pw_hw_share_game("D:\\SteamLibrary\\steamapps\\common\\MDK\\bin\\MDK.exe","MDK","Steam",1);
  share_open();pw_hw_overlay_share_poll(req,sizeof(req));pw_hw_overlay_share_result("0 auto 0 MDK.exe\t");
  assert(share_status==1 && !strcmp(share.game,"MDK") && !strcmp(share.source,"Steam") && !strcmp(share.launch_exe,"bin\\MDK.exe"));
  assert(strstr(share_url,"&g=MDK&x=MDK.exe&"));
  if(argc>1){for(int l=0;l<LANGS;l++){char f[32];snprintf(f,sizeof(f),"share-game-%s.ppm",lang_words[l]);lang=l;draw_share(&s);ppm(f,&s);}lang=LANG_EN;}
- pw_hw_share_game(NULL,NULL,0,0);view=VIEW_PANEL;
+ /* an Epic game on a USB drive: by its folder, no executable of Steam's */
+ pw_hw_share_game("E:\\Epic Games\\MDK\\MDK.exe","MDK",NULL,1);
+ share_open();pw_hw_overlay_share_poll(req,sizeof(req));pw_hw_overlay_share_result("0 auto 0 MDK.exe\t");
+ assert(!strcmp(share.source,"Epic") && !share.launch_exe[0] && strstr(share_url,"&src=Epic&"));
+ pw_hw_share_game(NULL,NULL,NULL,0);view=VIEW_PANEL;
  /* a 64-bit profile, and no profile at all */
  pw_profiles_note(&profile_history,"Unity64.exe",64,0);assert(profile_select("Unity64.exe"));reply_get();
  share_open();pw_hw_overlay_share_poll(req,sizeof(req));pw_hw_overlay_share_result("0 exclusive 2 Unity64.exe\t");

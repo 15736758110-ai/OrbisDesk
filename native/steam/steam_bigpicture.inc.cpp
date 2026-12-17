@@ -2272,8 +2272,10 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
 
 // native/hw_overlay.c in OrbisDesk's ELF (weak: absent from the Steam client's own builds)
 extern "C" void pw_hw_share_steam(unsigned long app, const char* mode) __attribute__((weak));
-// any game it starts: the program, the name, Steam's or not, and whether the user chose the executable
-extern "C" void pw_hw_share_game(const char* image, const char* name, int steam, int chosen) __attribute__((weak));
+// any game it starts: the program, the name, its source ("Steam", "Epic"; nullptr: by its folder) and whether the
+// user chose the executable
+extern "C" void pw_hw_share_game(const char* image, const char* name, const char* source, int chosen)
+    __attribute__((weak));
 // 05.84: the overlay's STEAM tab (native/hw_overlay.c)
 extern "C" void pw_hw_steam_modes(unsigned long app, int current, int recommended, unsigned unavailable)
     __attribute__((weak));
@@ -2325,9 +2327,10 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
   shell.running_token = token;
   shell.running_baseline = baseline < 0 ? 0 : baseline;
   // the overlay's SHARE SETTINGS puts a Steam game's app id and launch mode in its snippet while it runs, and any
-  // game's name and source in its report (an Epic game's source comes from its folder, epic-games)
+  // game's name and source in its report
   if (pw_hw_share_game)
-    pw_hw_share_game(entry.image.c_str(), game.name.c_str(), game.non_steam || game.epic ? 0 : 1, entry.chosen ? 1 : 0);
+    pw_hw_share_game(entry.image.c_str(), game.name.c_str(),
+                     game.epic ? "Epic" : game.non_steam ? nullptr : "Steam", entry.chosen ? 1 : 0);
   if (pw_hw_share_steam && !game.non_steam && !game.epic) {
     const std::string root = GameRoot(game.app);
     pw_hw_share_steam(game.app, root.empty() ? "" : kModeNames[CurrentLaunchMode(root)]);
@@ -2345,7 +2348,7 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
   }
   outcome.ended = WaitForGame(shell);
   if (pw_hw_share_steam) pw_hw_share_steam(0, "");
-  if (pw_hw_share_game) pw_hw_share_game(nullptr, nullptr, 0, 0);
+  if (pw_hw_share_game) pw_hw_share_game(nullptr, nullptr, nullptr, 0);
   if (modes) {
     const int kept = pw_hw_steam_mode_take ? pw_hw_steam_mode_take(game.app) : -1;
     pw_hw_steam_modes(0, -1, -1, 0);
