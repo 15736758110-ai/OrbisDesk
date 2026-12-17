@@ -1,0 +1,28 @@
+--- a/src/library/store.h
++++ b/src/library/store.h
+@@ -24,6 +24,9 @@
+ // stored are accepted: Local for now (Steam is never written, it is the default).
+ std::optional<Store> ParseStoreKey(std::string_view key);
+ 
++// An Epic catalog item ID: 32 lower-case hex digits (^[0-9a-f]{32}$). From Playden PS5 d963fbe, for its Epic installer.
++bool IsEpicValue(std::string_view text);
++
+ // A game's identity across stores. Steam values are canonical decimal app IDs (1..UINT32_MAX, no leading zero);
+ // Local values are lower-case UUIDs. A default-constructed GameId is invalid.
+ struct GameId {
+--- a/src/library/store.cpp
++++ b/src/library/store.cpp
+@@ -54,6 +54,13 @@
+   return std::nullopt;
+ }
+ 
++bool IsEpicValue(std::string_view text) {
++  if (text.size() != 32) return false;
++  for (const char character : text)
++    if (!IsLowerHex(character)) return false;
++  return true;
++}
++
+ bool GameId::valid() const {
+   switch (store) {
+     case Store::kSteam: return ParseSteamValue(value).has_value();

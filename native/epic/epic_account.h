@@ -43,6 +43,20 @@ struct AccountView {
   std::uint64_t version = 0;       // increases at every change
 };
 
+// A token for work outside the account's worker (the installer): its access token, the generation it belongs to, and
+// the account it is for. Wiped on destruction.
+struct WorkToken {
+  enum class Status { kOk, kSignedOut, kNetwork, kCanceled };
+  Status status = Status::kSignedOut;
+  std::string token;
+  std::uint64_t generation = 0;
+  std::string account_id;
+  WorkToken() = default;
+  WorkToken(const WorkToken&) = default;
+  WorkToken& operator=(const WorkToken&) = default;
+  ~WorkToken();
+};
+
 class Account {
  public:
   struct Options {
@@ -68,9 +82,16 @@ class Account {
 
   AccountView View() const;
 
+  // From any thread but the worker's: the access token, refreshed by the worker when it is near its end (and saved, as
+  // every refresh is). Waits while the worker finishes what it is doing (a library read); kCanceled once `cancel` is
+  // set, kSignedOut when there is no sign-in, kNetwork when Epic can't be reached for a refresh.
+  WorkToken Token(const std::atomic<bool>& cancel);
+  // Epic refused `generation`'s token: the next Token() refreshes. An older generation changes nothing.
+  void InvalidateToken(std::uint64_t generation);
+
  private:
-  enum class Command { kStart, kSignIn, kSignOut, kRefresh };
-  struct Token;
+  enum class Command { kStart, kSignIn, kSignOut, kRefresh, kToken };
+  struct TokenRequest;
 
   void Run();
   bool Next(Command* command);
@@ -86,6 +107,7 @@ class Account {
   bool Rotate(const std::string& refresh_token);
   void Forget(const std::string& message);
   void SaveLibrary(const std::vector<LibraryGame>& items);
+  void AnswerTokens();
 
   Options options_;
   playden::epic::ClientConfig config_;
@@ -99,6 +121,8 @@ class Account {
   AccountView view_;
   std::atomic<bool> cancel_{false};  // the HTTP call in flight: set at shutdown and by CancelSignIn
   std::thread worker_;
+  std::deque<std::shared_ptr<TokenRequest>> token_requests_;
+  std::atomic<std::uint64_t> stale_generation_{0};  // InvalidateToken's; the worker drops that token
 
   // worker thread only
   std::string refresh_token_;
@@ -107,6 +131,7 @@ class Account {
   std::string display_name_;
   std::string access_token_;
   std::int64_t access_expires_at_ = 0;
+  std::uint64_t generation_ = 0;  // increases with every access token
   std::vector<LibraryGame> known_;  // every catalog item read, hidden ones too
 };
 

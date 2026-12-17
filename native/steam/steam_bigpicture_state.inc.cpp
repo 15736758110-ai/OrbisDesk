@@ -539,6 +539,8 @@ struct Download {
   // Valve's Steam client for games in Online mode (docs/STEAM_ONLINE.md), not a game: app stays 0, and plan
   // and storage are unused
   bool steam_client = false;
+  // an Epic game (native/epic/epic_ui.inc.cpp, StartEpicInstall): plan, precheck and storage's library are unused
+  bool epic = false;
   std::uint32_t app = 0;
   std::string name, root, drive;
   orbisdesk::GameStorage storage;

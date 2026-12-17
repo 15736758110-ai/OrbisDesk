@@ -210,8 +210,8 @@ struct StorageView {
   int drive = 0;
   bool games_focus = false;
   std::string name, chip, paths;
-  int steam_permille = 0, other_permille = 0;
-  std::string steam_label, other_label, free_label;
+  int steam_permille = 0, epic_permille = 0, other_permille = 0;
+  std::string steam_label, epic_label, other_label, free_label;
   std::vector<StorageGame> games;
   int game = 0;
   std::string note;

@@ -83,7 +83,7 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   if (!download || !download->done.load()) return false;
   if (download->threaded) pthread_join(download->runner, nullptr);
   const auto& result = download->result;
-  const bool steam_client = download->steam_client;
+  const bool steam_client = download->steam_client, epic = download->epic;
   // a paused game (Pause on its page, Square in Downloads) leaves the queue waiting: the user stopped the downloads
   const bool next_game = start_queued && !steam_client && !result.canceled && !queued_installs.empty();
   const bool next_queued = start_queued && (steam_client_queued || next_game);
@@ -99,6 +99,10 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   if (steam_client)
     finished.detail = result.ok ? "INSTALLED AND VERIFIED \xc2\xb7 GAMES IN ONLINE MODE CAN START"
                       : result.canceled ? "STOPPED \xc2\xb7 PLAY ON AN ONLINE GAME DOWNLOADS THE REST"
+                                        : "NOT INSTALLED \xc2\xb7 " + Upper(result.failure);
+  else if (epic)
+    finished.detail = result.ok ? "INSTALLED ON " + download->drive + " \xc2\xb7 PLAYING EPIC GAMES COMES IN A LATER VERSION"
+                      : result.canceled ? "PAUSED \xc2\xb7 INSTALL AGAIN TO GO ON"
                                         : "NOT INSTALLED \xc2\xb7 " + Upper(result.failure);
   else
     finished.detail = result.ok ? "INSTALLED ON " + download->drive + " \xc2\xb7 SHORTCUTS ON THE DESKTOP AND IN START"
@@ -197,6 +201,8 @@ void EpicRefresh();
 std::string EpicSubtitle();
 std::string EpicSettingValue();
 void EpicSettingText(bp::SettingsView* view);
+void EpicGameInfo(Shell& shell, const Game& game, GameInfo* info);
+void EpicResume(Shell& shell, const Game& game);
 
 GameStore StoreOf(const Game& game) {
   return game.epic ? kStoreEpic : game.non_steam ? kStoreLocal : kStoreSteam;
@@ -204,7 +210,8 @@ GameStore StoreOf(const Game& game) {
 
 void RefreshGame(Shell& shell, const Game& game) {
   GameInfo info;
-  if (game.epic) {  // not installable yet: never installed
+  if (game.epic) {  // installed when its drive's Epic folder holds it (epic_ui.inc.cpp)
+    EpicGameInfo(shell, game, &info);
     shell.info[game.app] = info;
     return;
   }
@@ -3194,7 +3201,8 @@ void DrawTab(Shell& shell) {
       for (const auto& game : shell.library.games) {
         const auto& info = Info(shell, game);
         if (!info.paused || DownloadingApp(game.app)) continue;
-        view.paused.push_back({CoverFor(shell, game), game.name, "PAUSED", "CROSS RESUMES WHERE IT STOPPED"});
+        // Square resumes the selected paused game; while a download runs, Square pauses that one instead
+        view.paused.push_back({CoverFor(shell, game), game.name, "PAUSED", download ? "" : "SQUARE RESUMES IT"});
         ++paused;
       }
       for (const auto& f : finished_downloads) view.finished.push_back({bp::Cover{}, f.name, f.detail, ""});
@@ -3231,24 +3239,29 @@ void DrawTab(Shell& shell) {
         view.name = DriveName(drive);
         if (!drive.id.empty() && drive.id == DefaultStorageId()) view.chip = "DEFAULT INSTALL LOCATION";
         view.paths = orbisdesk::StorageWindowsPath(drive.library, "") + " \xc2\xb7 " + drive.library;
-        std::uint64_t steam = 0;
+        std::uint64_t steam = 0, epic = 0;
         for (const auto* game : list) {
           const auto bytes = Info(shell, *game).bytes;
-          steam += bytes;
+          if (game->epic) epic += bytes;
+          else steam += bytes;
           view.games.push_back({game->name, Size(bytes)});
         }
         const auto total = drive.free.total_bytes, free = drive.free.bytes;
         if (drive.free.ok && total) {
           const auto used = total > free ? total - free : 0;
           view.steam_permille = static_cast<int>(std::min<std::uint64_t>(1000, steam * 1000 / total));
-          view.other_permille = static_cast<int>(std::min<std::uint64_t>(1000, (used > steam ? used - steam : 0) * 1000 / total));
-          view.other_label = "OTHER FILES " + Size(used > steam ? used - steam : 0);
+          view.epic_permille = static_cast<int>(std::min<std::uint64_t>(1000, epic * 1000 / total));
+          const auto known_games = steam + epic;
+          const auto other = used > known_games ? used - known_games : 0;
+          view.other_permille = static_cast<int>(std::min<std::uint64_t>(1000, other * 1000 / total));
+          view.other_label = "OTHER FILES " + Size(other);
           view.free_label = Size(free) + " FREE OF " + Size(total);
         } else {
           view.other_label = "OTHER FILES UNKNOWN";
           view.free_label = drive.free.ok ? Size(free) + " FREE" : "FREE SPACE UNKNOWN";
         }
         view.steam_label = "STEAM GAMES " + Size(steam);
+        view.epic_label = "EPIC GAMES " + Size(epic);
         if (shell.st_game >= static_cast<int>(list.size())) shell.st_game = list.empty() ? 0 : static_cast<int>(list.size()) - 1;
         view.game = shell.st_game;
         view.note = drive.external ? "Unplugging this drive marks its games DRIVE OFFLINE until it is back. Nothing is forgotten."
@@ -3476,7 +3489,11 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         } else if (s >= game_queue_begin && s < game_queue_end) {
           RemoveQueuedInstall(rows[static_cast<std::size_t>(s)]->app);
         } else if (DownloadRunning()) download->cancel = true;
-        else if (s < n && rows[static_cast<std::size_t>(s)] && Info(shell, *rows[static_cast<std::size_t>(s)]).paused) {
+        else if (s < n && rows[static_cast<std::size_t>(s)] && rows[static_cast<std::size_t>(s)]->epic &&
+                 Info(shell, *rows[static_cast<std::size_t>(s)]).paused) {
+          EpicResume(shell, *rows[static_cast<std::size_t>(s)]);
+          RefreshGame(shell, *rows[static_cast<std::size_t>(s)]);
+        } else if (s < n && rows[static_cast<std::size_t>(s)] && Info(shell, *rows[static_cast<std::size_t>(s)]).paused) {
           InstallGame(shell.context, shell.session, shell.library, *rows[static_cast<std::size_t>(s)], shell.installs, "", false);
           RefreshGame(shell, *rows[static_cast<std::size_t>(s)]);
         }

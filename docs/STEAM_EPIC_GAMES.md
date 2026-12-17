@@ -20,3 +20,13 @@ The Epic protocol files come from Playden PS5 (`native/epic/playden/`, see its `
 Since the Epic store came, the Library column is All Games, Installed, then one view per store (Steam, Epic Games, Local), Favorites and the drives. **Local** is what was called Non-Steam: games already on the console added by hand. Its chip is LOCAL. Square on the column cycles a store filter (ALL, STEAM, EPIC, LOCAL), shown beside SORT. The filter narrows All Games, Installed, Favorites and the drives.
 
 Settings shows seven rows around the selected one, with a scroll bar and MORE marks, so the longer list fits above the explanation.
+
+## Installing
+
+- **INSTALL** on an Epic game's page installs it. It uses the default drive when one is set, otherwise the drive picker Steam's games use. The install runs under Downloads (one download at a time), with progress, speed and pause.
+- **Where:** `/data/orbisdesk/epic-games/<catalog item ID>` on the internal drive, `<drive>/Epic Games/<id>` on a USB drive, beside the Steam folders, never inside them. `.orbisdesk-epic` in that folder records the installed build and how to start it (program, folder, arguments, prerequisite).
+- **One language:** when the build's install tags name languages, only the language set in Settings › Steam language is installed.
+- **Stopped installs:** STOP on the page (or Square on Downloads) pauses. A stopped install can go on, downloading only what is missing, or be deleted. A folder with files but no record is a stopped install: it shows under Downloads › Paused and as GO ON on its page. An install that can never go on (no Windows build, not owned, a partner launcher) and wrote no game file removes its folder, so the game reads as not installed.
+- **Installed games** show under Installed and on their drive's view, with the drive letter. UNINSTALL asks first and deletes the game's folder.
+- Each file is checked (SHA-1 and size) after it is written, and a damaged file is downloaded again. Writes cover whole 64 KiB blocks: the PS4's drive loses the part of a write that starts inside a block (`native/epic/playden/SOURCE.md`).
+- On the console, `stat`/`fstat`/`lstat` in Playden's Epic files go through `sceKernelStat`/`sceKernelFstat` (`native/epic/shim/ps4_stat.h`): the SDK's `struct stat` is not the kernel's.

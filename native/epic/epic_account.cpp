@@ -124,6 +124,18 @@ Account::Account(Options options) : options_(std::move(options)), config_(pe::Cl
   transport_ = options_.transport;
 }
 
+WorkToken::~WorkToken() {
+  ZeroizeSecret(token);
+  ZeroizeSecret(account_id);
+}
+
+struct Account::TokenRequest {
+  std::mutex mutex;
+  std::condition_variable done_cv;
+  bool done = false;
+  WorkToken answer;
+};
+
 Account::~Account() {
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -132,6 +144,12 @@ Account::~Account() {
   }
   wake_.notify_all();
   if (worker_.joinable()) worker_.join();
+  for (auto& request : token_requests_) {
+    std::lock_guard<std::mutex> lock(request->mutex);
+    request->answer.status = WorkToken::Status::kCanceled;
+    request->done = true;
+    request->done_cv.notify_all();
+  }
   ZeroizeSecret(refresh_token_);
   ZeroizeSecret(access_token_);
   ZeroizeSecret(account_id_);
@@ -190,6 +208,73 @@ void Account::Refresh() {
   wake_.notify_all();
 }
 
+WorkToken Account::Token(const std::atomic<bool>& cancel) {
+  if (cancel) {  // already stopped: no token, even when the worker would answer before the wait below began
+    WorkToken canceled;
+    canceled.status = WorkToken::Status::kCanceled;
+    return canceled;
+  }
+  auto request = std::make_shared<TokenRequest>();
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (stop_ || !worker_.joinable()) {
+      request->answer.status = WorkToken::Status::kSignedOut;
+      return request->answer;
+    }
+    token_requests_.push_back(request);
+    commands_.push_back(Command::kToken);
+  }
+  wake_.notify_all();
+  std::unique_lock<std::mutex> lock(request->mutex);
+  while (!request->done) {
+    if (cancel) {
+      WorkToken canceled;
+      canceled.status = WorkToken::Status::kCanceled;
+      return canceled;  // the worker still answers the request, to nobody
+    }
+    request->done_cv.wait_for(lock, std::chrono::milliseconds(200));
+  }
+  return request->answer;
+}
+
+void Account::InvalidateToken(std::uint64_t generation) {
+  if (generation) stale_generation_ = generation;
+}
+
+// On the worker: answers every waiting Token() with the access token (refreshed when needed).
+void Account::AnswerTokens() {
+  for (;;) {
+    std::shared_ptr<TokenRequest> request;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (token_requests_.empty()) return;
+      request = token_requests_.front();
+      token_requests_.pop_front();
+    }
+    if (stale_generation_.load() == generation_ && generation_) {
+      ZeroizeSecret(access_token_);  // Epic refused it: the next one is a fresh one
+      access_expires_at_ = 0;
+    }
+    WorkToken answer;
+    const bool had_session = !refresh_token_.empty();
+    std::string token;
+    if (AccessToken(&token)) {
+      answer.status = WorkToken::Status::kOk;
+      answer.token = token;
+      answer.generation = generation_;
+      answer.account_id = account_id_;
+    } else {
+      answer.status = had_session && !refresh_token_.empty() ? WorkToken::Status::kNetwork
+                                                               : WorkToken::Status::kSignedOut;
+    }
+    ZeroizeSecret(token);
+    std::lock_guard<std::mutex> lock(request->mutex);
+    request->answer = answer;
+    request->done = true;
+    request->done_cv.notify_all();
+  }
+}
+
 AccountView Account::View() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return view_;
@@ -230,6 +315,7 @@ void Account::Run() {
       case Command::kSignIn: DeviceSignIn(); break;
       case Command::kSignOut: DoSignOut(); break;
       case Command::kRefresh: LoadLibrary(); break;
+      case Command::kToken: AnswerTokens(); break;
     }
   }
 }
@@ -267,6 +353,7 @@ bool Account::Rotate(const std::string& refresh_token) {
   const std::int64_t now = Now();
   access_token_ = result.tokens.access_token;
   access_expires_at_ = now + result.tokens.expires_in;
+  ++generation_;
   refresh_token_ = result.tokens.refresh_token;
   refresh_expires_at_ = now + result.tokens.refresh_expires;
   if (!result.tokens.account_id.empty()) account_id_ = result.tokens.account_id;
@@ -412,6 +499,7 @@ void Account::DeviceSignIn() {
     const std::int64_t now = Now();
     access_token_ = poll.tokens.access_token;
     access_expires_at_ = now + poll.tokens.expires_in;
+    ++generation_;
     refresh_token_ = poll.tokens.refresh_token;
     refresh_expires_at_ = now + poll.tokens.refresh_expires;
     account_id_ = poll.tokens.account_id;

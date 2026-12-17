@@ -103,9 +103,14 @@ src=work/'playden/src'
 for part in ('steam','platform','library'):shutil.copytree(PLAYDEN/'src'/part,src/part)
 for patch in sorted((ROOT/'native/steam/patches').glob('*.patch')):run(['patch','--fuzz=0','-p1','-i',patch],cwd=work/'playden')
 # the Epic Games Store protocol: newer Playden files kept in native/epic/playden (SOURCE.md), on this Playden copy
-EPIC_PROTOCOL=['client_config','http','hash','auth','api']
+EPIC_PROTOCOL=['client_config','http','hash','auth','api',
+               # its installer (stage 2): manifests, chunks, the install plan and journal
+               'manifest','chunk','chunk_fetch','plan_file','path_rules','update_diff','language_tags','installer']
 shutil.copytree(ROOT/'native/epic/playden/epic',src/'epic')
 shutil.copyfile(ROOT/'native/epic/playden/platform/secret.h',src/'platform/secret.h')
+# stand-ins for the two Playden headers the installer needs that this Playden copy doesn't have (native/epic/shim)
+shutil.copyfile(ROOT/'native/epic/shim/epic/session.h',src/'epic/session.h')
+shutil.copyfile(ROOT/'native/epic/shim/platform/owned_heap.h',src/'platform/owned_heap.h')
 (work/'third_party').mkdir();shutil.copyfile(STB[0],work/'third_party/stb_image.h')
 shutil.copyfile(STBTT[0],work/'third_party/stb_truetype.h')
 shutil.copyfile(STBIW[0],work/'third_party/stb_image_write.h')
@@ -130,8 +135,11 @@ def compile(compiler,source,name=None,strict=False,extra=()):
     run([*compiler,*extra,*(['-Wall','-Wextra','-Werror'] if strict else ['-w']),'-c',source,'-o',obj]);objects.append(obj)
 for name in BACKEND:compile(cxx,src/'steam/backend'/(name+'.cpp'))
 compile(cxx,src/'library/store.cpp')
-for name in EPIC_PROTOCOL:compile(cxx,src/'epic'/(name+'.cpp'),name='epic_'+name)
-for name in ('epic_session','epic_library','epic_account'):compile(cxx,ROOT/'native/epic'/(name+'.cpp'),strict=True)
+# stat/fstat/lstat through the kernel's own struct stat (native/epic/shim/ps4_stat.h: the SDK's is not the kernel's)
+PS4_STAT=ROOT/'native/epic/shim/ps4_stat.h'
+for name in EPIC_PROTOCOL:compile(cxx,src/'epic'/(name+'.cpp'),name='epic_'+name,extra=('-include',PS4_STAT))
+compile(cxx,ROOT/'native/epic/shim/ps4_stat.cpp',strict=True)
+for name in ('epic_session','epic_library','epic_account','epic_install'):compile(cxx,ROOT/'native/epic'/(name+'.cpp'),strict=True)
 compile(cxx,ROOT/'native/steam/orbis/storage_none.cpp')
 compile(cc,QRDIR/'qrcodegen.c')
 compile(cc,ROOT/'native/steam/steam_tls.c',strict=True)

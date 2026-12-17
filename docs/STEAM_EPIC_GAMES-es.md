@@ -20,3 +20,13 @@ Los archivos del protocolo de Epic vienen de Playden PS5 (`native/epic/playden/`
 Desde que llegó la tienda de Epic, la columna de Library es All Games, Installed, después una vista por tienda (Steam, Epic Games, Local), Favorites y las unidades. **Local** es lo que se llamaba Non-Steam: juegos que ya están en la consola, agregados a mano. Su etiqueta es LOCAL. Cuadrado en la columna cambia un filtro de tienda (ALL, STEAM, EPIC, LOCAL), que se muestra junto a SORT. El filtro acota All Games, Installed, Favorites y las unidades.
 
 Settings muestra siete filas alrededor de la seleccionada, con una barra de desplazamiento y marcas MORE, así la lista más larga entra arriba de la explicación.
+
+## Instalación
+
+- **INSTALL** en la página de un juego de Epic lo instala. Usa la unidad predeterminada si hay una, si no el selector de unidad que usan los juegos de Steam. La instalación corre en Downloads (una descarga a la vez), con progreso, velocidad y pausa.
+- **Dónde:** `/data/orbisdesk/epic-games/<ID del ítem de catálogo>` en la unidad interna, `<unidad>/Epic Games/<id>` en un USB, al lado de las carpetas de Steam, nunca adentro. `.orbisdesk-epic` en esa carpeta guarda la build instalada y cómo arrancarla (programa, carpeta, argumentos, prerrequisito).
+- **Un idioma:** si las etiquetas de instalación de la build nombran idiomas, solo se instala el idioma elegido en Settings › Steam language.
+- **Instalaciones detenidas:** STOP en la página (o Cuadrado en Downloads) pausa. Una instalación detenida puede seguir, bajando solo lo que falta, o borrarse. Una carpeta con archivos pero sin registro es una instalación detenida: aparece en Downloads › Paused y como GO ON en su página. Una instalación que nunca podrá seguir (sin build de Windows, no comprado, un launcher de terceros) y no escribió ningún archivo del juego borra su carpeta, así el juego figura como no instalado.
+- **Los juegos instalados** aparecen en Installed y en la vista de su unidad, con la letra de unidad. UNINSTALL pregunta antes y borra la carpeta del juego.
+- Cada archivo se verifica (SHA-1 y tamaño) después de escribirse, y uno dañado se vuelve a bajar. Las escrituras cubren bloques enteros de 64 KiB: la unidad de la PS4 pierde la parte de una escritura que empieza dentro de un bloque (`native/epic/playden/SOURCE.md`).
+- En la consola, `stat`/`fstat`/`lstat` en los archivos de Epic de Playden pasan por `sceKernelStat`/`sceKernelFstat` (`native/epic/shim/ps4_stat.h`): el `struct stat` del SDK no es el del kernel.

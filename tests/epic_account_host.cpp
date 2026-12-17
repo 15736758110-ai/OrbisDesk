@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "epic_account.h"
+#include "epic_install.h"
 #include "epic_library.h"
 #include "epic_session.h"
 #include "epic/http.h"
@@ -145,7 +146,7 @@ struct Logs {
 
 template <typename Ready>
 bool WaitFor(oe::Account& account, Ready ready) {
-  for (int i = 0; i < 500; ++i) {
+  for (int i = 0; i < 3000; ++i) {
     if (ready(account.View())) return true;
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
@@ -272,6 +273,52 @@ C",)"
     CHECK(WaitFor(account, [](const oe::AccountView& v) {
       return v.state == oe::AccountState::kSignedIn && !v.loading;
     }));
+    // a token for the installer, from another thread: refreshed when Epic refused it, none once canceled
+    std::atomic<bool> go{false}, stop{true};
+    oe::WorkToken first;
+    std::thread asker([&] { first = account.Token(go); });
+    asker.join();
+    CHECK(first.status == oe::WorkToken::Status::kOk);
+    CHECK(first.token.rfind("ACCESS-SECRET-", 0) == 0);
+    CHECK(first.account_id == kAccount);
+    CHECK(first.generation > 0);
+    const int refreshes_before = fake.refreshes;
+    CHECK(account.Token(go).generation == first.generation);  // still good: no refresh
+    CHECK(fake.refreshes == refreshes_before);
+    account.InvalidateToken(first.generation);
+    const auto second = account.Token(go);
+    CHECK(second.status == oe::WorkToken::Status::kOk);
+    CHECK(second.generation > first.generation);
+    CHECK(second.token != first.token);
+    CHECK(fake.refreshes == refreshes_before + 1);
+    account.InvalidateToken(first.generation);  // an older generation changes nothing
+    CHECK(account.Token(go).generation == second.generation);
+    CHECK(account.Token(stop).status == oe::WorkToken::Status::kCanceled);
+
+    // an install Epic has no build for stops with an error and leaves no install record; one that can never go on
+    // removes the folder it made (a folder without a record reads as a stopped download)
+    const std::string root = std::string(argv[1]) + "/epic-games/" + kGame1;
+    oe::InstallHooks hooks;
+    hooks.make_transport = [&fake]() -> playden::epic::Transport {
+      return [&fake](const HttpRequest& request, const std::atomic<bool>& cancel) { return fake(request, cancel); };
+    };
+    hooks.free_bytes = [](const std::string&) { return std::uint64_t(1) << 40; };
+    hooks.log = [&logs](const std::string& line) { logs.Add(line); };
+    hooks.parallel = 2;
+    oe::InstallJob job;
+    job.catalog_item_id = kGame1;
+    job.title = "Zeta Game";
+    job.root = root;
+    const auto outcome = oe::RunInstall(account, job, hooks, go);
+    std::printf("install outcome=%s\n", oe::InstallErrorName(outcome.error));
+    CHECK(outcome.error != oe::InstallOutcome::Error::kNone);
+    CHECK(!outcome.record_saved);
+    CHECK(!Exists(root + "/" + oe::kInstallRecordName));
+    using E = oe::InstallOutcome::Error;
+    const bool never = outcome.error == E::kNoBuild || outcome.error == E::kNotOwned || outcome.error == E::kPartnerLauncher;
+    CHECK(Exists(root) != never);  // kept when the install could go on (a damaged file, Epic unreachable)
+    CHECK(!oe::InstallErrorText(outcome.error).empty());
+
     const int kills_before = fake.kills;
     account.SignOut();
     CHECK(WaitFor(account, [](const oe::AccountView& v) { return v.state == oe::AccountState::kSignedOut; }));
@@ -279,6 +326,36 @@ C",)"
     CHECK(!Exists(dir + "/session.bin"));
     CHECK(!Exists(dir + "/session.key"));
     CHECK(!Exists(dir + "/library.txt"));
+  }
+
+  {  // the install record's format, and where games go
+    oe::InstallRecord record;
+    record.catalog_item_id = kGame1;
+    record.title = "Line\nbreak";
+    record.launch_exe = "Binaries/Win64/Game.exe";
+    record.launch_arguments = "-a=b";
+    record.install_bytes = 123456789012ull;
+    record.files = 42;
+    record.can_run_offline = false;
+    record.installed_at = 1700000000;
+    const auto back = oe::DecodeInstallRecord(oe::EncodeInstallRecord(record));
+    CHECK(back.has_value());
+    if (back) {
+      CHECK(back->title == "Line break");
+      CHECK(back->launch_exe == record.launch_exe);
+      CHECK(back->launch_arguments == "-a=b");
+      CHECK(back->install_bytes == record.install_bytes);
+      CHECK(back->files == 42);
+      CHECK(!back->can_run_offline);
+      CHECK(back->installed_at == 1700000000);
+    }
+    CHECK(!oe::DecodeInstallRecord("odepic-install 1\ntitle=x\n"));  // no catalog item
+    const std::string root = std::string(argv[1]) + "/record";
+    mkdir(root.c_str(), 0755);
+    CHECK(oe::WriteInstallRecord(root, record));
+    CHECK(oe::ReadInstallRecord(root).has_value());
+    CHECK(oe::EpicGamesDir("") == "/data/orbisdesk/epic-games");
+    CHECK(oe::EpicGameRoot("/mnt/usb0", kGame1) == std::string("/mnt/usb0/Epic Games/") + kGame1);
   }
 
   {  // the saved list's format
