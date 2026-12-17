@@ -11,8 +11,11 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <cctype>
 #include <cstdio>
 #include <limits>
+#include <set>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -131,6 +134,11 @@ std::string SeedQuoted(const std::string& text) {
 // The scripts' registry values as a registry seed (docs/STEAM_REGISTRY_SEEDS.md). GOG's installer is a 32-bit program,
 // so a HKEY_LOCAL_MACHINE value goes to the 32-bit view (HKLM32) as Steam's do, and to the 64-bit one too, for a 64-bit
 // game. Empty when there is nothing to write.
+// A seed's first line when OrbisDesk wrote it (older ones too), and the note before the values it kept from the
+// previous seed (MergeRegistrySeed).
+constexpr char kSeedWrittenBy[] = "; Written by OrbisDesk";
+constexpr char kSeedKeptNote[] = "; Kept from the previous seed";
+
 std::string RegistrySeed(const std::vector<pg::RegistrySetting>& settings, std::size_t* values) {
   *values = 0;
   std::string seed;
@@ -153,8 +161,7 @@ std::string RegistrySeed(const std::vector<pg::RegistrySetting>& settings, std::
     ++*values;
   }
   if (seed.empty()) return {};
-  return "; Written by OrbisDesk from the game's GOG install scripts (setRegistry), as GOG Galaxy does at install.\n" +
-         seed;
+  return std::string(kSeedWrittenBy) + " from GOG metadata, title defaults, and install scripts.\n" + seed;
 }
 
 // GOG Galaxy's own key for an installed game, HKLM\Software\GOG.com\Games\<id>, with the value names Galaxy
@@ -199,10 +206,46 @@ std::vector<pg::RegistrySetting> GalaxyGameKey(const InstallRecord& record, cons
   return out;
 }
 
-// The seed's values: Galaxy's key, then the scripts'.
+// The Witcher: Enhanced Edition (GOG product 1207658924) has no setRegistry action in its install script, but its
+// launcher/game needs these install and language values. Seed them for this title so a clean GOG install gets the
+// same values as the manual registry import. Language 3 is the confirmed en-US setting; leave language values alone
+// for other GOG locales until their Witcher registry codes are known.
+std::vector<pg::RegistrySetting> WitcherRegistryKey(const InstallRecord& record, const std::string& windows_root) {
+  std::vector<pg::RegistrySetting> out;
+  if (record.product_id != 1207658924 || windows_root.empty()) return out;
+  std::string install_folder = windows_root;
+  if (install_folder.back() != '\\') install_folder += '\\';
+  const auto add = [&](bool machine, const char* key, const char* name, pg::RegistrySetting::Type type,
+                       const std::string& data) {
+    pg::RegistrySetting setting;
+    setting.machine = machine;
+    setting.key = key;
+    setting.name = name;
+    setting.type = type;
+    setting.data = data;
+    out.push_back(std::move(setting));
+  };
+  add(true, "Software\\CD Projekt Red\\The Witcher", "InstallFolder", pg::RegistrySetting::Type::kString,
+      install_folder);
+  add(true, "Software\\CD Projekt Red\\The Witcher", "IsDjinniInstalled", pg::RegistrySetting::Type::kDword,
+      "1");
+  add(true, "Software\\CD Projekt Red\\The Witcher", "RegionVersion", pg::RegistrySetting::Type::kString, "WE");
+  if (record.language == "en-US") {
+    add(true, "Software\\CD Projekt Red\\The Witcher", "Language", pg::RegistrySetting::Type::kString, "3");
+    add(false, "Software\\CD Projekt RED\\Witcher\\Settings", "TextLanguage",
+        pg::RegistrySetting::Type::kString, "3");
+    add(false, "Software\\CD Projekt RED\\Witcher\\Settings", "VoiceLanguage",
+        pg::RegistrySetting::Type::kString, "3");
+  }
+  return out;
+}
+
+// The seed's values: Galaxy's key, built-in title defaults, then the scripts'.
 std::vector<pg::RegistrySetting> SeedValues(const InstallRecord& record, const std::string& windows_root,
                                             const std::vector<pg::RegistrySetting>& scripts) {
   auto values = GalaxyGameKey(record, windows_root);
+  const auto witcher = WitcherRegistryKey(record, windows_root);
+  values.insert(values.end(), witcher.begin(), witcher.end());
   values.insert(values.end(), scripts.begin(), scripts.end());
   return values;
 }
@@ -217,6 +260,80 @@ std::string ReadSmallFile(const std::string& path) {
   while ((got = fread(buffer, 1, sizeof(buffer), file)) > 0 && text.size() < (1u << 20)) text.append(buffer, got);
   fclose(file);
   return text;
+}
+
+std::string SeedIdentity(std::string_view section, std::string_view name) {
+  std::string identity;
+  identity.reserve(section.size() + name.size() + 1);
+  for (const char c : section) identity += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  identity += '\n';
+  for (const char c : name) identity += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  return identity;
+}
+
+std::string TrimSeedLine(std::string_view line) {
+  while (!line.empty() && (line.front() == ' ' || line.front() == '\t')) line.remove_prefix(1);
+  while (!line.empty() && (line.back() == ' ' || line.back() == '\t' || line.back() == '\r')) line.remove_suffix(1);
+  return std::string(line);
+}
+
+// The refreshed seed: the generated values (GOG metadata, title defaults, install scripts), then the values of the
+// existing seed that OrbisDesk didn't generate and the generated ones don't name. Generated values win, so a refresh
+// at Play still corrects an older OrbisDesk's values and follows a new path or build.
+// Which existing values count as not generated: in a seed OrbisDesk wrote (its first line), only those under its
+// "Kept from the previous seed" note. The rest of it is OrbisDesk's own older output, and a value no longer generated
+// (another language's, one an update's script dropped) goes with it. A seed written by hand is kept whole. A value
+// the game or the user changed in the registry is kept anyway: steam-open writes back only the seed's values the
+// registry no longer has (RegistrySeedToApply).
+std::string MergeRegistrySeed(const std::string& existing, const std::string& generated) {
+  std::string candidates = existing;
+  if (existing.rfind(kSeedWrittenBy, 0) == 0) {
+    const std::size_t kept_at = existing.find(std::string("\n") + kSeedKeptNote);
+    candidates = kept_at == std::string::npos ? std::string() : existing.substr(kept_at + 1);
+  }
+  if (candidates.empty() || generated.empty()) return generated.empty() ? candidates : generated;
+
+  std::set<std::string> generated_names;
+  // calls each(section, name, line) for each value line of `text`
+  const auto walk = [](const std::string& text, const auto& each) {
+    std::string section;
+    std::size_t at = 0;
+    while (at < text.size()) {
+      const std::size_t end = text.find('\n', at);
+      const std::string line = TrimSeedLine(std::string_view(text).substr(
+          at, end == std::string::npos ? text.size() - at : end - at));
+      at = end == std::string::npos ? text.size() : end + 1;
+      if (line.empty() || line[0] == ';' || line[0] == '#') continue;
+      if (line.front() == '[' && line.back() == ']') {
+        section = line.substr(1, line.size() - 2);
+        continue;
+      }
+      const std::size_t equals = line.find('=');
+      if (section.empty() || equals == std::string::npos) continue;
+      each(section, TrimSeedLine(std::string_view(line).substr(0, equals)), line);
+    }
+  };
+  walk(generated, [&](const std::string& section, const std::string& name, const std::string&) {
+    generated_names.insert(SeedIdentity(section, name));
+  });
+  std::string kept, kept_section;
+  std::set<std::string> kept_names;
+  walk(candidates, [&](const std::string& section, const std::string& name, const std::string& line) {
+    const std::string identity = SeedIdentity(section, name);
+    if (generated_names.count(identity) || !kept_names.insert(identity).second) return;
+    if (kept.empty()) kept += std::string("\n") + kSeedKeptNote + ": values OrbisDesk does not generate.\n";
+    if (SeedIdentity(section, "") != SeedIdentity(kept_section, "") || kept_section.empty()) {
+      kept += "\n[" + section + "]\n";
+      kept_section = section;
+    }
+    kept += line + "\n";
+  });
+  std::string merged = generated;
+  if (!kept.empty()) {
+    if (merged.back() != '\n') merged += '\n';
+    merged += kept;
+  }
+  return merged;
 }
 
 // Each of `products`' goggame-<id>.script at the top of `root`, once with its copies (2. of the top of gog_install.h),
@@ -260,13 +377,15 @@ ScriptsRun RunScripts(const std::string& root, const std::vector<std::uint64_t>&
   return result;
 }
 
-// The scripts' registry values as <root>/registry.seed; no values: no seed (an update's old one goes, though what it
-// set in the prefix stays). False when it couldn't be written. `changed`: the seed's text is another now.
+// The GOG metadata and script values as <root>/registry.seed, with the existing seed's other values
+// (MergeRegistrySeed).
+// False when it couldn't be written. `changed`: the seed's text is different now.
 bool WriteSeed(const std::string& root, const std::vector<pg::RegistrySetting>& registry, std::size_t* values,
                bool* changed) {
-  const std::string seed = RegistrySeed(registry, values);
+  const std::string generated = RegistrySeed(registry, values);
   const std::string path = root + "/" + kSeedFile;
   const std::string before = ReadSmallFile(path);
+  const std::string seed = MergeRegistrySeed(before, generated);
   *changed = seed != before;
   if (!*changed) return true;
   if (seed.empty()) return unlink(path.c_str()) == 0 || errno == ENOENT;

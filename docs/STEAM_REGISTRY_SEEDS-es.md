@@ -23,6 +23,16 @@ programa de 32 bits), las de `HKEY_CURRENT_USER` a `HKCU`, y `%INSTALLDIR%` pasa
 Windows. Se escriben valores `string` y `dword`; un valor con otro token `%...%` queda afuera. El `Installed Path` de
 Skyrim Special Edition entra así. Esa semilla queda preparada (`pending`) como una puesta a mano.
 
+Una instalación de GOG escribe su propia semilla ([GOG](STEAM_GOG-es.md)): la clave de GOG Galaxy para el juego,
+`HKLM\Software\GOG.com\Games\<ID de producto>` (`path`, `gameID`, `productID`, `gameName`, `buildId`, `langCode` y,
+de la tarea de juego, `exe`, `exeFile`, `workingDir`, `launchCommand`, `launchParam`), luego valores predeterminados
+incorporados para un título que los necesita (The Witcher: Enhanced Edition) y luego los valores `setRegistry` de los
+scripts de instalación del juego, cuya raíz puede escribirse `HKEY_LOCAL_MACHINE`/`HKLM` o `HKEY_CURRENT_USER`/`HKCU`.
+Los valores de máquina van a `HKLM32` y a `HKLM`, los de usuario a `HKCU`; solo se escriben valores `string` y
+`dword`. La semilla queda preparada después de la instalación y de cada actualización. Cuando se escribe otra vez, se
+genera de nuevo y conserva solo los valores que OrbisDesk no genera (los que están bajo su nota "Kept from the previous
+seed", o una semilla entera escrita a mano), y Jugar la reconstruye para un juego instalado por un OrbisDesk anterior.
+
 ## Formato
 
 La semilla es texto UTF-8. Cada sección selecciona una rama y una clave del registro. Cada línea siguiente escribe un
@@ -56,7 +66,9 @@ importador solo crea claves y establece valores; no elimina datos ni ejecuta com
 - Una actualización conserva el estado existente. Nunca vuelve a aplicar una semilla que ya se aplicó.
 - Las instalaciones registradas antes de esta función se consideran `legacy` y no se modifican automáticamente.
 - En el primer inicio de un título preparado, `steam-open.exe` aplica los valores mediante la API de registro Win32 de
-  Wine, guarda las ramas afectadas y registra `applied <id>`. Los inicios siguientes usan el flujo normal.
+  Wine, guarda las ramas afectadas y registra `applied <id>`. Los inicios siguientes igual pasan la semilla aplicada a
+  `steam-open.exe`, que vuelve a escribir solo los valores que el registro ya no tiene
+  (`PWSTEAM registry_seed restored values=…`) y deja los que siguen ahí como los cambió el juego.
 - El id identifica el prefijo de Wine que recibió la semilla: un valor al azar que `steam-open.exe` guarda en
   `/data/wine-prefix/orbisdesk-registry-seed.id`. La carpeta de un juego queda en su disco cuando OrbisDesk se instala
   de nuevo borrando sus datos, pero su registro no; el prefijo nuevo tiene otro id (o ninguno todavía), así que la

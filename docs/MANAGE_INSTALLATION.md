@@ -16,10 +16,10 @@ While the loading screen shows its bar, a gear at the bottom right says `OPTIONS
 | --- | --- | --- |
 | REINSTALL DATA | `/data/orbisdesk`, `/data/wine-prefix`, `/data/wine-home` and `/data/wine`, except what is kept (below) | The title relaunches. Its installer finds no install record and installs the package's runtime, as on a first start. |
 | DELETE DATA - KEEP GAMES AND SAVES | The same | The title closes |
-| DELETE EVERYTHING | The four folders as they are, Steam games and saves included | The title closes |
+| DELETE EVERYTHING | The four folders as they are, Steam, Epic and GOG games and saves included | The title closes |
 | BACK | Nothing | The start goes on |
 
-Kept by the first two: the Steam games (`/data/orbisdesk/steam-games`), the Steam sign-in (`/data/orbisdesk/steam` and its `steam-*.txt` files), the user's `Documents`, `Saved Games` and `Desktop`, and the Steam shortcuts in the Start menu.
+Kept by the first two: the Steam games (`/data/orbisdesk/steam-games`), the Steam sign-in (`/data/orbisdesk/steam` and its `steam-*.txt` files), the Epic and GOG sign-ins (`/data/orbisdesk/epic`, `/data/orbisdesk/gog`) and their games on the internal drive (`/data/orbisdesk/epic-games`, `/data/orbisdesk/gog-games`), the user's `Documents`, `Saved Games` and `Desktop`, and the Steam, Epic Games and GOG shortcut folders in the Start menu. Games on a USB drive are never touched.
 
 Each deleting choice first shows a page with what it deletes and keeps, and `IT CANNOT BE UNDONE`. As on the Steam client's uninstall and sign-out pages, only X goes on and O goes back. While it deletes, the page counts the files. A file it cannot delete is counted on screen and logged as `PWMANAGE unlink_failed` (the first 32).
 

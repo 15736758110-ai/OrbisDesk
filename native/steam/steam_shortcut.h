@@ -104,6 +104,16 @@ struct ShortcutRemoval {
 };
 ShortcutRemoval RemoveGameShortcuts(std::uint32_t app, const std::string& name);
 
+// An Epic or GOG game's shortcuts (2026-12-17): C:\orbis\steam-open.exe --store <app> (StoreArguments), which hands
+// the start to the title's Steam client, so the game starts as its page's PLAY starts it (Epic's sign-in, GOG's
+// registry seed and redistributables, the program chosen with EXECUTABLE). One on the Desktop and one in
+// Start » Programs » `folder` ("Epic Games", "GOG"). `icon`: the game's program (Windows path), for the icon; may be "".
+std::string StoreArguments(std::uint32_t app);
+ShortcutResult WriteStoreShortcuts(std::uint32_t app, const std::string& name, const std::string& folder,
+                                   const std::string& icon);
+// Removes them (an uninstall): a .lnk of that name that isn't steam-open --store <app> is the user's own and stays.
+ShortcutRemoval RemoveStoreShortcuts(std::uint32_t app, const std::string& name, const std::string& folder);
+
 // The .lnk bytes, for a test.
 std::string ShortcutBytes(const std::string& target, const std::string& description, const std::string& arguments,
                           const std::string& working_dir, const std::string& icon = "");

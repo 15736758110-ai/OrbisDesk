@@ -619,6 +619,11 @@ void EpicDelete(Shell& shell, const Game& game, const std::string& root, bool in
                          : "What was downloaded so far is deleted. Installing the game later starts from the beginning.",
                installed ? "UNINSTALL" : "DELETE", "KEEP IT", true, 1))
     return;
+  if (installed) {  // its shortcuts and PS4 tile go with it, as a Steam game's do
+    const auto links = orbisdesk::RemoveStoreShortcuts(game.app, game.name, "Epic Games");
+    note("PWEPIC uninstall shortcuts desktop=%s start=%s", links.desktop.c_str(), links.start.c_str());
+    if (HomeTileMade(game.app)) HomeTileRemove(game, false);
+  }
   Splash(installed ? "EPIC GAMES: UNINSTALLING" : "EPIC GAMES: DELETING THE DOWNLOAD");
   const auto removed = orbisdesk::RemoveGameFolder(root, note, nullptr);
   note("PWEPIC uninstall installed=%d ok=%d files=%llu failures=%llu", installed, removed.ok,
@@ -784,6 +789,30 @@ bool EpicPlay(Shell& shell, const Game& game) {
   return outcome.ended;
 }
 
+// An installed game's Desktop and Start shortcuts (2026-12-17): steam-open --store <app>
+// (orbisdesk::WriteStoreShortcuts), which the title's client starts as PLAY does, with PLAY's program as their icon.
+orbisdesk::ShortcutResult EpicShortcuts(std::uint32_t app, const std::string& name, const std::string& root) {
+  const auto record = root.empty() ? std::nullopt : oe::ReadInstallRecord(root);
+  std::string icon;
+  if (record) {
+    const EpicProgram program = EpicLaunchProgram(root, *record);
+    if (!program.exe.empty()) icon = orbisdesk::StorageWindowsPath(root, program.exe);
+  }
+  return orbisdesk::WriteStoreShortcuts(app, name, "Epic Games", icon);
+}
+
+// Create shortcuts in Settings: skipped "not installed" when the game is on no connected drive
+orbisdesk::ShortcutResult EpicShortcutsFor(Shell& shell, const Game& game) {
+  const std::string root = EpicFindRoot(shell, game, true, nullptr);
+  if (root.empty()) {
+    orbisdesk::ShortcutResult none;
+    none.prefix = true;
+    none.skipped = "not installed";
+    return none;
+  }
+  return EpicShortcuts(game.app, game.name, root);
+}
+
 // ---- an Epic game's details for its page ----
 // What an install downloads and takes, the build, the program it starts and whether it needs Epic online, asked of
 // Epic on a thread the first time a page opens (oe::FetchGameDetails) and kept for the title's life. An answer that
@@ -930,7 +959,6 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
     view.status = download->cancel.load() ? "STOPPING..."
                   : (download->epic_update ? "UPDATING \xc2\xb7 " : "DOWNLOADING \xc2\xb7 ") + Percent(permille);
     add(download->epic_update ? "STOP UPDATE" : "STOP DOWNLOAD", download->cancel.load());
-    add("BACK");
     if (download->epic_update) {
       view.facts = {{"UPDATE TO", sized ? details.build_version : checking},
                     {"LOCATION", orbisdesk::StorageWindowsPath(download->root, "")}};
@@ -971,8 +999,11 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
       if (newer) add("UPDATE", other_download);
     }
     if (record && pending != oe::UpdateStep::kApplying) add("EXECUTABLE");
-    add("UNINSTALL");
-    add("BACK");
+    // as a Steam game's page (2026-12-17): its PS4 tile here, UNINSTALL under OPTIONS, Circle goes back
+    if (HomeTilesAvailable()) {
+      const bool tile = HomeTileMade(game.app);
+      add(tile ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", !tile && !record);
+    }
     view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
     view.facts.push_back({"SIZE", Size(record && record->install_bytes ? record->install_bytes : info.bytes)});
     view.facts.push_back({"LOCATION", orbisdesk::StorageWindowsPath(root, "")});
@@ -1034,7 +1065,6 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
     add("INSTALL", blocked || other_download);
     if (other_download && !blocked) add("ADD TO QUEUE");
   }
-  add("BACK");
   orbisdesk::GameStorage target;
   std::string to = "Asks every time  \xc2\xb7  SETTINGS CHANGES IT";
   bool short_of_space = false;
@@ -1184,21 +1214,29 @@ void EpicGameScreen(Shell& shell, const Game& game) {
     if (actions != shown || focus >= static_cast<int>(actions.size())) focus = 0;
     shown = actions;
     view.focus = focus;
-    view.hints = {{bp::kCross, "", actions[static_cast<std::size_t>(focus)]}, {bp::kNoButton, bp::kLeftRight, "ACTIONS"},
-                  {bp::kCircle, "", "BACK"}};
+    view.hints = {{bp::kCross, "", actions.empty() ? "" : actions[static_cast<std::size_t>(focus)]},
+                  {bp::kNoButton, bp::kLeftRight, "ACTIONS"}};
+    if (view.state == bp::kInstalled) view.hints.push_back({bp::kNoButton, "OPTIONS", "UNINSTALL"});
+    view.hints.push_back({bp::kCircle, "", "BACK"});
     Present([&](bp::Painter& p) { bp::DrawGame(p, view); });
     const int count = static_cast<int>(actions.size());
-    const unsigned keys = STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT;
+    const unsigned keys = STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_OPTIONS;
     // drawn again every second while it downloads (its progress bar) or Epic is asked (an answer pokes it sooner)
     const bool moving = view.state == bp::kDownloading || EpicDetailsAsking(game);
     const unsigned button = moving ? steam_ui_wait_for(keys, 1000) : steam_ui_wait(keys);
+    if (button == STEAM_UI_CIRCLE) return;
+    if (button == STEAM_UI_OPTIONS) {  // UNINSTALL, as on a Steam game's page
+      if (view.state != bp::kInstalled) continue;
+      const std::string root = EpicFindRoot(shell, game, true, nullptr);
+      if (!root.empty()) EpicDelete(shell, game, root, true);
+      continue;
+    }
+    if (!count) continue;
     if (button == STEAM_UI_LEFT) focus = (focus + count - 1) % count;
     else if (button == STEAM_UI_RIGHT) focus = (focus + 1) % count;
-    else if (button == STEAM_UI_CIRCLE) return;
     else if (button == STEAM_UI_CROSS) {
       if (view.disabled[static_cast<std::size_t>(focus)]) continue;
       const std::string& action = actions[static_cast<std::size_t>(focus)];
-      if (action == "BACK") return;
       if (action == "PLAY") {
         EpicPlay(shell, game);
       } else if (action == "INSTALL") {
@@ -1234,6 +1272,18 @@ void EpicGameScreen(Shell& shell, const Game& game) {
         const std::string root = EpicFindRoot(shell, game, true, &storage);
         const auto record = root.empty() ? std::nullopt : oe::ReadInstallRecord(root);
         if (record) EpicExecutableScreen(shell, game, root, *record);
+      } else if (action == "ADD TO PS4 HOME" || action == "REMOVE PS4 TILE") {
+        // the tile starts steam-open --store <app>, as the game's shortcuts do: the game starts as PLAY starts it
+        if (HomeTileMade(game.app)) {
+          HomeTileRemove(game, true);
+        } else {
+          orbisdesk::LaunchEntry entry;
+          entry.ok = true;
+          entry.image = orbisdesk::kLauncherImage;
+          entry.arguments = orbisdesk::StoreArguments(game.app);
+          entry.directory = orbisdesk::kLauncherFolder;
+          HomeTileAdd(shell, game, entry, {});
+        }
       } else if (action == "UNINSTALL") {
         orbisdesk::GameStorage storage;
         const std::string root = EpicFindRoot(shell, game, true, &storage);
@@ -1264,5 +1314,13 @@ void EpicGameInfo(Shell&, const Game&, GameInfo*) {}
 void EpicResume(Shell&, const Game&) {}
 bool EpicRunQueued(Shell&, const Game&, const std::string&) { return false; }
 bool EpicQueueWaiting(std::uint32_t) { return false; }
+bool EpicPlay(Shell&, const Game&) { return false; }
+orbisdesk::ShortcutResult EpicShortcuts(std::uint32_t, const std::string&, const std::string&) { return {}; }
+orbisdesk::ShortcutResult EpicShortcutsFor(Shell&, const Game&) {
+  orbisdesk::ShortcutResult none;
+  none.prefix = true;
+  none.skipped = "not installed";
+  return none;
+}
 
 #endif

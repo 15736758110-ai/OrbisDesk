@@ -326,6 +326,23 @@ void Gen2Installs() {
     const auto saved = og::ReadInstallRecord(root.string());
     CHECK(saved && saved->registry_values == kSeedValues);
     CHECK(!og::RefreshRegistrySeed(root.string(), "D:\\GOG Games\\1900000001", &old));  // nothing to change now
+    // a value OrbisDesk generated before and no longer does (another language's) goes; one kept from a hand-written
+    // seed stays, once
+    {
+      std::ofstream(root / "registry.seed", std::ios::binary | std::ios::app)
+          << "\n[HKCU\\Software\\Synthetic\\Old]\n\"Language\"=string:\"3\"\n"
+          << "\n; Kept from the previous seed: values OrbisDesk does not generate.\n"
+          << "\n[HKCU\\Software\\Synthetic\\Hand]\n\"Mine\"=string:\"yes\"\n";
+    }
+    CHECK(og::RefreshRegistrySeed(root.string(), "D:\\GOG Games\\1900000001", &old));
+    {
+      const std::string merged = Text(root / "registry.seed");
+      CHECK(merged.find("Synthetic\\Old") == std::string::npos);
+      CHECK(merged.find("\"Mine\"=string:\"yes\"") != std::string::npos);
+      CHECK(merged.find("\"Mine\"") == merged.rfind("\"Mine\""));
+      CHECK(merged.rfind(seed, 0) == 0);
+    }
+    CHECK(!og::RefreshRegistrySeed(root.string(), "D:\\GOG Games\\1900000001", &old));  // stable
     CHECK(!og::RefreshRegistrySeed(root.string(), "", &old));
   }
 

@@ -77,6 +77,11 @@ void StartDownload(Context& context, const playden::StoredSession& session, cons
 
 void StartValveClientDownload(Context& context);
 
+// An Epic or GOG game just installed at `root`: its Desktop and Start shortcuts (EpicShortcuts, GogShortcuts; their
+// files are included further down)
+orbisdesk::ShortcutResult EpicShortcuts(std::uint32_t app, const std::string& name, const std::string& root);
+orbisdesk::ShortcutResult GogShortcuts(std::uint32_t app, const std::string& name, const std::string& root);
+
 // An ended download: counted, listed under Downloads, and (`show`) its result page until O. A Steam client download
 // queued behind it (steam_client_queued) starts then, unless `start_queued` is false (the client is closing).
 bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
@@ -97,6 +102,13 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
     // not a failed or paused install: the game is still installed and its page offers to go on
   } else if (result.canceled) ++installs->paused;
   else ++installs->failed;
+  // a store game's install makes its shortcuts, as a Steam game's does (an update keeps the ones it has)
+  if (result.ok && !epic_update && (download->epic || download->gog)) {
+    const auto links = download->epic ? EpicShortcuts(download->app, download->name, download->root)
+                                      : GogShortcuts(download->app, download->name, download->root);
+    note("PWSTEAM store_shortcuts app=%u store=%s desktop=%d start=%d skipped=%s", download->app,
+         download->epic ? "epic" : "gog", !links.desktop.empty(), !links.start.empty(), links.skipped.c_str());
+  }
   FinishedDownload finished;
   finished.app = download->app;
   finished.name = download->name;
@@ -226,6 +238,12 @@ std::string GogSettingValue();
 void GogSettingText(bp::SettingsView* view);
 void GogGameInfo(Shell& shell, const Game& game, GameInfo* info);
 void GogResume(Shell& shell, const Game& game);
+// PLAY on an Epic or GOG game's page, also for its shortcut or tile (ServeOnlineRequest); true when the game ended
+bool EpicPlay(Shell& shell, const Game& game);
+bool GogPlay(Shell& shell, const Game& game);
+// Create shortcuts: an installed store game's (prefix false: no OrbisDesk prefix; skipped "not installed": none here)
+orbisdesk::ShortcutResult EpicShortcutsFor(Shell& shell, const Game& game);
+orbisdesk::ShortcutResult GogShortcutsFor(Shell& shell, const Game& game);
 
 GameStore StoreOf(const Game& game) {
   return game.epic ? kStoreEpic : game.gog ? kStoreGog : game.non_steam ? kStoreLocal : kStoreSteam;
@@ -1487,14 +1505,28 @@ void RefreshAllLaunchPlans(const Library& library) {
 // too), instead of a Verify per game. A link of the same name is replaced; nothing else of the game is touched.
 void CreateAllShortcuts(Shell& shell) {
   if (!Confirm("CREATE SHORTCUTS", "Create shortcuts",
-               "Every installed Steam game gets its shortcut on the Desktop and in Start \xc2\xbb Programs \xc2\xbb Steam "
-               "again. A shortcut with the same name is replaced; the games' files are not changed.",
+               "Every installed Steam, Epic and GOG game gets its shortcut on the Desktop and in Start \xc2\xbb Programs "
+               "\xc2\xbb Steam, Epic Games or GOG again. A shortcut with the same name is replaced; the games' files are not "
+               "changed.",
                "CREATE", "CANCEL", false, 0))
     return;
   Splash("CREATING SHORTCUTS");
   int games = 0, made = 0, launchers = 0, none = 0, failed = 0;
   bool prefix = true;
   for (const auto& game : shell.library.games) {
+    if (game.epic || game.gog) {  // steam-open --store <app>: started as the game's PLAY starts it
+      const auto links = game.epic ? EpicShortcutsFor(shell, game) : GogShortcutsFor(shell, game);
+      if (links.skipped == "not installed") continue;
+      ++games;
+      if (!links.prefix) {
+        prefix = false;
+        break;
+      }
+      if (!links.desktop.empty() || !links.start.empty()) ++made;
+      else if (links.failed) ++failed;
+      else ++none;
+      continue;
+    }
     if (game.non_steam) continue;
     const std::string root = GameRoot(game.app);
     orbisdesk::InstalledRecord record;
@@ -1524,7 +1556,7 @@ void CreateAllShortcuts(Shell& shell) {
        failed, prefix);
   std::string page = "CREATE SHORTCUTS\n";
   if (!prefix) page += "ORBISDESK IS NOT INSTALLED ON THIS CONSOLE: NO SHORTCUT WAS MADE.";
-  else if (!games) page += "NO STEAM GAME IS INSTALLED ON THIS CONSOLE OR ITS CONNECTED DRIVES.";
+  else if (!games) page += "NO STEAM, EPIC OR GOG GAME IS INSTALLED ON THIS CONSOLE OR ITS CONNECTED DRIVES.";
   else {
     page += std::to_string(made) + " OF " + std::to_string(games) + " INSTALLED GAMES HAVE THEIR SHORTCUTS AGAIN.";
     if (none) page += "\n" WARN_LINE + std::to_string(none) + " HAVE NO WINDOWS EXECUTABLE A SHORTCUT CAN START.";
@@ -1929,6 +1961,25 @@ bool ServeOnlineRequest(Shell& shell) {
     OnlineReply(request.token, "failed");
     return close_after && !DownloadRunning();
   };
+  // an Epic or GOG game's shortcut or tile (steam-open --store): started as its page's PLAY starts it, the reply
+  // from WaitForGame's end
+  for (const auto& listed : shell.library.games) {
+    if (listed.app != request.app || !(listed.epic || listed.gog)) continue;
+    const Game store_game = listed;  // Play may refresh the library
+    if (shell.running_app)
+      return fail(store_game.name + "\nANOTHER GAME STARTED FROM STEAM IS STILL RUNNING. CLOSE IT FIRST.");
+    note("PWSTEAM store request app=%u store=%s opened_client=%d", request.app, store_game.epic ? "epic" : "gog", opened);
+    shell.online_token = request.token;
+    shell.online_opened = opened;
+    const bool ended = store_game.epic ? EpicPlay(shell, store_game) : GogPlay(shell, store_game);
+    if (shell.online_token) {  // it never started (or was canceled): the tile's steam-open must not wait on
+      shell.online_token = 0;
+      OnlineReply(request.token, "failed");
+    }
+    return ended && close_after && !DownloadRunning();
+  }
+  if (request.app >= 0x20000000u)  // OrbisDesk's own Epic or GOG id, not in the library (signed out, or not listed yet)
+    return fail("THIS EPIC GAMES OR GOG GAME IS NOT IN THE LIBRARY. SIGN IN TO ITS STORE IN BIG PICTURE, THEN TRY AGAIN.");
   const Game* game = nullptr;
   for (const auto& g : shell.library.games)
     if (!g.non_steam && g.app == request.app) game = &g;
@@ -2296,7 +2347,9 @@ orbisdesk::CoverFetch ArtFetch(Shell& shell) {
 // The tile's 512x512 icon0.png: false (and png empty) when no art was found
 bool HomeTileIcon(Shell& shell, const Game& game, std::vector<std::uint8_t>* png, std::string* source) {
   const std::atomic<bool> cancel{false};
-  const bool icon = orbisdesk::Covers::TileIcon(game.app, kArtDir, game.non_steam ? orbisdesk::CoverFetch() : ArtFetch(shell),
+  // an Epic or GOG game's app id is OrbisDesk's own, not a Steam one: only its saved cover, never Steam's art
+  const bool store = game.non_steam || game.epic || game.gog;
+  const bool icon = orbisdesk::Covers::TileIcon(game.app, kArtDir, store ? orbisdesk::CoverFetch() : ArtFetch(shell),
                                                 cancel, png, source);
   if (!icon) png->clear();
   return icon;
@@ -3416,9 +3469,9 @@ void DrawTab(Shell& shell) {
                         "The list stays on this console; nothing is sent to Steam.";
           break;
         case 6:
-          view.lead = "Make the Desktop and Start menu shortcuts of every installed Steam game again.";
+          view.lead = "Make the Desktop and Start menu shortcuts of every installed Steam, Epic and GOG game again.";
           view.detail = "For OrbisDesk installed again over kept games: one step for all of them, instead of Verify on "
-                        "each. SteamStub games' shortcuts start them as Play does.";
+                        "each. SteamStub, Epic and GOG games' shortcuts start them as Play does.";
           break;
         case 7:
           view.lead = "Valve's Steam client stays signed in between Online games, so the next one starts at once.";

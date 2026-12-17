@@ -26,6 +26,7 @@ A game added to Big Picture that is not from Steam has the same action on its pa
 - **Name and picture.** The name is the one the game has in Big Picture. The picture is the cover the user gave it there (its kept cover, scaled up); without one, the tile has OrbisDesk's icon. Steam's store is never asked for a non-Steam game.
 - **REMOVE FROM LIBRARY** (OPTIONS on the game page) removes the game's tile too, after saying so in its confirmation. Otherwise the tile would outlive the only page that can remove it. The tile goes first; if the installer refuses, the game stays in the library and the message says why.
 - **EDIT.** Choosing another program is refused while the game has a tile: its ID would change, and the tile would lose its page. Other edits are saved, and the message says the tile keeps what it was made with.
+- **Epic and GOG games** (2026-12-17) get a tile from their page too. It starts `C:\orbis\steam-open.exe --store <id> --wait`, which hands the start to Big Picture, so the game starts as its PLAY does (Epic's sign-in, GOG's registry seed). Its ID is OrbisDesk's own store ID: an Epic one has the top bit, so its record says `kind=nonsteam`; a GOG one doesn't. Either way the record's `--store` command is run as it is, with no launch plan (`hl_is_store`).
 
 ## How
 

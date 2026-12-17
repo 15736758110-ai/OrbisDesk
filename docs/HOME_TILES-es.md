@@ -26,6 +26,7 @@ Un juego agregado a Big Picture que no es de Steam tiene la misma acción en su 
 - **Nombre e imagen.** El nombre es el que el juego tiene en Big Picture. La imagen es la portada que el usuario le puso ahí (su portada guardada, agrandada); sin portada, el ícono lleva el de OrbisDesk. Nunca se le pregunta a la tienda de Steam por un juego no Steam.
 - **REMOVE FROM LIBRARY** (OPTIONS en la página del juego) también quita el ícono del juego, y lo dice en la confirmación. Si no, el ícono sobreviviría a la única página que puede quitarlo. Primero se quita el ícono; si el instalador se niega, el juego sigue en la biblioteca y el mensaje dice por qué.
 - **EDIT.** Elegir otro programa se rechaza mientras el juego tiene ícono: su ID cambiaría y el ícono se quedaría sin página. Las demás ediciones se guardan, y el mensaje avisa que el ícono conserva lo que tenía al crearse.
+- **Juegos de Epic y GOG** (2026-12-17): también tienen ícono desde su página. Arranca `C:\orbis\steam-open.exe --store <id> --wait`, que le pasa el arranque a Big Picture, así el juego arranca como con su PLAY (el inicio de sesión de Epic, la semilla de registro de GOG). Su ID es el ID de tienda propio de OrbisDesk: uno de Epic tiene el bit alto, así que su registro dice `kind=nonsteam`; uno de GOG no. En los dos casos se ejecuta tal cual el comando `--store` del registro, sin plan de lanzamiento (`hl_is_store`).
 
 ## Cómo
 

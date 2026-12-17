@@ -11,9 +11,9 @@
  * only X goes on, O goes back. Choices:
  * - REINSTALL DATA: deletes what DELETE DATA deletes, then relaunches the title, whose installer puts the
  *   package's runtime back (native/hw_install.h finds no install record).
- * - DELETE DATA - KEEP GAMES AND SAVES: the four folders the runtime and the title write, except the Steam games
- *   and the Steam sign-in, the user's Documents, Saved Games and Desktop, and the Steam shortcuts. Then the
- *   title closes.
+ * - DELETE DATA - KEEP GAMES AND SAVES: the four folders the runtime and the title write, except the Steam, Epic
+ *   and GOG games and sign-ins, the user's Documents, Saved Games and Desktop, and the Steam, Epic and GOG Start
+ *   menu shortcuts (2026-12-17: Epic and GOG added). Then the title closes.
  * - DELETE EVERYTHING: the four folders as they are. Then the title closes.
  * - BACK: the start goes on.
  * Included by native/wine_hardware.c after the loading screen (draw_logo, centred_text, pixels, screen_lock),
@@ -28,9 +28,13 @@ static const char *const hw_manage_roots[]={"/data/orbisdesk","/data/wine-prefix
 static const char *const hw_manage_keep[]={
     "/data/orbisdesk/steam-games","/data/orbisdesk/steam","/data/orbisdesk/steam-client.txt",
     "/data/orbisdesk/steam-client.prev.txt","/data/orbisdesk/steam-library.txt",
+    /* Epic's and GOG's sign-in (encrypted) and the games on the internal drive (a USB drive's are never touched) */
+    "/data/orbisdesk/epic","/data/orbisdesk/epic-games","/data/orbisdesk/gog","/data/orbisdesk/gog-games",
     "/data/wine-prefix/drive_c/users/orbis/Documents","/data/wine-prefix/drive_c/users/orbis/Saved Games",
     "/data/wine-prefix/drive_c/users/orbis/Desktop",
-    "/data/wine-prefix/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Steam"};
+    "/data/wine-prefix/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Steam",
+    "/data/wine-prefix/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/Epic Games",
+    "/data/wine-prefix/drive_c/ProgramData/Microsoft/Windows/Start Menu/Programs/GOG"};
 
 /* ---- drawing (screen_lock held) ---- */
 static void hw_manage_fill(int x,int y,int w,int h,uint32_t color)
@@ -112,11 +116,13 @@ static const char *const hw_manage_items[HW_MANAGE_CHOICES]={
 /* the lettering of hw_text.h has letters, digits and : - . / %: no commas */
 static const char *const hw_manage_about[HW_MANAGE_CHOICES]={
     "DELETES WINE - ITS SETTINGS AND THE LOGS. THEN ORBISDESK STARTS AGAIN AND INSTALLS THEM FROM THE PACKAGE "
-    "AS ON ITS FIRST START. THE STEAM GAMES AND SIGN-IN - DOCUMENTS - SAVED GAMES AND THE DESKTOP STAY.",
-    "DELETES WINE - ITS SETTINGS AND THE LOGS. THEN ORBISDESK CLOSES. THE STEAM GAMES AND SIGN-IN - "
-    "DOCUMENTS - SAVED GAMES AND THE DESKTOP STAY. USE IT BEFORE UNINSTALLING TO KEEP THEM.",
+    "AS ON ITS FIRST START. THE STEAM - EPIC AND GOG GAMES AND SIGN-INS - DOCUMENTS - SAVED GAMES AND THE "
+    "DESKTOP STAY.",
+    "DELETES WINE - ITS SETTINGS AND THE LOGS. THEN ORBISDESK CLOSES. THE STEAM - EPIC AND GOG GAMES AND "
+    "SIGN-INS - DOCUMENTS - SAVED GAMES AND THE DESKTOP STAY. USE IT BEFORE UNINSTALLING TO KEEP THEM.",
     "DELETES ALL THE DATA OF ORBISDESK. THEN ORBISDESK CLOSES. THAT IS WINE - ITS SETTINGS - THE LOGS - THE "
-    "STEAM GAMES AND SIGN-IN - DOCUMENTS AND SAVES. USE IT BEFORE UNINSTALLING TO LEAVE NOTHING BEHIND.",
+    "STEAM - EPIC AND GOG GAMES AND SIGN-INS - DOCUMENTS AND SAVES. USE IT BEFORE UNINSTALLING TO LEAVE NOTHING "
+    "BEHIND.",
     "CLOSES THIS MENU. ORBISDESK STARTS."};
 static void hw_manage_draw_menu(int selected)
 {
@@ -139,7 +145,8 @@ static void hw_manage_draw_confirm(int choice)
         hw_text(pixels,WIDTH,HEIGHT,92,y,hw_manage_roots[i],0xffb0b0b0,2);
     if(choice!=HW_MANAGE_DELETE_ALL){
         y+=8;hw_text(pixels,WIDTH,HEIGHT,64,y,"KEPT:",0xff5be36a,2);y+=26;
-        static const char *const kept[]={"STEAM GAMES AND SIGN-IN","DOCUMENTS - SAVED GAMES - DESKTOP","STEAM SHORTCUTS"};
+        static const char *const kept[]={"STEAM - EPIC AND GOG GAMES AND SIGN-INS","DOCUMENTS - SAVED GAMES - DESKTOP",
+                                         "STEAM - EPIC AND GOG SHORTCUTS"};
         for(unsigned i=0;i<sizeof(kept)/sizeof(kept[0]);i++,y+=22)hw_text(pixels,WIDTH,HEIGHT,92,y,kept[i],0xffb0b0b0,2);
     }
     y+=10;hw_text(pixels,WIDTH,HEIGHT,64,y,"IT CANNOT BE UNDONE.",0xffff6a6a,2);

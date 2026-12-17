@@ -399,6 +399,16 @@ static inline int hl_plan_text( const struct hl_tile *t, char *out, size_t size 
     return n >= 0 && (size_t)n < size ? HL_OK : HL_BAD_FORMAT;
 }
 
+/* An Epic or GOG game's tile (2026-12-17): C:\orbis\steam-open.exe --store <id>, which hands the start to the
+ * title's Steam client (native/steam/steam_shortcut.h WriteStoreShortcuts). Its ID is OrbisDesk's own (an Epic one
+ * has the top bit, so its kind is nonsteam; a GOG one is under it), but it never has a launch plan: next.txt is the
+ * record's command, with --wait, whatever the kind. */
+static inline int hl_is_store( const struct hl_tile *t )
+{
+    size_t length = strlen( t->exe );
+    return length >= 14 && !strcasecmp( t->exe + length - 14, "steam-open.exe" ) && !strncmp( t->args, "--store ", 8 );
+}
+
 /* the contents of next.txt (the EXE, then one argument per line) and next-context.txt (dir=, when there is one),
  * as pw_hw_switch_program writes them; HL_OK or why not */
 static inline int hl_next_files( const struct hl_tile *t, char *next, size_t next_size, char *context, size_t context_size )
@@ -407,7 +417,7 @@ static inline int hl_next_files( const struct hl_tile *t, char *next, size_t nex
     int count = hl_split_args( t->args, args ), n;
     size_t used, length = strlen( t->exe );
     if (count < 0) return HL_TOO_MANY;
-    if (t->kind == HL_KIND_NON_STEAM)
+    if (t->kind == HL_KIND_NON_STEAM && !hl_is_store( t ))
     {
         n = snprintf( next, next_size, HL_LAUNCHER "\n--play\n%lu\n--wait\n", t->appid );
         if (n < 0 || (size_t)n >= next_size) return HL_BAD_FORMAT;
@@ -417,7 +427,7 @@ static inline int hl_next_files( const struct hl_tile *t, char *next, size_t nex
     /* steam-open --play is the title's main program here, and the title ends with it: --wait keeps it until the
      * game it starts has gone (native/steam/orbis_steam_open.c) */
     if (length >= 14 && !strcasecmp( t->exe + length - 14, "steam-open.exe" ) && count >= 1 &&
-        !strcmp( args[0], "--play" ))
+        (!strcmp( args[0], "--play" ) || !strcmp( args[0], "--store" )))
     {
         int has = 0;
         for (int i = 1; i < count; i++) has |= !strcmp( args[i], "--wait" );

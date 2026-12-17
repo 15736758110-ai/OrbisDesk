@@ -27,7 +27,7 @@ Settings muestra siete filas alrededor de la seleccionada, con una barra de desp
 - **Dónde:** `/data/orbisdesk/epic-games/<ID del ítem de catálogo>` en la unidad interna, `<unidad>/Epic Games/<id>` en un USB, al lado de las carpetas de Steam, nunca adentro. `.orbisdesk-epic` en esa carpeta guarda la build instalada y cómo arrancarla (programa, carpeta, argumentos, prerrequisito).
 - **Un idioma:** si las etiquetas de instalación de la build nombran idiomas, solo se instala el idioma elegido en Settings › Steam language.
 - **Instalaciones detenidas:** STOP en la página (o Cuadrado en Downloads) pausa. Una instalación detenida puede seguir, bajando solo lo que falta, o borrarse. Una carpeta con archivos pero sin registro es una instalación detenida: aparece en Downloads › Paused y como GO ON en su página. Una instalación que nunca podrá seguir (sin build de Windows, no comprado, un launcher de terceros) y no escribió ningún archivo del juego borra su carpeta, así el juego figura como no instalado.
-- **Los juegos instalados** aparecen en Installed y en la vista de su unidad, con la letra de unidad. UNINSTALL pregunta antes y borra la carpeta del juego.
+- **Los juegos instalados** aparecen en Installed y en la vista de su unidad, con la letra de unidad. UNINSTALL (OPTIONS en la página) pregunta antes y borra la carpeta del juego, sus accesos directos y su ícono de PS4.
 - Cada archivo se verifica (SHA-1 y tamaño) después de escribirse, y uno dañado se vuelve a bajar. Las escrituras cubren bloques enteros de 64 KiB: la unidad de la PS4 pierde la parte de una escritura que empieza dentro de un bloque (`native/epic/playden/SOURCE.md`).
 - En la consola, `stat`/`fstat`/`lstat` en los archivos de Epic de Playden pasan por `sceKernelStat`/`sceKernelFstat` (`native/epic/shim/ps4_stat.h`): el `struct stat` del SDK no es el del kernel.
 
@@ -50,6 +50,13 @@ Settings muestra siete filas alrededor de la seleccionada, con una barra de desp
 - **Instalado:** tamaño, ubicación, programa, versión y necesidades de Epic online salen del registro de instalación. Si la build actual de Epic es otra, VERSION agrega `EPIC HAS <build>`.
 - **EXECUTABLE** elige el programa que arranca PLAY, como en la página de un juego de Steam o local. El programa y la carpeta tienen que estar dentro de la carpeta del juego. SAVE guarda la elección (`.orbisdesk-launch-exe.txt` en la carpeta del juego), USE EPIC'S vuelve al programa y los argumentos del manifiesto, CANCEL lo deja como estaba. El programa elegido igual recibe los argumentos de inicio de sesión.
 - El idioma sale de Settings › Steam language; la página no tiene una elección propia.
+- **Los controles de la página** siguen a los de la página de un juego de Steam: Izquierda y Derecha eligen una acción, Cruz la ejecuta, Círculo vuelve (no hay botón BACK) y OPTIONS desinstala un juego instalado después de preguntar.
+
+## Accesos directos e íconos de PS4
+
+- **Accesos directos:** una instalación escribe el acceso directo del juego en el Escritorio y en Inicio » Programs » Epic Games, como una instalación de Steam. Settings › Create shortcuts los vuelve a escribir para todos los juegos de Epic instalados, junto con los de Steam. UNINSTALL los borra; un acceso directo con el mismo nombre que hizo el usuario no se toca. Una actualización los conserva.
+- **Qué arrancan:** `C:\orbis\steam-open.exe --store <app>`, con el programa del juego como ícono. steam-open le pasa el arranque al cliente de Steam del título, como el acceso directo de un juego de Valve Steam (Online): Big Picture se abre (o vuelve) y arranca el juego como PLAY, con los argumentos de inicio de sesión de Epic y el token de propiedad de ese arranque. El programa elegido con EXECUTABLE se respeta sin rehacer el acceso directo. Si la tienda no tiene sesión iniciada, y por eso el juego no está en la biblioteca, Big Picture lo avisa.
+- **Ícono de PS4:** ADD TO PS4 HOME en la página de un juego instalado agrega un ícono en Home que arranca el mismo `steam-open.exe --store <app> --wait`; REMOVE PS4 TILE lo quita, y UNINSTALL también. La imagen del ícono es la portada guardada del juego, nunca el arte de Steam (ver [Íconos de juegos en la pantalla de inicio de PS4](HOME_TILES-es.md)).
 
 ## Actualizaciones y DLC
 

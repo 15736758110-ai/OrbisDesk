@@ -32,6 +32,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [GAMES.md](GAMES.md) — W114: games in Start → Programs → Games
 - [STEAM_BIG_PICTURE.md](STEAM_BIG_PICTURE.md) — Steam Big Picture
 - [STEAM_EPIC_GAMES.md](STEAM_EPIC_GAMES.md) — The Epic Games Store in Big Picture
+- [STEAM_GOG.md](STEAM_GOG.md) — GOG in Big Picture
 - [STEAM_HOSTED.md](STEAM_HOSTED.md) — The Steam client inside OrbisDesk
 - [STEAM_ONLINE.md](STEAM_ONLINE.md) — Native Steam online launch mode
 - [STEAM_REGISTRY_SEEDS.md](STEAM_REGISTRY_SEEDS.md) — Per-title registry seeds

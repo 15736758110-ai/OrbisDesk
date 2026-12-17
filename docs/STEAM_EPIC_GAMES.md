@@ -27,7 +27,7 @@ Settings shows seven rows around the selected one, with a scroll bar and MORE ma
 - **Where:** `/data/orbisdesk/epic-games/<catalog item ID>` on the internal drive, `<drive>/Epic Games/<id>` on a USB drive, beside the Steam folders, never inside them. `.orbisdesk-epic` in that folder records the installed build and how to start it (program, folder, arguments, prerequisite).
 - **One language:** when the build's install tags name languages, only the language set in Settings › Steam language is installed.
 - **Stopped installs:** STOP on the page (or Square on Downloads) pauses. A stopped install can go on, downloading only what is missing, or be deleted. A folder with files but no record is a stopped install: it shows under Downloads › Paused and as GO ON on its page. An install that can never go on (no Windows build, not owned, a partner launcher) and wrote no game file removes its folder, so the game reads as not installed.
-- **Installed games** show under Installed and on their drive's view, with the drive letter. UNINSTALL asks first and deletes the game's folder.
+- **Installed games** show under Installed and on their drive's view, with the drive letter. UNINSTALL (OPTIONS on the page) asks first and deletes the game's folder, its shortcuts and its PS4 tile.
 - Each file is checked (SHA-1 and size) after it is written, and a damaged file is downloaded again. Writes cover whole 64 KiB blocks: the PS4's drive loses the part of a write that starts inside a block (`native/epic/playden/SOURCE.md`).
 - On the console, `stat`/`fstat`/`lstat` in Playden's Epic files go through `sceKernelStat`/`sceKernelFstat` (`native/epic/shim/ps4_stat.h`): the SDK's `struct stat` is not the kernel's.
 
@@ -50,6 +50,13 @@ Settings shows seven rows around the selected one, with a scroll bar and MORE ma
 - **Installed:** size, location, program, version and Epic online needs come from the install record. When Epic's live build differs, VERSION adds `EPIC HAS <build>`.
 - **EXECUTABLE** picks the program PLAY starts, as on a Steam or local game's page. The program and folder must be inside the game's folder. SAVE keeps the choice (`.orbisdesk-launch-exe.txt` in the game's folder), USE EPIC'S goes back to the manifest's program and arguments, CANCEL leaves it as it was. The chosen program still gets the sign-in arguments.
 - The language comes from Settings › Steam language; the page has no choice of its own.
+- **The page's controls** follow a Steam game's page: Left and Right choose an action, Cross runs it, Circle goes back (there is no BACK button), and OPTIONS uninstalls an installed game after asking.
+
+## Shortcuts and PS4 tiles
+
+- **Shortcuts:** an install writes the game's shortcut on the Desktop and in Start » Programs » Epic Games, as a Steam install does. Settings › Create shortcuts writes them again for every installed Epic game, beside the Steam games. UNINSTALL removes them; a shortcut of the same name that the user made is left alone. An update keeps them.
+- **What they start:** `C:\orbis\steam-open.exe --store <app>`, with the game's program as the icon. steam-open hands the start to the title's Steam client, as for a Valve Steam (Online) game's shortcut: Big Picture opens (or comes back) and starts the game as PLAY does, with the Epic sign-in arguments and ownership token of that start. The program chosen with EXECUTABLE is followed without making the shortcut again. When the store is signed out, so the game isn't in the library, Big Picture says so.
+- **PS4 tile:** ADD TO PS4 HOME on an installed game's page adds a Home tile that starts the same `steam-open.exe --store <app> --wait`; REMOVE PS4 TILE removes it, and UNINSTALL removes it too. The tile's picture is the game's saved cover, never Steam's art (see [PS4 Home-screen tiles](HOME_TILES.md)).
 
 ## Updates and DLC
 

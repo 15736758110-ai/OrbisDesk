@@ -682,13 +682,13 @@ static void home_link_claim(void)
     if(status==HL_OK) status=hl_next_files(&tile,next,sizeof(next),context,sizeof(context));
     if(status!=HL_OK) {note(HW_BUILD " PWHOMELINK request=%s tile=%s record=%s\n",request.id,request.tile,hl_status_name(status));return;}
     unlink(HW_NEXT_CONTEXT);
-    if(tile.kind==HL_KIND_STEAM && pw_hw_steam_apply_pending) {
+    if(tile.kind==HL_KIND_STEAM && !hl_is_store(&tile) && pw_hw_steam_apply_pending) {
         /* 05.84: a launch mode the overlay's STEAM tab kept for this game while it ran from its tile or shortcut
          * (native/hw_overlay.c), not applied yet: put in effect before its launch plan is read below */
         int applied=pw_hw_steam_apply_pending(tile.appid);
         if(applied) note(HW_BUILD " PWHOMELINK tile=%s launch_mode_pending=%d\n",request.tile,applied);
     }
-    if(tile.kind==HL_KIND_STEAM && home_link_steam_via_launcher(tile.appid)) {
+    if(tile.kind==HL_KIND_STEAM && !hl_is_store(&tile) && home_link_steam_via_launcher(tile.appid)) {
         /* 05.71: a Steam game the client starts (Valve Steam (Online), a Steam Cloud game, a ColdClient loader) goes
          * through steam-open as its Desktop shortcut does (ShortcutThroughLauncher); run directly it had no Steam
          * client and no SteamAppId (Alan Wake's American Nightmare ended with status 1, Silksong without its Cloud) */
@@ -697,7 +697,7 @@ static void home_link_claim(void)
         if(n<0||(size_t)n>=sizeof(next)||m<0||(size_t)m>=sizeof(context)) ok=0;
         note(HW_BUILD " PWHOMELINK claim tile=%s steam_launcher=1 ok=%d\n",request.tile,ok);
     }
-    if(tile.kind==HL_KIND_NON_STEAM) {
+    if(tile.kind==HL_KIND_NON_STEAM && !hl_is_store(&tile)) {
         /* a non-Steam tile runs steam-open --play <id> --wait (native/home_link.h hl_next_files): its plan, from the record */
         char plan[2048],plan_path[96];
         if(hl_plan_text(&tile,plan,sizeof(plan))!=HL_OK) ok=0;

@@ -16,10 +16,10 @@ Mientras la pantalla de carga muestra su barra, una rueda abajo a la derecha dic
 | --- | --- | --- |
 | REINSTALL DATA | `/data/orbisdesk`, `/data/wine-prefix`, `/data/wine-home` y `/data/wine`, salvo lo que se conserva (abajo) | El título se reinicia. Su instalador no encuentra registro de instalación e instala el runtime del paquete, como en un primer arranque. |
 | DELETE DATA - KEEP GAMES AND SAVES | Lo mismo | El título se cierra |
-| DELETE EVERYTHING | Las cuatro carpetas enteras, juegos de Steam y partidas incluidos | El título se cierra |
+| DELETE EVERYTHING | Las cuatro carpetas enteras, juegos de Steam, Epic y GOG y partidas incluidos | El título se cierra |
 | BACK | Nada | El arranque sigue |
 
-Las dos primeras conservan: los juegos de Steam (`/data/orbisdesk/steam-games`), la sesión de Steam (`/data/orbisdesk/steam` y sus archivos `steam-*.txt`), `Documents`, `Saved Games` y `Desktop` del usuario, y los accesos directos de Steam del menú Start.
+Las dos primeras conservan: los juegos de Steam (`/data/orbisdesk/steam-games`), la sesión de Steam (`/data/orbisdesk/steam` y sus archivos `steam-*.txt`), las sesiones de Epic y GOG (`/data/orbisdesk/epic`, `/data/orbisdesk/gog`) y sus juegos en la unidad interna (`/data/orbisdesk/epic-games`, `/data/orbisdesk/gog-games`), `Documents`, `Saved Games` y `Desktop` del usuario, y las carpetas de accesos directos de Steam, Epic Games y GOG del menú Start. Los juegos de un USB nunca se tocan.
 
 Cada opción que borra muestra primero una página con lo que borra y lo que conserva, y `IT CANNOT BE UNDONE`. Como en las páginas de desinstalar y cerrar sesión del cliente de Steam, sólo X sigue y O vuelve. Mientras borra, la página cuenta los archivos. Un archivo que no puede borrar se cuenta en pantalla y queda en el log como `PWMANAGE unlink_failed` (los primeros 32).
 

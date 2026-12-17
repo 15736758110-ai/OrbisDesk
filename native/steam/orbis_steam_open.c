@@ -1095,7 +1095,8 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
     char app_text[16];
     /* a non-Steam game's ID (its top bit; a PS4 Home tile, native/home_link.h hl_next_files) is no Steam app: no
      * running app, as its Play in Big Picture registers (ClaimSteamRegistration(0)) */
-    snprintf(app_text, sizeof(app_text), " %lu", app & 0x80000000UL ? 0UL : app);
+    /* nor is an Epic or GOG game's (0x20000000 and up, far above Steam's app ids; GOG's Play with a registry seed) */
+    snprintf(app_text, sizeof(app_text), " %lu", app >= 0x20000000UL ? 0UL : app);
     register_steam(app_text);
     if (!strcmp(ini, "1")) {
         WCHAR from[MAX_PATH];
@@ -1232,6 +1233,17 @@ static int play_game(const char *args)
     return rc == 3 ? 1 : rc;
 }
 
+/* "--store <app> [--wait]": an Epic or GOG game's shortcut or tile (native/steam/steam_shortcut.h
+ * WriteStoreShortcuts). The title's Steam client starts it as the game's page's PLAY does (Epic's sign-in, GOG's
+ * registry seed and redistributables), through the same hand-over as a Valve Steam (Online) game: no launch plan. */
+static int store_game(const char *args)
+{
+    const unsigned long app = strtoul(args, NULL, 10);
+    if (!app || app < 0x20000000UL) return 2;  /* Epic's and GOG's ids only (Epic's have the top bit) */
+    serve_launches = strstr(args, "--wait") != NULL;  /* a tile: no Explorer answers launch requests */
+    return start_online("store", app, "");
+}
+
 /* %XX decoded in place */
 static void url_decode(char *text)
 {
@@ -1349,6 +1361,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR runtime_command
                        : !strncmp(command, "--register", 10) ? "register"
                        : !strncmp(command, "--ubisoft", 9) ? "ubisoft"
                        : !strncmp(command, "--play", 6)    ? "play"
+                       : !strncmp(command, "--store", 7)   ? "store"
                        : _strnicmp(command, "steam://", 8) == 0 || strstr(command, "steam://") ? "url"
                        : command[0]                        ? "other"
                                                            : "none";
@@ -1357,6 +1370,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR runtime_command
     if (!strncmp(command, "--register", 10)) return register_steam(command + 10);
     if (!strncmp(command, "--ubisoft", 9)) return register_ubisoft_only(command + 9);
     if (!strncmp(command, "--play", 6)) return play_game(command + 6);
+    if (!strncmp(command, "--store", 7)) return store_game(command + 7);
     if (command[0]) {
         const int rc = run_url(command);
         if (rc >= 0) return rc;

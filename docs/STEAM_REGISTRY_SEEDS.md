@@ -21,6 +21,16 @@ Steam writes when it installs the game: `HKEY_LOCAL_MACHINE` keys go to `HKLM32`
 `dword` values are written; a value with another `%...%` token is left out. Skyrim Special Edition's
 `Installed Path` comes in this way. That seed is armed (`pending`) like one put there by hand.
 
+A GOG install writes its seed itself ([GOG](STEAM_GOG.md)): GOG Galaxy's key for the game,
+`HKLM\Software\GOG.com\Games\<product id>` (`path`, `gameID`, `productID`, `gameName`, `buildId`, `langCode` and the
+play task's `exe`, `exeFile`, `workingDir`, `launchCommand`, `launchParam`), then built-in defaults for a title that
+needs them (The Witcher: Enhanced Edition), then the `setRegistry` values of the game's install scripts, whose root
+may be spelled `HKEY_LOCAL_MACHINE`/`HKLM` or `HKEY_CURRENT_USER`/`HKCU`. Machine values go to both `HKLM32` and
+`HKLM`, user values to `HKCU`; only `string` and `dword` values are written. The seed is armed after the install and
+after each update. When it is written again, it is generated anew and keeps only values OrbisDesk does not generate
+(those under its "Kept from the previous seed" note, or a whole seed written by hand), and Play rebuilds it for a game
+an older OrbisDesk installed.
+
 ## Format
 
 The seed is UTF-8 text. Each section selects a registry hive and key. Each following line writes one string or DWORD
@@ -54,7 +64,9 @@ values; it does not delete registry data or execute commands.
 - An update preserves the existing seed state. It never re-applies a seed that was already applied.
 - An install record that predates this feature is treated as `legacy` and is not modified automatically.
 - On the first launch of an armed title, `steam-open.exe` applies the entries through Wine's Win32 registry API, flushes
-  the affected hives, and records `applied <id>`. Launches then use the normal route.
+  the affected hives, and records `applied <id>`. Later launches still pass the applied seed to `steam-open.exe`,
+  which writes back only the values the registry no longer has (`PWSTEAM registry_seed restored values=…`) and leaves
+  values that are still there as the game changed them.
 - The id names the Wine prefix the seed went into: a random value `steam-open.exe` keeps in
   `/data/wine-prefix/orbisdesk-registry-seed.id`. A game folder stays on its drive when OrbisDesk is installed again
   with its data deleted, but its registry does not; the new prefix has another id (or none yet), so the seed is

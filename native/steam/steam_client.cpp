@@ -393,7 +393,8 @@ std::optional<playden::StoredSession> Restore(Context& context, const orbisdesk:
   Secret(saved.refresh_token);
   Secret(saved.access_token);
   for (;;) {
-    steam_ui_show("STEAM\nRESTORING THE SAVED SESSION...", nullptr);
+    // ORBISDESK above: the client also opens for Epic and GOG games (2026-12-17)
+    steam_ui_show("ORBISDESK\nRESTORING THE SAVED LAUNCHERS SESSIONS...", nullptr);
     const std::atomic<bool> cancel{false};
     auto restored = context.auth->Restore(saved, cancel);
     note("PWSTEAM session restore error=%s", AuthErrorName(restored.error));
@@ -1613,7 +1614,7 @@ bool GuardedNetworkStart(int* signal_caught) {
 int Run() {
   // the screen first, so every later step can say what it is doing
   if (steam_ui_open(note)) return kFail;
-  steam_ui_show("STEAM\nSTARTING...", nullptr);
+  steam_ui_show("ORBISDESK\nSTARTING...", nullptr);  // it also opens for Epic and GOG games and shortcuts
   if (!ClockCheck()) return StartFailed("THE CONSOLE CLOCK DOES NOT RUN AS EXPECTED.");
   Context context;
   context.data = DATA_DIR;
@@ -1917,7 +1918,7 @@ extern "C" int pw_hw_steam_apply_pending(unsigned long app) {
 // whatever it was behind. "accepted", then the answer in kOnlineReply; "busy" while another request waits.
 extern "C" const char* pw_hw_steam_online(const char* request) {
   unsigned long app = 0, token = 0;
-  if (!request || sscanf(request, "%lu %lu", &app, &token) != 2 || !app || app >= 0x80000000ul || !token ||
+  if (!request || sscanf(request, "%lu %lu", &app, &token) != 2 || !app || app > 0xfffffffful || !token ||
       token > 0xfffffffful)
     return "error request";
   std::lock_guard<std::mutex> hold(online_lock);
