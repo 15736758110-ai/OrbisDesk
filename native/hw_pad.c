@@ -32,6 +32,7 @@
 #include <orbis/Pad.h>
 #include "hw_pad_remap.h"
 #include "hw_winpath.h"
+#include "hw_install_key.h"  /* issue 386: one map per install for DOSBox and the like */
 #include <sys/stat.h>
 #include <orbis/_types/keyboard.h>
 #include <orbis/Sysmodule.h>
@@ -452,8 +453,10 @@ static void padmap_from_folder(const char *exe)
     const char *base=exe;
     struct stat info;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
+    char key[HW_INSTALL_KEY_MAX];
     if(!exe || base==exe || !base[0] || !hw_windows_program_folder(exe,folder,sizeof(folder),stem,sizeof(stem))) return;
-    if(snprintf(to,sizeof(to),"%s/%s.ini",dir,base)>=(int)sizeof(to) || !stat(to,&info)) return;
+    hw_install_key(exe,key,sizeof(key));  /* issue 386: a shared launcher's goes to its install's name */
+    if(snprintf(to,sizeof(to),"%s/%s.ini",dir,key)>=(int)sizeof(to) || !stat(to,&info)) return;
     if(snprintf(from,sizeof(from),"%s/%s.padmap.ini",folder,stem)>=(int)sizeof(from)) return;
     FILE *in=fopen(from,"r");
     if(!in) return;
@@ -468,20 +471,34 @@ static void padmap_from_folder(const char *exe)
     if(out && fclose(out)) ok=0;
     if(ok && rename(temporary,to)) ok=0;
     if(!ok) unlink(temporary);
-    fprintf(stderr,"PWPAD padmap_from_folder program=%s file=%s.padmap.ini bytes=%zu copied=%d errno=%d\n",base,stem,got,ok,
+    fprintf(stderr,"PWPAD padmap_from_folder program=%s file=%s.padmap.ini bytes=%zu copied=%d errno=%d\n",key,stem,got,ok,
             ok?0:errno);
 }
+/* issue 386: a program's profile file: its install's (<exe>@<install>.ini) first, then its EXE's; `used`: the name
+ * of the one opened */
+static FILE *padmap_open(const char *key,char *used,size_t size)
+{
+    char file[256],shared[HW_INSTALL_KEY_MAX];
+    snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",key);
+    FILE *ini=fopen(file,"r");
+    if(used) snprintf(used,size,"%s",key);
+    if(ini || !hw_install_shared_of(key,shared,sizeof(shared))) return ini;
+    snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",shared);
+    if(used) snprintf(used,size,"%s",shared);
+    return fopen(file,"r");
+}
 /* the launcher (native/wine_hardware.c) names the program it runs, by its Windows path, before
- * the input thread starts */
+ * the input thread starts; a guest's request (below) by its key */
 void pw_hw_pad_profile(const char *exe)
 {
     const char *base=exe;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
     if(base!=exe) padmap_from_folder(exe);  /* issue 278 */
-    char file[256],line[160];
-    snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",base?base:"");
-    FILE *ini=fopen(file,"r");
-    if(!ini) {fprintf(stderr,"PWPAD profile=%s none errno=%d\n",base?base:"-",errno);return;}
+    char key[HW_INSTALL_KEY_MAX],used[HW_INSTALL_KEY_MAX],line[160];
+    if(base!=exe) hw_install_key(exe,key,sizeof(key));
+    else snprintf(key,sizeof(key),"%s",base?base:"");
+    FILE *ini=padmap_open(key,used,sizeof(used));
+    if(!ini) {fprintf(stderr,"PWPAD profile=%s none errno=%d\n",key[0]?key:"-",errno);return;}
     int stick_set=0;
     while(fgets(line,sizeof(line),ini)) {
         char source[32],key[32];
@@ -525,9 +542,10 @@ void pw_hw_pad_profile(const char *exe)
     /* 05.23: the buttons that send keys, which games then read released */
     profile_buttons=0;profile_sticks=0;
     for(unsigned i=0;i<profile_count;i++) profile_buttons|=profile_keys[i].button,profile_sticks|=profile_keys[i].stick;
-    if(profile_active || rstick_mouse) snprintf(profile_name,sizeof(profile_name),"%s",base);
-    fprintf(stderr,"PWPAD profile=%s keys=%u stick=%s rstick=%s speed=%d deadzone=%d\n",base,profile_count,
-            profile_stick_mouse?"mouse":"keys",rstick_mouse?"mouse":"-",rstick_speed,rstick_deadzone);
+    if(profile_active || rstick_mouse) snprintf(profile_name,sizeof(profile_name),"%s",key);
+    fprintf(stderr,"PWPAD profile=%s keys=%u stick=%s rstick=%s speed=%d deadzone=%d%s%s\n",key,profile_count,
+            profile_stick_mouse?"mouse":"keys",rstick_mouse?"mouse":"-",rstick_speed,rstick_deadzone,
+            strcmp(used,key)?" file=":"",strcmp(used,key)?used:"");
 }
 
 /* W213: profiles for guests. A 64-bit program runs as a guest in this process, so the profile of
@@ -655,8 +673,11 @@ void pw_wine_pad_profile(const char *exe,int load)
     /* issue 284: the freeze report's program (the name only) */
     if(base && *base && load) snprintf(guest_program,sizeof(guest_program),"%s",base);
     else if(base && *base && !strcmp(guest_program,base)) guest_program[0]=0;  /* it ended: the desktop's freeze */
+    char key[HW_INSTALL_KEY_MAX];  /* issue 386: its install's name, for a shared launcher */
+    if(base!=exe) hw_install_key(exe,key,sizeof(key));
+    else snprintf(key,sizeof(key),"%s",base?base:"");
     pthread_mutex_lock(&profile_request_lock);
-    snprintf(profile_request,sizeof(profile_request),"%s",base?base:"");
+    snprintf(profile_request,sizeof(profile_request),"%s",key);
     profile_request_kind=load?1:2;
     pthread_mutex_unlock(&profile_request_lock);
 }
@@ -672,14 +693,13 @@ static void profile_reset(uint32_t *previous)
 }
 static void profile_apply_request(uint32_t *previous)
 {
-    char name[96],file[256];int kind;
+    char name[96];int kind;
     pthread_mutex_lock(&profile_request_lock);
     kind=profile_request_kind;profile_request_kind=0;
     snprintf(name,sizeof(name),"%s",profile_request);
     pthread_mutex_unlock(&profile_request_lock);
     if(kind==1) {
-        snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",name);
-        FILE *ini=fopen(file,"r");
+        FILE *ini=padmap_open(name,NULL,0);
         if(!ini) {fprintf(stderr,"PWPAD guest profile=%s none, keeps %s\n",name,profile_name[0]?profile_name:"-");return;}
         fclose(ini);
         profile_reset(previous);profile_restore_caps();
@@ -688,8 +708,7 @@ static void profile_apply_request(uint32_t *previous)
         profile_reset(previous);profile_restore_caps();
         fprintf(stderr,"PWPAD guest profile=%s cleared\n",name);
     } else if(kind==3) {  /* 04.36 */
-        snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",name);
-        FILE *ini=fopen(file,"r");
+        FILE *ini=padmap_open(name,NULL,0);
         if(ini) {
             fclose(ini);
             profile_reset(previous);

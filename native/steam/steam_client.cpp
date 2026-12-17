@@ -55,6 +55,7 @@
 #include <mbedtls/x509_crt.h>
 #include <mbedtls/sha256.h>
 
+#include "hw_install_key.h"  // issue 386: steam_layouts.inc.cpp names an install of a shared launcher
 #include "steam/backend/app_info.h"
 #include "steam/backend/auth_client.h"
 #include "steam/backend/cloud_sync.h"
@@ -1868,8 +1869,9 @@ extern "C" int pw_steam_layout_fetch(const char* exe_windows, char* message, siz
   if (!exe_windows || !message || !size) return -1;
   return OverlayLayoutFetch(exe_windows, message, size);
 }
+// `set` 0xffffffff (issue 386): clear it
 extern "C" unsigned pw_steam_layout_app(const char* exe_windows, unsigned set) {
-  return exe_windows ? OverlayLayoutApp(exe_windows, set & 0x7fffffffu) : 0;
+  return exe_windows ? OverlayLayoutApp(exe_windows, set == kLayoutAppClear ? set : set & 0x7fffffffu) : 0;
 }
 
 // 05.84: a launch mode the overlay's STEAM tab kept for a Steam game started from its tile or shortcut

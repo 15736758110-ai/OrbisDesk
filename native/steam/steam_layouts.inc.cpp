@@ -9,13 +9,19 @@
 // details come from the Web API's public ISteamRemoteStorage/GetPublishedFileDetails (no key). Each file_url is the layout itself, a text KeyValues file. The first of the top
 // kLayoutCandidates that gives keyboard keys (steam_input_padmap.h, the overlay's converter) is saved as
 // C:\orbis\steam-layouts\<exe name, lower case>.vdf; a layout made of gamepad bindings only gives none. A game with
-// no such layout gets <exe>.none and is asked again after kLayoutRetryDays.
+// no such layout gets <exe>.none and is asked again after kLayoutRetryDays. Issue 386: a shared launcher's (DOSBox.exe)
+// files are its install's, <exe>@<install> (native/hw_install_key.h); an install without its own app or layout reads
+// the launcher's, and KEY MAPPING's STEAM APP can clear the one it shows.
 #include "steam_input_padmap.h"
 // steam/backend/json.h: included by steam_client.cpp at its top (this file is inside its namespace)
 
 namespace {
 
-constexpr char kLayoutDir[] = "/data/wine-prefix/drive_c/orbis/steam-layouts";
+#ifndef STEAM_LAYOUT_DIR  // a host test points it elsewhere
+#define STEAM_LAYOUT_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
+#endif
+constexpr char kLayoutDir[] = STEAM_LAYOUT_DIR;
+constexpr std::uint32_t kLayoutAppClear = 0xffffffffu;  // OverlayLayoutApp's `set`: clear it
 constexpr std::uint32_t kControllerConfigsApp = 241100;
 constexpr std::uint32_t kMatchingControllerBindings = 15;  // k_PFI_MatchingFileType_ControllerBindings
 constexpr int kLayoutCandidates = 5;
@@ -32,9 +38,16 @@ struct LayoutFile {
 };
 
 std::string LayoutName(const std::string& exe_windows) {
-  std::string base = orbisdesk::WindowsBasename(exe_windows);
+  char key[HW_INSTALL_KEY_MAX];
+  hw_install_key(exe_windows.c_str(), key, sizeof(key));
+  std::string base = key;
   for (auto& c : base) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
   return base;
+}
+// Issue 386: the launcher's own name for an install's ("dosbox.exe@gog-1207658730" -> "dosbox.exe"); "" for others
+std::string LayoutShared(const std::string& name) {
+  char shared[HW_INSTALL_KEY_MAX];
+  return hw_install_shared_of(name.c_str(), shared, sizeof(shared)) ? std::string(shared) : std::string();
 }
 
 // Printable ASCII only, for a log line (titles are written by Steam users)
@@ -144,11 +157,15 @@ std::uint32_t StoreAppByName(const std::string& ca, const std::string& name, con
 bool GuardedNetworkStart(int* signal_caught);
 
 // <exe>.app beside the layout: "<app id> <play|search|user>", the app its layout was asked for. "user": KEY MAPPING's
-// STEAM APP (L1), which Play then asks for instead of the game's own or the one its name found.
+// STEAM APP (L1), which Play then asks for instead of the game's own or the one its name found. Issue 386: an install
+// without one reads its launcher's.
 std::uint32_t LayoutApp(const std::string& name, std::string* source) {
   std::string text;
   int error = 0;
-  if (!ReadAll(LayoutPath(name, ".app"), &text, &error)) return 0;
+  if (!ReadAll(LayoutPath(name, ".app"), &text, &error)) {
+    const std::string shared = LayoutShared(name);
+    return shared.empty() ? 0 : LayoutApp(shared, source);
+  }
   char kind[16] = "";
   unsigned long app = 0;
   if (sscanf(text.c_str(), "%lu %15s", &app, kind) < 1 || app == 0 || app > 0x7fffffffUL) return 0;
@@ -346,10 +363,22 @@ int OverlayLayoutFetch(const std::string& exe_windows, char* message, std::size_
 }
 
 // KEY MAPPING's STEAM APP: the program's app (0: none known); with `set` nonzero, that app as the user's, its saved
-// layout and missing mark dropped so the next fetch asks for it.
+// layout and missing mark dropped so the next fetch asks for it. Issue 386: `set` kLayoutAppClear removes the app
+// shown, with its layout and mark: the install's own, else its launcher's. The Steam client wrote these files (0644,
+// which the console's FTP server cannot remove); Play then asks for the game's own app, or the one its name finds.
 std::uint32_t OverlayLayoutApp(const std::string& exe_windows, std::uint32_t set) {
   const std::string name = LayoutName(exe_windows);
   if (name.empty()) return 0;
+  if (set == kLayoutAppClear) {
+    const std::lock_guard<std::mutex> one(layout_fetch_lock);
+    const std::string shared = LayoutShared(name);
+    const std::string owner = orbisdesk::PathExists(LayoutPath(name, ".app")) || shared.empty() ? name : shared;
+    const std::uint32_t before = LayoutApp(owner, nullptr);
+    int removed = 0;
+    for (const char* suffix : {".app", ".vdf", ".none"}) removed += unlink(LayoutPath(owner, suffix).c_str()) == 0;
+    note("PWSTEAM layout app cleared exe=%s file=%s before=%u removed=%d", name.c_str(), owner.c_str(), before, removed);
+    return LayoutApp(name, nullptr);
+  }
   if (set) {
     const std::lock_guard<std::mutex> one(layout_fetch_lock);
     std::string source;
