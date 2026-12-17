@@ -1067,6 +1067,46 @@ text=substitute(text,'''    pages_vprot_size = ((size_t)host_addr_space_limit >>
 #endif
         pages_vprot_size = (pw_vprot_limit >> page_shift >> pages_vprot_shift) + 1;
     }''','virtual.c')
+needle = '''        if ((ptr = map_reserved_area( start, end, host_size, top_down, unix_prot, align_mask )))
+        {
+            TRACE( "got mem in reserved area %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+
+        if (start > address_space_start || end < host_addr_space_limit || top_down)'''
+replacement = '''        if ((ptr = map_reserved_area( start, end, host_size, top_down, unix_prot, align_mask )))
+        {
+            TRACE( "got mem in reserved area %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+
+#ifdef __ORBIS__
+        /* run-0493: mmap chose a range overlapping a live Wine placeholder. Choose new
+         * placeholders through views_tree so the full range is checked before registration. */
+        if (alloc_type & MEM_RESERVE_PLACEHOLDER)
+        {
+            if (!(ptr = map_free_area( start, end, host_size, top_down,
+                                      pw_backing_prot ? PROT_NONE : unix_prot, align_mask )))
+                return STATUS_NO_MEMORY;
+            TRACE( "PWVM placeholder from free view range %p-%p\\n", ptr, (char *)ptr + size );
+            goto done;
+        }
+#endif
+
+        if (start > address_space_start || end < host_addr_space_limit || top_down)'''
+text = substitute(text, needle, replacement, 'virtual.c')
+# NtAllocateVirtualMemory2(MEM_RESERVE | MEM_COMMIT | MEM_REPLACE_PLACEHOLDER) updates Wine's
+# vprot table in this branch without going through set_protection(); commit Orbis backing here
+# before vprot marks the pages committed, otherwise the later protect call skips the Orbis map.
+# Section replacement (NtMapViewOfSection) also carries VPROT_COMMITTED but never MEM_COMMIT: the
+# file mapping that follows provides its backing, so it must not take flexible/direct memory here.
+text=substitute(text,'''        view->protect = vprot | VPROT_PLACEHOLDER;
+        set_vprot( view, base, size, vprot );''','''#ifdef __ORBIS__
+        if ((alloc_type & MEM_COMMIT) && (vprot & VPROT_COMMITTED) && get_unix_prot( vprot ))
+            pw_commit_backing( base, size, get_unix_prot( vprot ) );
+#endif
+        view->protect = vprot | VPROT_PLACEHOLDER;
+        set_vprot( view, base, size, vprot );''','virtual.c')
 selected=work/'virtual.c';selected.write_text(text)
 obj=work/'virtual.o'
 command=[str(selected) if arg==str(original) else str(obj) if arg==str(ROOT/'build/wine-boot/virtual.o') else arg
