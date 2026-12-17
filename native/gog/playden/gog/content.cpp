@@ -284,9 +284,13 @@ std::optional<Meta> ParseMeta(std::string_view inflated) {
   }
   Meta meta;
   if (!Id(root->Find("baseProductId"), &meta.base_product)) return std::nullopt;
-  std::uint64_t build = 0;
-  if (!Id(root->Find("buildId"), &build)) return std::nullopt;
-  meta.build_id = root->Find("buildId")->text();
+  // Older builds' metas have no buildId (Fallout 3 GOTY, published 2017): the install records the builds list's
+  // build_id (BuildChoice) anyway. One that is present must still be an ID.
+  if (const Value* build_id = root->Find("buildId")) {
+    std::uint64_t build = 0;
+    if (!Id(build_id, &build)) return std::nullopt;
+    meta.build_id = build_id->text();
+  }
   if (const Value* directory = root->Find("installDirectory")) {
     if (!directory->is_string()) return std::nullopt;
     meta.install_directory = directory->text();

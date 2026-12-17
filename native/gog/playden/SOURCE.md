@@ -37,6 +37,11 @@ last whole block, with the file's own bytes around it read back and written agai
 workers never write the same block at once. The Epic installer follows the same rules
 (`native/epic/playden/epic/installer.cpp`). Keep this change when updating from Playden.
 
+Another, in `gog/content.cpp` (`ParseMeta`, 2026-12-17): a build's meta without `buildId` still parses. Older gen 2
+builds have none (Fallout 3 GOTY's only one, published in 2017), and Playden rejected the whole meta, so the install
+stopped with `result=protocol`. Nothing reads `Meta::build_id`: the install records the build list's `build_id`
+(`BuildChoice`). A `buildId` that is present must still be an ID. Keep this change when updating from Playden.
+
 Updates keep OrbisDesk's own install record, `.orbisdesk-gog`, where Playden keeps `.playden-install.json`, as the
 Epic updates do (`native/epic/playden/SOURCE.md`):
 - `gog/installer.h`: `kInstallRecordName` is `.orbisdesk-gog`, so `GogInstaller::Stage` finds the record an update
