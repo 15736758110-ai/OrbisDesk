@@ -1,0 +1,40 @@
+resampledmo: use the default channel layout when an extensible format has no usable channel mask
+
+Hollow Knight's Stag ride video (run-0592): resampler_init failed with ret -22 (EINVAL) and the cinematic was
+skipped. Also log both formats when the resampler cannot be set up.
+
+diff --git a/dlls/resampledmo/resampler.c b/dlls/resampledmo/resampler.c
+index 5452e2d..70deed5 100644
+--- a/dlls/resampledmo/resampler.c
++++ b/dlls/resampledmo/resampler.c
+@@ -73,7 +73,15 @@ static void audio_frame_init_from_format(AVFrame *frame, const WAVEFORMATEXTENSI
+     {
+         WAVEFORMATEXTENSIBLE *extensible = CONTAINING_RECORD(format, WAVEFORMATEXTENSIBLE, Format);
+         frame->format = sample_format_from_wave_format_tag(extensible->SubFormat.Data1, extensible->Format.wBitsPerSample);
+-        av_channel_layout_from_mask(&frame->ch_layout, extensible->dwChannelMask);
++        /* An extensible format may carry no channel mask (0), or one that doesn't match its channel count:
++         * FFmpeg then has no layout, and av_frame_get_buffer and swr_init fail with EINVAL. Use the default
++         * layout for the channel count instead, as for a plain WAVEFORMATEX. */
++        if (av_channel_layout_from_mask(&frame->ch_layout, extensible->dwChannelMask) < 0
++                || frame->ch_layout.nb_channels != extensible->Format.nChannels)
++        {
++            av_channel_layout_uninit(&frame->ch_layout);
++            av_channel_layout_default(&frame->ch_layout, extensible->Format.nChannels);
++        }
+     }
+     else
+     {
+@@ -414,7 +422,12 @@ static HRESULT resampler_init(struct resampler *impl)
+     return S_OK;
+ 
+ failed:
+-    ERR("ret %d\n", ret);
++    ERR("ret %d, input tag %#x channels %u mask %#lx rate %lu bits %u, output tag %#x channels %u mask %#lx rate %lu bits %u\n",
++            ret, impl->input_format.Format.wFormatTag, impl->input_format.Format.nChannels,
++            impl->input_format.dwChannelMask, impl->input_format.Format.nSamplesPerSec,
++            impl->input_format.Format.wBitsPerSample, impl->output_format.Format.wFormatTag,
++            impl->output_format.Format.nChannels, impl->output_format.dwChannelMask,
++            impl->output_format.Format.nSamplesPerSec, impl->output_format.Format.wBitsPerSample);
+     resampler_cleanup(impl);
+     return E_FAIL;
+ }
