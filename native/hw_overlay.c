@@ -3872,12 +3872,12 @@ static int share_write(const char *text,size_t length)
  * mode, for SHARE SETTINGS while it runs. app 0 clears them (the game ended, or a non-Steam game). */
 static unsigned long share_steam_app;
 static char share_steam_mode[16];
-/* Any game Big Picture started, Steam's or not: its program, name, source and (a Steam game's chosen) executable
- * inside its folder, for SHARE SETTINGS while it runs; image NULL clears them */
+/* Any game Big Picture started, Steam's or not: its program, name, source ("Steam", "Epic"; NULL: by its folder) and
+ * (a Steam game's chosen) executable inside its folder, for SHARE SETTINGS while it runs; image NULL clears them */
 static char share_game_exe[64],share_game_name[81],share_game_launch[121];
 static const char *share_game_source;
-void pw_hw_share_game(const char *image,const char *name,int steam,int chosen);
-void pw_hw_share_game(const char *image,const char *name,int steam,int chosen)
+void pw_hw_share_game(const char *image,const char *name,const char *source,int chosen);
+void pw_hw_share_game(const char *image,const char *name,const char *source,int chosen)
 {
     pthread_mutex_lock(&lock);
     share_game_exe[0]=share_game_name[0]=share_game_launch[0]=0;share_game_source=NULL;
@@ -3885,8 +3885,11 @@ void pw_hw_share_game(const char *image,const char *name,int steam,int chosen)
         const char *base=strrchr(image,'\\');
         snprintf(share_game_exe,sizeof(share_game_exe),"%s",base?base+1:image);
         pw_share_line(name,share_game_name,sizeof(share_game_name));
-        share_game_source=steam?"Steam":pw_share_source(image);
-        if(steam && chosen) pw_share_launch_exe(image,share_game_launch,sizeof(share_game_launch));
+        static const char *const known[]={"Steam","GOG","Epic"};
+        for(unsigned i=0;source && i<sizeof(known)/sizeof(known[0]);i++) if(!strcmp(source,known[i])) share_game_source=known[i];
+        if(!share_game_source) share_game_source=pw_share_source(image);
+        if(share_game_source && !strcmp(share_game_source,"Steam") && chosen)
+            pw_share_launch_exe(image,share_game_launch,sizeof(share_game_launch));
     }
     pthread_mutex_unlock(&lock);
     if(pw_trace_on()) fprintf(stderr,"PWOVERLAY share game exe=%s source=%s chosen=%d\n",share_game_exe[0]?share_game_exe:"-",
