@@ -48,11 +48,18 @@ bp::Drive DriveView(const orbisdesk::GameStorage& v, std::uint64_t needed, const
   return d;
 }
 
+// Another store's games folder for the picker (GOG's): its name on a USB drive and the folder shown for each drive.
+struct StoreFolder {
+  const char* name;
+  std::function<std::string(const orbisdesk::GameStorage&)> root;
+};
+
 // The drives, up and down, X picks one (prepared: a USB drive gets its "Steam Games" folder). `heading`: the
 // label and the game's name; `exclude`: the library the game is on now (a move); `needed`: the bytes the game
-// takes. With `install` the user can make the drive the default (*make_default).
+// takes. With `install` the user can make the drive the default (*make_default). `store`: the folders of another
+// store's games, shown instead of Steam's.
 bool ChooseStorage(const std::string& heading,const std::string& exclude,orbisdesk::GameStorage* chosen,
-                   std::uint64_t needed=0,bool install=false,bool* make_default=nullptr) {
+                   std::uint64_t needed=0,bool install=false,bool* make_default=nullptr,const StoreFolder* store=nullptr) {
   trace_note("PWSTEAM storage menu phase=enumerate_begin");
   auto volumes=orbisdesk::GameStorages();std::size_t selected=0;bool make=false;
   trace_note("PWSTEAM storage menu phase=enumerate_done drives=%zu",volumes.size());
@@ -65,10 +72,14 @@ bool ChooseStorage(const std::string& heading,const std::string& exclude,orbisde
       view.has_backdrop=has_picker_backdrop;view.backdrop=picker_backdrop;
       view.label=label;view.title=title;
       view.subtitle=(needed?"NEEDS "+Size(needed)+" \xc2\xb7 ":std::string())+(install?"CHOOSE WHERE THE GAME LIVES":"CHOOSE THE NEW DRIVE");
-      for(const auto& v:volumes)view.drives.push_back(DriveView(v,needed,install?"AFTER INSTALL":"AFTER MOVE",!exclude.empty()&&v.library==exclude,default_id));
+      for(const auto& v:volumes){
+        view.drives.push_back(DriveView(v,needed,install?"AFTER INSTALL":"AFTER MOVE",!exclude.empty()&&v.library==exclude,default_id));
+        if(store)view.drives.back().path=orbisdesk::StorageWindowsPath(store->root(v),"");
+      }
       view.selected=static_cast<int>(selected);
       view.show_default=install;view.make_default=make;
-      view.note="A USB drive gets a \"Steam Games\" folder the first time it is chosen. Shortcuts point to the drive letter shown here.";
+      view.note=store?std::string("A USB drive gets a \"")+store->name+"\" folder the first time a game is installed there."
+                 :"A USB drive gets a \"Steam Games\" folder the first time it is chosen. Shortcuts point to the drive letter shown here.";
       view.hints={{bp::kNoButton,bp::kUpDown,"CHOOSE"},{bp::kCross,"",install?"INSTALL HERE":"NEXT"}};
       if(install)view.hints.push_back({bp::kSquare,"","DEFAULT ON / OFF"});
       view.hints.push_back({bp::kTriangle,"","REFRESH DRIVES"});view.hints.push_back({bp::kCircle,"","BACK"});

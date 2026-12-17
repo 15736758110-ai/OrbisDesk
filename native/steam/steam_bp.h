@@ -88,6 +88,7 @@ struct Cover {
   bool favorite = false;
   bool non_steam = false;  // a game added from the console: the LOCAL chip
   bool epic = false;       // an Epic Games Store game (native/epic): the EPIC chip
+  bool gog = false;        // a GOG game (native/gog): the GOG chip
 };
 void DrawCover(Painter& p, const Cover& cover, float x, float y, float w, float h, bool focus, bool foot = true);
 
@@ -210,8 +211,8 @@ struct StorageView {
   int drive = 0;
   bool games_focus = false;
   std::string name, chip, paths;
-  int steam_permille = 0, epic_permille = 0, other_permille = 0;
-  std::string steam_label, epic_label, other_label, free_label;
+  int steam_permille = 0, epic_permille = 0, gog_permille = 0, other_permille = 0;
+  std::string steam_label, epic_label, gog_label, other_label, free_label;
   std::vector<StorageGame> games;
   int game = 0;
   std::string note;

@@ -257,8 +257,8 @@ void DrawCover(Painter& p, const Cover& cover, float x, float y, float w, float 
     p.Text(chip_x + 8, y + 12, 14, kInk, cover.drive);
     chip_x += bw + 6;
   }
-  if (cover.non_steam || cover.epic) {
-    const std::string text = cover.epic ? "EPIC" : "LOCAL";
+  if (cover.non_steam || cover.epic || cover.gog) {
+    const std::string text = cover.epic ? "EPIC" : cover.gog ? "GOG" : "LOCAL";
     const float size = w > 150 ? 12 : 11, bw = p.Width(size, text) + 14;
     if (chip_x + bw < x + w - 30) {
       sd_round(c, chip_x, y + 8, bw, 26, 6, 0xd1050708);
@@ -569,7 +569,7 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
   p.Text(96, 166, 38, kInk, "DOWNLOADS");
   p.Text(98, 216, 16, kDim, view.subtitle);
   p.Wrap(98, 282, 360, 17, 25, kDim,
-         "Add games to the queue. Steam downloads them one at a time while the desktop and a running game keep working.", 5);
+         "Add games to the queue. They download one at a time while the desktop and a running game keep working.", 5);
   p.Panel(510, 180, 1304, 740);
   int row = 0;
   float y = 222;
@@ -681,6 +681,7 @@ void DrawStorage(Painter& p, const StorageView& view) {
     };
     const float steam = segment_width(view.steam_permille);
     const float epic = segment_width(view.epic_permille);
+    const float gog = segment_width(view.gog_permille);
     const float other = segment_width(view.other_permille);
     sd_round(p.canvas(), 590, 322, bar_width, 26, 8, kBg);
     float used_x = 590;
@@ -691,13 +692,16 @@ void DrawStorage(Painter& p, const StorageView& view) {
     };
     draw_segment(steam, kAccent);
     draw_segment(epic, kWarn);
+    constexpr std::uint32_t kGogColor = 0xffe886b5;
+    draw_segment(gog, kGogColor);
     draw_segment(other, kMuted);
     auto legend = [&](float x, float y, std::uint32_t color, const std::string& label) {
       sd_round(p.canvas(), x, y + 3, 14, 14, 4, color);
       return x + 24 + p.Text(x + 24, y, 17, kDim, label) + 34;
     };
     float x = legend(590, 362, kAccent, view.steam_label);
-    legend(x, 362, kWarn, view.epic_label);
+    x = legend(x, 362, kWarn, view.epic_label);
+    legend(x, 362, kGogColor, view.gog_label);
     x = legend(590, 392, kMuted, view.other_label);
     p.Text(x, 392, 17, kInk, view.free_label);
     p.Text(590, 430, 20, kDim, "GAMES ON THIS DRIVE");
