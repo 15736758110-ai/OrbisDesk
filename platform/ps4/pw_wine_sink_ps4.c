@@ -64,6 +64,8 @@ static int layers_stale;/* a layer was freed since the last stack: wait for the 
 extern void *pw_sink_gpu_screen(unsigned width,unsigned height);
 extern int pw_sink_gpu_buffers(int video,unsigned width,unsigned height,uint32_t **pixels,unsigned *pitch);
 extern int pw_sink_gpu_scanout(unsigned buffer);  /* #354: Neo mode, the output-size buffer */
+extern int pw_sink_gpu_output_changed(void);       /* 06.97: Neo mode, buffers for a new output size */
+extern unsigned pw_sink_gpu_flip_base(void);
 extern int pw_sink_gpu_draw(unsigned buffer,unsigned stride,int left,int top,int scale_w,int scale_h,int cursor_x,int cursor_y);
 static const void *gpu_screen;
 static unsigned gpu_width,gpu_height;
@@ -1134,8 +1136,20 @@ flip:;
             fprintf(stderr,"PWSINK neo_scanout_failed flip=%llu\n",(unsigned long long)flips);
     }
 #endif
-    int rc=sceVideoOutSubmitFlip(handle,(int32_t)(flips%OUT_BUFFERS),FLIP_VSYNC,(int64_t)flips);
-    if(rc) fprintf(stderr,"PWBOOT video_out_flip_failed rc=%x\n",rc);
+    unsigned flip_base=0;
+#ifdef PW_SINK_GPU
+    if(gpu) flip_base=pw_sink_gpu_flip_base();
+#endif
+    int rc=sceVideoOutSubmitFlip(handle,(int32_t)(flip_base+flips%OUT_BUFFERS),FLIP_VSYNC,(int64_t)flips);
+    if(rc) {
+        static unsigned flip_failures;
+        if(flip_failures++<16) fprintf(stderr,"PWBOOT video_out_flip_failed rc=%x\n",rc);
+#ifdef PW_SINK_GPU
+        /* 06.97 (run-0564): started while the display was still switching, VideoOut said 720p, then refused every
+         * 720p flip at 1080p (0x8029001C): a frozen picture. Buffers of the output's size now, from the next frame. */
+        if(gpu && rc==(int)0x8029001C && pw_sink_gpu_output_changed()) flip_failures=0;
+#endif
+    }
 #ifdef PW_SINK_EXTERNAL_INPUT
     else {
         extern void pw_hw_hang_flip(void);
