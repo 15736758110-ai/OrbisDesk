@@ -102,6 +102,10 @@ def run(command,cwd=work):
 src=work/'playden/src'
 for part in ('steam','platform','library'):shutil.copytree(PLAYDEN/'src'/part,src/part)
 for patch in sorted((ROOT/'native/steam/patches').glob('*.patch')):run(['patch','--fuzz=0','-p1','-i',patch],cwd=work/'playden')
+# the Epic Games Store protocol: newer Playden files kept in native/epic/playden (SOURCE.md), on this Playden copy
+EPIC_PROTOCOL=['client_config','http','hash','auth','api']
+shutil.copytree(ROOT/'native/epic/playden/epic',src/'epic')
+shutil.copyfile(ROOT/'native/epic/playden/platform/secret.h',src/'platform/secret.h')
 (work/'third_party').mkdir();shutil.copyfile(STB[0],work/'third_party/stb_image.h')
 shutil.copyfile(STBTT[0],work/'third_party/stb_truetype.h')
 shutil.copyfile(STBIW[0],work/'third_party/stb_image_write.h')
@@ -116,7 +120,7 @@ target=['--target=x86_64-pc-freebsd12-elf','-D__ORBIS__','-fPIC','-funwind-table
 include=['-D_GNU_SOURCE','-D__PS4__','-D__OPENORBIS__','-D__BSD_VISIBLE','-D_BSD_SOURCE','-isysroot',SDK,
          '-isystem',VK/'sysroot/libc-overlay-wine',
          '-isystem',SDK/'include','-I',src,'-I',PLAYDEN_PS4/'src','-I',PLAYDEN_PS4/'third_party/miniz',
-         '-I',deps/'include','-I',work/'third_party','-I',QRDIR,'-I',ROOT/'native/steam']
+         '-I',deps/'include','-I',work/'third_party','-I',QRDIR,'-I',ROOT/'native/steam','-I',ROOT/'native/epic']
 cc=['clang',*target,*include]
 cxx=['clang++-19',*target,'-nostdinc++','-isystem',VK/'sysroot/include/c++/v1',*include,'-std=c++17','-D_DEFAULT_SOURCE',
      '-DPLAYDEN_PLATFORM_PS5=1','-include',ROOT/'native/steam/orbis/orbis_net_fix.h']
@@ -126,6 +130,8 @@ def compile(compiler,source,name=None,strict=False,extra=()):
     run([*compiler,*extra,*(['-Wall','-Wextra','-Werror'] if strict else ['-w']),'-c',source,'-o',obj]);objects.append(obj)
 for name in BACKEND:compile(cxx,src/'steam/backend'/(name+'.cpp'))
 compile(cxx,src/'library/store.cpp')
+for name in EPIC_PROTOCOL:compile(cxx,src/'epic'/(name+'.cpp'),name='epic_'+name)
+for name in ('epic_session','epic_library','epic_account'):compile(cxx,ROOT/'native/epic'/(name+'.cpp'),strict=True)
 compile(cxx,ROOT/'native/steam/orbis/storage_none.cpp')
 compile(cc,QRDIR/'qrcodegen.c')
 compile(cc,ROOT/'native/steam/steam_tls.c',strict=True)
@@ -370,7 +376,8 @@ def shortcut(target,description,directory):
 desktop=work/'prefix/users/orbis/Desktop';desktop.mkdir(parents=True)
 (desktop/'Open Steam Client.lnk').write_bytes(shortcut('C:\\orbis\\steam-open.exe','Open Steam Client','C:\\orbis'))
 
-sources=['native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp','native/steam/steam_bigpicture.inc.cpp','native/steam/steam_layouts.inc.cpp','native/steam/steam_input_padmap.h',
+sources=[*sorted(str(p.relative_to(ROOT)) for p in (ROOT/'native/epic').rglob('*') if p.is_file()),
+         'native/steam/steam_client.cpp','native/steam/steam_storage_ui.inc.cpp','native/steam/steam_bigpicture.inc.cpp','native/steam/steam_layouts.inc.cpp','native/steam/steam_input_padmap.h',
          'native/steam/steam_bigpicture_state.inc.cpp','native/steam/steam_library_cache.inc.cpp','native/steam/steam_bp.cpp','native/steam/steam_bp.h',
          'native/steam/steam_covers.cpp','native/steam/steam_covers.h','native/steam/steam_nonsteam.cpp',
          'native/steam/steam_nonsteam.h','native/steam/steam_nonsteam_ui.inc.cpp','native/steam/steam_draw.c','native/steam/steam_draw.h',

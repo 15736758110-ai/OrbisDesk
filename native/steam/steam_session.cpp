@@ -126,9 +126,9 @@ class Reader {
   std::size_t at_ = 0;
 };
 
-// The key from session.key; with `create`, a new one when there is none.
-SessionFileError Key(const std::string& dir, bool create, Bytes* key) {
-  const std::string path = dir + "/session.key";
+// The key from <name>.key; with `create`, a new one when there is none.
+SessionFileError Key(const std::string& dir, const char* name, bool create, Bytes* key) {
+  const std::string path = dir + "/" + name + ".key";
   bool missing = false;
   if (ReadFile(path, key, &missing)) return key->size() == kKeyBytes ? SessionFileError::kNone : SessionFileError::kFormat;
   if (!missing) return SessionFileError::kRead;
@@ -153,28 +153,76 @@ const char* SessionFileErrorName(SessionFileError error) {
   return "unknown";
 }
 
-SessionFileError SessionFile::Load(playden::StoredSession* session) const {
-  Bytes sealed, key, plain;
-  Wipe wipe_key{key}, wipe_plain{plain};
+SessionFileError SealedLoad(const std::string& dir, const char* name, const std::uint8_t (&magic)[5],
+                            std::vector<std::uint8_t>* plain) {
+  Bytes sealed, key;
+  Wipe wipe_key{key};
   bool missing = false;
-  if (!ReadFile(dir_ + "/session.bin", &sealed, &missing))
+  if (!ReadFile(dir + "/" + name + ".bin", &sealed, &missing))
     return missing ? SessionFileError::kMissing : SessionFileError::kRead;
-  if (sealed.size() < sizeof(kMagic) + kNonceBytes + kTagBytes ||
-      !std::equal(kMagic, kMagic + sizeof(kMagic), sealed.begin()))
+  if (sealed.size() < sizeof(magic) + kNonceBytes + kTagBytes || !std::equal(magic, magic + sizeof(magic), sealed.begin()))
     return SessionFileError::kFormat;
-  if (const auto got = Key(dir_, false, &key); got != SessionFileError::kNone) return got;
-  const std::uint8_t* nonce = sealed.data() + sizeof(kMagic);
+  if (const auto got = Key(dir, name, false, &key); got != SessionFileError::kNone) return got;
+  const std::uint8_t* nonce = sealed.data() + sizeof(magic);
   const std::uint8_t* body = nonce + kNonceBytes;
-  const std::size_t body_size = sealed.size() - sizeof(kMagic) - kNonceBytes - kTagBytes;
-  plain.assign(body_size, 0);
+  const std::size_t body_size = sealed.size() - sizeof(magic) - kNonceBytes - kTagBytes;
+  plain->assign(body_size, 0);
   mbedtls_gcm_context gcm;
   mbedtls_gcm_init(&gcm);
   int rc = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key.data(), 256);
   if (!rc)
-    rc = mbedtls_gcm_auth_decrypt(&gcm, body_size, nonce, kNonceBytes, kMagic, sizeof(kMagic), body + body_size,
-                                  kTagBytes, body, plain.data());
+    rc = mbedtls_gcm_auth_decrypt(&gcm, body_size, nonce, kNonceBytes, magic, sizeof(magic), body + body_size,
+                                  kTagBytes, body, plain->data());
   mbedtls_gcm_free(&gcm);
-  if (rc) return SessionFileError::kDecrypt;
+  if (rc) {
+    mbedtls_platform_zeroize(plain->data(), plain->size());
+    plain->clear();
+    return SessionFileError::kDecrypt;
+  }
+  return SessionFileError::kNone;
+}
+
+SessionFileError SealedSave(const std::string& dir, const char* name, const std::uint8_t (&magic)[5],
+                            const std::vector<std::uint8_t>& plain) {
+  Bytes key, sealed;
+  Wipe wipe_key{key};
+  if (const auto got = Key(dir, name, true, &key); got != SessionFileError::kNone) return got;
+  sealed.assign(magic, magic + sizeof(magic));
+  sealed.resize(sizeof(magic) + kNonceBytes + plain.size() + kTagBytes);
+  std::uint8_t* nonce = sealed.data() + sizeof(magic);
+  std::uint8_t* body = nonce + kNonceBytes;
+  if (!Random(nonce, kNonceBytes)) return SessionFileError::kRandom;
+  mbedtls_gcm_context gcm;
+  mbedtls_gcm_init(&gcm);
+  int rc = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key.data(), 256);
+  if (!rc)
+    rc = mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT, plain.size(), nonce, kNonceBytes, magic, sizeof(magic),
+                                   plain.data(), body, kTagBytes, body + plain.size());
+  mbedtls_gcm_free(&gcm);
+  if (rc) return SessionFileError::kWrite;
+  return WriteFile(dir + "/" + name + ".bin", sealed) ? SessionFileError::kNone : SessionFileError::kWrite;
+}
+
+void SealedClear(const std::string& dir, const char* name) {
+  for (const char* suffix : {".bin", ".key", ".bin.tmp", ".key.tmp"}) {
+    const std::string path = dir + "/" + name + suffix;
+    // the bytes first, so a later look at the free blocks finds less
+    const int fd = open(path.c_str(), O_WRONLY);
+    if (fd >= 0) {
+      const off_t size = lseek(fd, 0, SEEK_END);
+      std::vector<std::uint8_t> zeros(size > 0 ? static_cast<std::size_t>(size) : 0);
+      if (!zeros.empty()) pwrite(fd, zeros.data(), zeros.size(), 0);
+      fsync(fd);
+      close(fd);
+    }
+    unlink(path.c_str());
+  }
+}
+
+SessionFileError SessionFile::Load(playden::StoredSession* session) const {
+  Bytes plain;
+  Wipe wipe_plain{plain};
+  if (const auto got = SealedLoad(dir_, "session", kMagic, &plain); got != SessionFileError::kNone) return got;
   Reader reader(plain);
   std::uint64_t steam_id = 0, has_cell = 0, cell = 0;
   playden::StoredSession loaded;
@@ -192,45 +240,17 @@ SessionFileError SessionFile::Load(playden::StoredSession* session) const {
 }
 
 SessionFileError SessionFile::Save(const playden::StoredSession& session) const {
-  Bytes key, plain, sealed;
-  Wipe wipe_key{key}, wipe_plain{plain};
-  if (const auto got = Key(dir_, true, &key); got != SessionFileError::kNone) return got;
+  Bytes plain;
+  Wipe wipe_plain{plain};
   Put(plain, session.steam_id, 8);
   Put(plain, session.cell_id ? 1 : 0, 1);
   Put(plain, session.cell_id.value_or(0), 4);
   PutString(plain, session.account_name);
   PutString(plain, session.refresh_token);
   PutString(plain, session.access_token);
-  sealed.assign(kMagic, kMagic + sizeof(kMagic));
-  sealed.resize(sizeof(kMagic) + kNonceBytes + plain.size() + kTagBytes);
-  std::uint8_t* nonce = sealed.data() + sizeof(kMagic);
-  std::uint8_t* body = nonce + kNonceBytes;
-  if (!Random(nonce, kNonceBytes)) return SessionFileError::kRandom;
-  mbedtls_gcm_context gcm;
-  mbedtls_gcm_init(&gcm);
-  int rc = mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key.data(), 256);
-  if (!rc)
-    rc = mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT, plain.size(), nonce, kNonceBytes, kMagic, sizeof(kMagic),
-                                   plain.data(), body, kTagBytes, body + plain.size());
-  mbedtls_gcm_free(&gcm);
-  if (rc) return SessionFileError::kWrite;
-  return WriteFile(dir_ + "/session.bin", sealed) ? SessionFileError::kNone : SessionFileError::kWrite;
+  return SealedSave(dir_, "session", kMagic, plain);
 }
 
-void SessionFile::Clear() const {
-  for (const char* name : {"/session.bin", "/session.key", "/session.bin.tmp", "/session.key.tmp"}) {
-    const std::string path = dir_ + name;
-    // the bytes first, so a later look at the free blocks finds less
-    const int fd = open(path.c_str(), O_WRONLY);
-    if (fd >= 0) {
-      const off_t size = lseek(fd, 0, SEEK_END);
-      std::vector<std::uint8_t> zeros(size > 0 ? static_cast<std::size_t>(size) : 0);
-      if (!zeros.empty()) pwrite(fd, zeros.data(), zeros.size(), 0);
-      fsync(fd);
-      close(fd);
-    }
-    unlink(path.c_str());
-  }
-}
+void SessionFile::Clear() const { SealedClear(dir_, "session"); }
 
 }  // namespace orbisdesk

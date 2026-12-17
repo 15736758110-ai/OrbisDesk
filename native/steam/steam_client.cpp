@@ -91,6 +91,9 @@
 #define DATA_DIR "/data/orbisdesk/steam"
 #define LIBRARY_FILE "/data/orbisdesk/steam-library.txt"
 #define GAMES_DIR "/data/orbisdesk/steam-games"
+// The Epic Games Store (native/epic): only inside OrbisDesk, where its games can be added to the library
+#define EPIC_STORE 1
+#define EPIC_DIR "/data/orbisdesk/epic"
 #elif !defined(STEAM_HOST)
 #include <orbis/Sysmodule.h>
 #include <orbis/libkernel.h>
@@ -102,6 +105,10 @@
 #define LIBRARY_FILE "/data/orbisdesk/steam-library.txt"
 #define GAMES_DIR "/data/orbisdesk/steam-games"
 #else
+#ifdef ORBISDESK_EPIC  // host checks of the Epic glue
+#define EPIC_STORE 1
+#define EPIC_DIR "epic-data"
+#endif
 #define STEAM_LOG "steam-client.txt"
 #define STEAM_LOG_PREVIOUS "steam-client.prev.txt"
 #define CA_BUNDLE "cacert.pem"
@@ -113,6 +120,9 @@
 #define CLIENT_VERSION "hosted"
 #else
 #define CLIENT_VERSION "S4"
+#endif
+#ifdef EPIC_STORE
+#include "epic_account.h"
 #endif
 
 namespace steam = playden::steam;
@@ -581,6 +591,11 @@ struct Game {
   bool family_shared = false;
   bool non_steam = false;            // added from the console (steam_nonsteam.h): `ns` holds it
   orbisdesk::NonSteamGame ns;
+  // An Epic Games Store game (native/epic, epic_ui.inc.cpp): listed under Epic Games, not installable yet. `app` is
+  // EpicAppId(epic_id), outside Steam's IDs and the non-Steam ones.
+  bool epic = false;
+  std::string epic_id;     // the catalog item ID
+  std::string epic_cover;  // its portrait art on an Epic image host, or empty
 };
 
 struct Library {

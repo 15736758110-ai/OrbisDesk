@@ -1,0 +1,58 @@
+diff --git a/src/steam/backend/http_client.cpp b/src/steam/backend/http_client.cpp
+index a1f2c6f..5da47ed 100644
+--- a/src/steam/backend/http_client.cpp
++++ b/src/steam/backend/http_client.cpp
+@@ -145,8 +145,10 @@ bool ValidRequest(const HttpRequest& request) {
+       request.body.size() > kMaxHttpResponseBytes ||
+       request.headers.size() > kMaxHttpResponseHeaderCount)
+     return false;
+-  if ((request.method != HttpMethod::kGet && request.method != HttpMethod::kPost && request.method != HttpMethod::kPut) ||
+-      (request.method == HttpMethod::kGet && !request.body.empty()))
++  if ((request.method != HttpMethod::kGet && request.method != HttpMethod::kPost && request.method != HttpMethod::kPut &&
++       request.method != HttpMethod::kDelete) ||
++      ((request.method == HttpMethod::kGet || request.method == HttpMethod::kDelete) && !request.body.empty()) ||
++      request.connect_timeout_ms > request.timeout_ms)
+     return false;
+   std::size_t total_header_bytes = 0;
+   for (const auto& header : request.headers) {
+@@ -303,6 +305,7 @@ class HttpClient::Impl {
+                      static_cast<curl_off_t>(request.body.size()));
+     } else {
+       PLAYDEN_SETOPT(CURLOPT_HTTPGET, 1L);
++      if (request.method == HttpMethod::kDelete) PLAYDEN_SETOPT(CURLOPT_CUSTOMREQUEST, "DELETE");
+     }
+ #undef PLAYDEN_SETOPT
+ 
+@@ -338,7 +341,10 @@ class HttpClient::Impl {
+         result = CURLE_OPERATION_TIMEDOUT;
+         goto cleanup;
+       }
+-      if (curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(remaining)) !=
++      const long connect_ms = request.connect_timeout_ms && request.connect_timeout_ms < remaining
++                                  ? static_cast<long>(request.connect_timeout_ms)
++                                  : static_cast<long>(remaining);
++      if (curl_easy_setopt(easy, CURLOPT_CONNECTTIMEOUT_MS, connect_ms) !=
+               CURLE_OK ||
+           curl_easy_setopt(easy, CURLOPT_TIMEOUT_MS, static_cast<long>(remaining)) != CURLE_OK)
+         goto cleanup;
+diff --git a/src/steam/backend/http_client.h b/src/steam/backend/http_client.h
+index 05d939a..2015f90 100644
+--- a/src/steam/backend/http_client.h
++++ b/src/steam/backend/http_client.h
+@@ -14,6 +14,7 @@ enum class HttpMethod {
+   kGet,
+   kPost,
+   kPut,  // body sent as-is; no default Content-Type is added
++  kDelete,  // OrbisDesk (Epic sign-out): no request body
+ };
+ 
+ enum class HttpError {
+@@ -45,6 +46,8 @@ struct HttpRequest {
+   std::vector<std::pair<std::string, std::string>> headers;
+   std::vector<std::uint8_t> body;
+   std::uint32_t timeout_ms = 10'000;
++  // OrbisDesk (Epic): how long connecting may take, within timeout_ms; 0: all of it.
++  std::uint32_t connect_timeout_ms = 0;
+   std::size_t max_response_bytes = 1024 * 1024;
+   // Also accept an http:// URL. Only for content checked by other means, such as Steam CDN chunks.
+   bool allow_plain_http = false;

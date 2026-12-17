@@ -257,8 +257,8 @@ void DrawCover(Painter& p, const Cover& cover, float x, float y, float w, float 
     p.Text(chip_x + 8, y + 12, 14, kInk, cover.drive);
     chip_x += bw + 6;
   }
-  if (cover.non_steam) {
-    const std::string text = "NON-STEAM";
+  if (cover.non_steam || cover.epic) {
+    const std::string text = cover.epic ? "EPIC" : "LOCAL";
     const float size = w > 150 ? 12 : 11, bw = p.Width(size, text) + 14;
     if (chip_x + bw < x + w - 30) {
       sd_round(c, chip_x, y + 8, bw, 26, 6, 0xd1050708);
@@ -341,7 +341,7 @@ void DrawLibrary(Painter& p, const LibraryView& view) {
   if (count) snprintf(range, sizeof(range), "GAMES %d\xe2\x80\x93%d OF %d", first + 1, std::min(first + 12, count), count);
   else snprintf(range, sizeof(range), "NO GAMES");
   p.Text(548, 300, 19, kDim, range);
-  p.TextRight(1776, 302, 17, kDim, "SORT  " + view.sort);
+  p.TextRight(1776, 302, 17, kDim, (view.store.empty() ? "" : "STORE  " + view.store + "     ") + "SORT  " + view.sort);
   const int cells = count + (view.add_tile ? 1 : 0);
   if (!count && !view.add_tile) p.Wrap(548, 360, 1200, 22, 32, kDim, view.empty, 3);
   for (int i = first; i < cells && i < first + 12; ++i) {
@@ -374,7 +374,7 @@ void DrawLibrary(Painter& p, const LibraryView& view) {
     p.HintBar({{kCross, "", "ADD A GAME"}, {kNoButton, kLeftRight, "VIEWS"}, {kNoButton, "L1 / R1", "SECTIONS"},
                {kNoButton, "OPTIONS", "POWER"}});
   else if (view.views_focus)  // 05.84: Triangle asks Steam for the library again
-    p.HintBar({{kCross, "", "SHOW"}, {kTriangle, "", "REFRESH LIBRARY"}, {kNoButton, kLeftRight, "VIEWS"},
+    p.HintBar({{kCross, "", "SHOW"}, {kSquare, "", "STORE"}, {kTriangle, "", "REFRESH LIBRARY"}, {kNoButton, kLeftRight, "VIEWS"},
                {kNoButton, "L1 / R1", "SECTIONS"}, {kNoButton, "OPTIONS", "POWER"}});
   else
     p.HintBar({{kCross, "", "DETAILS"}, {kSquare, "", "FAVORITE"}, {kTriangle, "", "SORT"},
@@ -728,6 +728,12 @@ void DrawSettings(Painter& p, const SettingsView& view) {
     const float at = (track - thumb) * static_cast<float>(first) / static_cast<float>(count - kVisible);
     sd_round(p.canvas(), 1748, 268, 6, track, 3, Alpha(kDim, 60));
     sd_round(p.canvas(), 1748, 268 + at, 6, thumb, 3, kAccent);
+    // which way the rest is
+    if (first > 0) {
+      sd_icon(p.canvas(), SD_ICON_UP, 1640, 224, 20, kDim);
+      p.Text(1664, 224, 16, kDim, "MORE");
+    }
+    if (first + shown < count) More(p, 1640, y - 4);
   }
   y += 24;
   float used = 0;
