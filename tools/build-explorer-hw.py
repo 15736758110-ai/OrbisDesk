@@ -505,7 +505,25 @@ static void orbis_dump_thread( DWORD tid )
         void *data;
 
         orbis_dump_address( tid, "frame", frame, context.Rip );
-        if (context.Rsp < stack_low || context.Rsp + 8 > stack_high || !orbis_dump_image( context.Rip, &base )) break;
+        if (context.Rsp < stack_low || context.Rsp + 8 > stack_high) break;
+        if (!orbis_dump_image( context.Rip, &base ))
+        {
+            /* 07.07 (run-0618: Vice City's repack installer, unarc's worker hung in VirtualFree with its rip in
+             * the console's libkernel, 0x800000f7c, and the walk ended there): code that is no PE has no unwind
+             * data here, so the stack's next words are shown raw; the host program's addresses among them are
+             * matched to its symbols afterwards */
+            ULONG_PTR words[48];
+            SIZE_T done = 0;
+            unsigned int i, count = 0;
+
+            if (!NtReadVirtualMemory( GetCurrentProcess(), (void *)context.Rsp, words,
+                                      min( sizeof(words), stack_high - context.Rsp ), &done ))
+                count = done / sizeof(words[0]);
+            for (i = 0; i + 4 <= count; i += 4)
+                ERR( "PWDUMP thread=%04lx stack rsp+%#x %Ix %Ix %Ix %Ix\\n", tid, i * 8, words[i], words[i + 1],
+                     words[i + 2], words[i + 3] );
+            break;
+        }
         if ((function = RtlLookupFunctionEntry( context.Rip, &base, NULL )))
             RtlVirtualUnwind( UNW_FLAG_NHANDLER, base, context.Rip, function, &context, &data, &establisher, NULL );
         else
