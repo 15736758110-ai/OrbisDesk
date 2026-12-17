@@ -29,6 +29,9 @@
 #include "steam_computer_name.h"
 
 #include "../../platform/ps4/pw_shell_open.h"  /* the launch requests' environment line */
+#include "../../platform/ps4/pw_execution_mode.h"
+
+#define PW_ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 
 /* Wine's MemoryWineLoadUnixLibByName (include/winternl.h), and the pad profile call's parameters
  * (tools/build-xinput-hw.py, struct xinput_profile_params) */
@@ -652,6 +655,7 @@ static void report_run(const char *how, unsigned long app, int args, const char 
 
 static HANDLE started_process;  /* the plan's process, kept by start_plan for --wait */
 static int game_waited;         /* start_plan has waited for the game already (an Online plan) */
+static DWORD launcher_process_id; /* excluded from the game-process count until its game exits */
 
 /* A tile's start (--wait): this program is the title's main program and no Explorer runs, so it answers the launch
  * requests Explorer answers on the desktop (tools/patch-explorer-open.py, platform/ps4/pw_shell_open.h) while an
@@ -947,6 +951,192 @@ static void run_gog_redists(unsigned long app, const char *plan_path, const char
     if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
 }
 
+/* Rockstar helper process support */
+struct saved_wide_env {
+    WCHAR value[MAX_PATH * 2];
+    int present;
+};
+
+static void save_wide_env(const WCHAR *name, struct saved_wide_env *saved)
+{
+    const DWORD n = GetEnvironmentVariableW(name, saved->value, PW_ARRAY_SIZE(saved->value));
+    saved->present = n != 0 && n < PW_ARRAY_SIZE(saved->value);
+    if (!saved->present) saved->value[0] = 0;
+}
+
+static void restore_wide_env(const WCHAR *name, const struct saved_wide_env *saved)
+{
+    SetEnvironmentVariableW(name, saved->present ? saved->value : NULL);
+}
+
+struct saved_execution_mode {
+    WCHAR normalized[MAX_PATH];
+    WCHAR key[MAX_PATH + 64];
+    WCHAR executable_path[MAX_PATH];
+    WCHAR mode[32];
+    int had_executable_path;
+    int had_mode;
+};
+
+static void restore_execution_mode(struct saved_execution_mode *saved)
+{
+    if (saved->had_executable_path)
+        set_string(HKEY_CURRENT_USER, saved->key, L"ExecutablePath", saved->executable_path);
+    else
+        delete_value(HKEY_CURRENT_USER, saved->key, L"ExecutablePath");
+    if (saved->had_mode)
+        set_string(HKEY_CURRENT_USER, saved->key, L"Mode", saved->mode);
+    else
+        delete_value(HKEY_CURRENT_USER, saved->key, L"Mode");
+    RegFlushKey(HKEY_CURRENT_USER);
+}
+
+/* A failed game start must not leave the separate helper around to poison the next attempt. */
+static void stop_rockstar_helper(HANDLE process)
+{
+    if (!process || process == INVALID_HANDLE_VALUE) return;
+    if (WaitForSingleObject(process, 0) == WAIT_TIMEOUT) {
+        if (TerminateProcess(process, ERROR_PROCESS_ABORTED))
+            WaitForSingleObject(process, INFINITE);
+        else
+            WaitForSingleObject(process, 5000);
+    }
+    CloseHandle(process);
+}
+
+/* The helper's ready file is shared through the Wine prefix. Accept only the complete decimal PID record it writes;
+ * a prefix, overflow, sign, or trailing data must not become another process's identity. */
+static int parse_rockstar_ready_pid(const char *text, size_t size, DWORD *pid)
+{
+    static const char prefix[] = "ok pid=";
+    size_t at = sizeof(prefix) - 1;
+    unsigned long value = 0;
+    if (size <= at || memcmp(text, prefix, at) || text[at] < '0' || text[at] > '9') return 0;
+    do {
+        const unsigned digit = (unsigned)(text[at] - '0');
+        if (value > (MAXDWORD - digit) / 10) return 0;
+        value = value * 10 + digit;
+        ++at;
+    } while (at < size && text[at] >= '0' && text[at] <= '9');
+    if (at < size && text[at] == '\r') ++at;
+    if (at < size && text[at] == '\n') ++at;
+    if (at != size || !value) return 0;
+    *pid = (DWORD)value;
+    return 1;
+}
+
+/* Start the Playden launcher in OrbisDesk's existing separate-process mode and wait for its readiness record. The
+ * scoped execution key is restored as soon as CreateProcess has consumed it, so no other Launcher.exe is affected. */
+static DWORD start_rockstar_helper(const char *image, const char *directory, const char *ready_path, unsigned wait_s,
+                                   HANDLE *process_out, DWORD *pid_out)
+{
+    WCHAR wide_image[MAX_PATH * 2], wide_directory[MAX_PATH * 2], wide_ready[MAX_PATH * 2];
+    if (!MultiByteToWideChar(CP_UTF8, 0, image, -1, wide_image, PW_ARRAY_SIZE(wide_image)) ||
+        !MultiByteToWideChar(CP_UTF8, 0, directory, -1, wide_directory, PW_ARRAY_SIZE(wide_directory)) ||
+        !MultiByteToWideChar(CP_UTF8, 0, ready_path, -1, wide_ready, PW_ARRAY_SIZE(wide_ready)))
+        return ERROR_INVALID_DATA;
+
+    struct saved_execution_mode saved = {0};
+    if (!pw_execution_key(wide_image, saved.normalized, saved.key)) return ERROR_INVALID_NAME;
+    read_string(HKEY_CURRENT_USER, saved.key, L"ExecutablePath", saved.executable_path,
+                PW_ARRAY_SIZE(saved.executable_path));
+    read_string(HKEY_CURRENT_USER, saved.key, L"Mode", saved.mode, PW_ARRAY_SIZE(saved.mode));
+    saved.had_executable_path = saved.executable_path[0] != 0;
+    saved.had_mode = saved.mode[0] != 0;
+
+    WCHAR ready_dir[MAX_PATH * 2];
+    lstrcpynW(ready_dir, wide_ready, PW_ARRAY_SIZE(ready_dir));
+    WCHAR *slash = wcsrchr(ready_dir, L'\\');
+    if (!slash) return ERROR_INVALID_NAME;
+    *slash = 0;
+    CreateDirectoryW(ready_dir, NULL);
+    DeleteFileW(wide_ready);
+
+    if (!set_string(HKEY_CURRENT_USER, saved.key, L"ExecutablePath", saved.normalized) ||
+        !set_string(HKEY_CURRENT_USER, saved.key, L"Mode", L"separate") || RegFlushKey(HKEY_CURRENT_USER)) {
+        restore_execution_mode(&saved);
+        return ERROR_WRITE_FAULT;
+    }
+    STARTUPINFOW si;
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi;
+    memset(&pi, 0, sizeof(pi));
+    WCHAR command[MAX_PATH * 2];
+    swprintf(command, PW_ARRAY_SIZE(command), L"\"%ls\"", wide_image);
+    WCHAR helper_dir[MAX_PATH * 2];
+    lstrcpynW(helper_dir, wide_image, PW_ARRAY_SIZE(helper_dir));
+    slash = wcsrchr(helper_dir, L'\\');
+    if (!slash) {
+        restore_execution_mode(&saved);
+        return ERROR_INVALID_NAME;
+    }
+    *slash = 0;
+    struct saved_wide_env helper_env;
+    save_wide_env(L"RGSC_HELPER_DIR", &helper_env);
+    if (!SetEnvironmentVariableW(L"RGSC_HELPER_DIR", helper_dir)) {
+        const DWORD error = GetLastError();
+        restore_execution_mode(&saved);
+        return error ? error : ERROR_ENVVAR_NOT_FOUND;
+    }
+    const BOOL started = CreateProcessW(wide_image, command, NULL, NULL, FALSE, 0, NULL,
+                                        wide_directory[0] ? wide_directory : NULL, &si, &pi);
+    const DWORD create_error = started ? ERROR_SUCCESS : GetLastError();
+    restore_wide_env(L"RGSC_HELPER_DIR", &helper_env);
+    restore_execution_mode(&saved);
+    if (!started) {
+        DeleteFileW(wide_ready);
+        return create_error ? create_error : ERROR_GEN_FAILURE;
+    }
+    CloseHandle(pi.hThread);
+    if (!pi.dwProcessId || pi.dwProcessId == GetCurrentProcessId()) {
+        stop_rockstar_helper(pi.hProcess);
+        DeleteFileW(wide_ready);
+        return ERROR_INVALID_STATE;
+    }
+
+    const DWORD timeout = (wait_s ? wait_s : 90) * 1000;
+    const DWORD start = GetTickCount();
+    DWORD launcher_pid = 0;
+    for (;;) {
+        char ready[128] = {0};
+        DWORD got = 0;
+        HANDLE file = CreateFileW(wide_ready, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL,
+                                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file != INVALID_HANDLE_VALUE) {
+            ReadFile(file, ready, sizeof(ready) - 1, &got, NULL);
+            CloseHandle(file);
+            ready[got] = 0;
+            parse_rockstar_ready_pid(ready, got, &launcher_pid);
+            if (launcher_pid) break;
+            if (!strncmp(ready, "failed ", 7)) {
+                stop_rockstar_helper(pi.hProcess);
+                DeleteFileW(wide_ready);
+                return ERROR_GEN_FAILURE;
+            }
+        }
+        if (WaitForSingleObject(pi.hProcess, 0) == WAIT_OBJECT_0) {
+            CloseHandle(pi.hProcess);
+            DeleteFileW(wide_ready);
+            return ERROR_PROCESS_ABORTED;
+        }
+        if (GetTickCount() - start >= timeout) {
+            stop_rockstar_helper(pi.hProcess);
+            DeleteFileW(wide_ready);
+            return ERROR_TIMEOUT;
+        }
+        wait_pumping(NULL, 250);
+    }
+    if (launcher_pid != pi.dwProcessId) {
+        stop_rockstar_helper(pi.hProcess);
+        DeleteFileW(wide_ready);
+        return ERROR_INVALID_DATA;
+    }
+    *process_out = pi.hProcess;
+    *pid_out = launcher_pid;
+    return ERROR_SUCCESS;
+}
+
 /* ---- Valve Steam (Online) (docs/STEAM_ONLINE.md) ----
  * The plan says "state=online": the title's Steam client holds the signed-in account, so it starts the game as its
  * Play does (the Valve client, the account handoff, the Valve Steam host, then the game through the title's launch
@@ -1037,7 +1227,7 @@ static int start_online(const char *how, unsigned long app, const char *extra)
 }
 
 /* Starts the plan of `app` with `extra` (UTF-8) after its command line. 0 started; 1 not (shown); 3 no plan. */
-static int start_plan(const char *how, unsigned long app, const char *extra)
+static int start_plan(const char *how, unsigned long app, const char *extra, int rockstar_handoff)
 {
     WCHAR path[MAX_PATH];
     swprintf(path, MAX_PATH, PLAN_DIR L"%lu.plan", app);
@@ -1057,6 +1247,8 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
     char state[16], message[512], image[MAX_PATH * 3], command[3072], directory[MAX_PATH * 3], ini[8];
     char seed[MAX_PATH * 3] = {0}, seed_state[MAX_PATH * 3] = {0};
     char redist_plan[MAX_PATH * 3] = {0}, redist_done[MAX_PATH * 3] = {0};
+    char helper_image[MAX_PATH * 3] = {0}, helper_directory[MAX_PATH * 3] = {0};
+    char helper_ready[MAX_PATH * 3] = {0}, helper_credential[MAX_PATH * 3] = {0}, helper_wait_text[16] = {0};
     plan_value(plan, "state", state, sizeof(state));
     plan_value(plan, "message", message, sizeof(message));
     plan_value(plan, "image", image, sizeof(image));
@@ -1067,6 +1259,11 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
     plan_value(plan, "registry_state", seed_state, sizeof(seed_state));
     plan_value(plan, "redist_plan", redist_plan, sizeof(redist_plan));
     plan_value(plan, "redist_done", redist_done, sizeof(redist_done));
+    plan_value(plan, "helper_image", helper_image, sizeof(helper_image));
+    plan_value(plan, "helper_directory", helper_directory, sizeof(helper_directory));
+    plan_value(plan, "helper_ready", helper_ready, sizeof(helper_ready));
+    plan_value(plan, "helper_credential", helper_credential, sizeof(helper_credential));
+    plan_value(plan, "helper_wait", helper_wait_text, sizeof(helper_wait_text));
     imported_seed_paths(app, directory, seed, sizeof(seed), seed_state, sizeof(seed_state));
     /* Valve Steam (Online), and a Steam Cloud game in the other modes ("state=client"): prepared by the title's
      * Steam client first (start_online), after the one-time title seed below */
@@ -1074,6 +1271,11 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
     if ((strcmp(state, "ok") && !online) || !image[0]) {
         report_run(how, app, args, "blocked", 0, 0);
         show_utf8(message[0] ? message : "This game can't be started from here.", MB_ICONWARNING);
+        return 1;
+    }
+    if (rockstar_handoff && (!online || !helper_image[0] || app != 12210)) {
+        report_run(how, app, args, "rockstar-handoff", 0, ERROR_INVALID_DATA);
+        show_utf8("The Rockstar handoff is not prepared for this Steam launch.", MB_ICONERROR);
         return 1;
     }
     if (seed[0] || seed_state[0]) {
@@ -1089,15 +1291,13 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
             return 1;
         }
     }
-    /* a GOG game's redistributables, once (run_gog_redists): whatever they come to, the game starts */
+    /* A GOG game's redistributables, once: whatever they come to, the game starts. */
     if (redist_plan[0] && redist_done[0]) run_gog_redists(app, redist_plan, redist_done);
-    if (online) return start_online(how, app, extra);
+    if (online && !rockstar_handoff) return start_online(how, app, extra);
     char app_text[16];
-    /* a non-Steam game's ID (its top bit; a PS4 Home tile, native/home_link.h hl_next_files) is no Steam app: no
-     * running app, as its Play in Big Picture registers (ClaimSteamRegistration(0)) */
-    /* nor is an Epic or GOG game's (0x20000000 and up, far above Steam's app ids; GOG's Play with a registry seed) */
+    /* Home, Epic and GOG entries are not Steam app ids; Rockstar already has the signed-in Steam host. */
     snprintf(app_text, sizeof(app_text), " %lu", app >= 0x20000000UL ? 0UL : app);
-    register_steam(app_text);
+    if (!rockstar_handoff) register_steam(app_text);
     if (!strcmp(ini, "1")) {
         WCHAR from[MAX_PATH];
         swprintf(from, MAX_PATH, PLAN_DIR L"%lu.ini", app);
@@ -1107,6 +1307,82 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
                       MB_ICONERROR);
             return 1;
         }
+    }
+
+    HANDLE helper_process = NULL;
+    DWORD helper_pid = 0;
+    int baseline = 0;
+    if (helper_image[0]) {
+        WCHAR ready_wide[MAX_PATH * 3], helper_wide[MAX_PATH * 3], credential_wide[MAX_PATH * 3], pid_text[16];
+        DWORD timeout = helper_wait_text[0] ? (DWORD)strtoul(helper_wait_text, NULL, 10) : 90;
+        if (!timeout || timeout > 180 ||
+            !MultiByteToWideChar(CP_UTF8, 0, helper_image, -1, helper_wide, PW_ARRAY_SIZE(helper_wide)) ||
+            !MultiByteToWideChar(CP_UTF8, 0, helper_ready, -1, ready_wide, PW_ARRAY_SIZE(ready_wide)) ||
+            !helper_credential[0] ||
+            !MultiByteToWideChar(CP_UTF8, 0, helper_credential, -1, credential_wide,
+                                 PW_ARRAY_SIZE(credential_wide))) {
+            if (helper_credential[0] && MultiByteToWideChar(CP_UTF8, 0, helper_credential, -1, credential_wide,
+                                                            PW_ARRAY_SIZE(credential_wide)))
+                DeleteFileW(credential_wide);
+            report_run(how, app, args, "rockstar-helper", 0, ERROR_INVALID_DATA);
+            show_utf8("The Rockstar launcher helper settings are invalid.", MB_ICONERROR);
+            return 1;
+        }
+        const DWORD helper_error = start_rockstar_helper(helper_image, helper_directory, helper_ready, timeout,
+                                                         &helper_process, &helper_pid);
+        if (helper_error) {
+            DeleteFileW(credential_wide);
+            report_run(how, app, args, "rockstar-helper", 0, helper_error);
+            show_utf8("The Rockstar launcher helper could not start or become ready.", MB_ICONERROR);
+            return 1;
+        }
+        /* Exclude the newly-started launcher before taking the baseline. Otherwise the baseline
+         * would count the helper, and the game's one process would look like no process increase. */
+        launcher_process_id = helper_pid;
+        char first[MAX_PATH] = {0};
+        baseline = game_processes(first, sizeof(first));
+        if (baseline < 0) {
+            stop_rockstar_helper(helper_process);
+            launcher_process_id = 0;
+            DeleteFileW(ready_wide);
+            DeleteFileW(credential_wide);
+            report_run(how, app, args, "rockstar-helper", 0, ERROR_GEN_FAILURE);
+            show_utf8("OrbisDesk could not monitor the Rockstar launcher helper.", MB_ICONERROR);
+            return 1;
+        }
+        struct saved_wide_env saved_pid, saved_image;
+        save_wide_env(L"PW_LAUNCHER_PID", &saved_pid);
+        save_wide_env(L"PW_LAUNCHER_IMAGE", &saved_image);
+        swprintf(pid_text, PW_ARRAY_SIZE(pid_text), L"%lu", helper_pid);
+        DWORD error = ERROR_SUCCESS;
+        if (!SetEnvironmentVariableW(L"PW_LAUNCHER_PID", pid_text) ||
+            !SetEnvironmentVariableW(L"PW_LAUNCHER_IMAGE", helper_wide))
+            error = GetLastError() ? GetLastError() : ERROR_ENVVAR_NOT_FOUND;
+        else
+            error = create_plan_process(image, command, directory, extra);
+        restore_wide_env(L"PW_LAUNCHER_PID", &saved_pid);
+        restore_wide_env(L"PW_LAUNCHER_IMAGE", &saved_image);
+        if (error) {
+            stop_rockstar_helper(helper_process);
+            launcher_process_id = 0;
+            DeleteFileW(ready_wide);
+            DeleteFileW(credential_wide);
+            report_run(how, app, args, "rockstar-helper", 0, error);
+            if (error != ERROR_INVALID_DATA) {
+                char text[160];
+                snprintf(text, sizeof(text), "Windows could not start the game: error %lu.", error);
+                show_utf8(text, MB_ICONERROR);
+            }
+            return 1;
+        }
+        report_run(how, app, args, "rockstar-helper", 1, 0);
+        wait_for_game(app, baseline);
+        game_waited = 1;
+        stop_rockstar_helper(helper_process);
+        launcher_process_id = 0;
+        DeleteFileW(ready_wide);
+        DeleteFileW(credential_wide);
+        return 0;
     }
     const DWORD error = create_plan_process(image, command, directory, extra);
     report_run(how, app, args, "ok", !error, error);
@@ -1127,7 +1403,7 @@ static int background_process(const WCHAR *name, DWORD pid)
     static const WCHAR *const hosts[] = {L"services.exe", L"winedevice.exe", L"plugplay.exe", L"rpcss.exe",
                                          L"svchost.exe", L"wineboot.exe", L"winemenubuilder.exe", L"conhost.exe",
                                          L"explorer.exe", L"start.exe", L"cmd.exe"};
-    if (pid == GetCurrentProcessId()) return 1;
+    if (pid == GetCurrentProcessId() || (launcher_process_id && pid == launcher_process_id)) return 1;
     for (unsigned i = 0; i < sizeof(hosts) / sizeof(hosts[0]); i++)
         if (!lstrcmpiW(name, hosts[i])) return 1;
     return 0;
@@ -1225,7 +1501,7 @@ static int play_game(const char *args)
     if (!app) return 2;
     const int wait = strstr(args, "--wait") != NULL;
     serve_launches = wait;  /* a tile: no Explorer answers launch requests (serve_title_launch) */
-    const int rc = start_plan("shortcut", app, "");
+    const int rc = start_plan("shortcut", app, "", 0);
     if (!rc && wait && !game_waited) wait_for_game(app, 0);
     if (rc == 3)
         show_utf8("This game's start is not prepared yet. Open the Steam client once, or choose Create shortcuts in its "
@@ -1242,6 +1518,19 @@ static int store_game(const char *args)
     if (!app || app < 0x20000000UL) return 2;  /* Epic's and GOG's ids only (Epic's have the top bit) */
     serve_launches = strstr(args, "--wait") != NULL;  /* a tile: no Explorer answers launch requests */
     return start_online("store", app, "");
+}
+
+
+/* Called only after the native Steam host has prepared an Online launch. It bypasses the second Online request and
+ * executes the helper handoff already recorded in the title's launch plan. Remaining command-line text is forwarded
+ * to the game, like steam://run's arguments. */
+static int play_rockstar(const char *args)
+{
+    char *end = NULL;
+    const unsigned long app = strtoul(args, &end, 10);
+    if (!app || app != 12210) return 2;
+    while (end && (*end == ' ' || *end == '\t')) ++end;
+    return start_plan("rockstar", app, end ? end : "", 1);
 }
 
 /* %XX decoded in place */
@@ -1295,7 +1584,7 @@ static int run_url(const char *command)
     unsigned long app = 0;
     char args[4096];
     if (!parse_run_url(command, &app, args, sizeof(args))) return -1;  /* another steam:// URL: the client opens */
-    const int rc = start_plan("url", app, args);
+    const int rc = start_plan("url", app, args, 0);
     return rc == 3 ? -1 : rc;  /* no plan yet: the client opens, as for any other URL */
 }
 
@@ -1360,6 +1649,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR runtime_command
     const char *what = !strncmp(command, "--prepare-steam-host", 20) ? "prepare-steam-host"
                        : !strncmp(command, "--register", 10) ? "register"
                        : !strncmp(command, "--ubisoft", 9) ? "ubisoft"
+                       : !strncmp(command, "--play-rockstar", 15) ? "play-rockstar"
                        : !strncmp(command, "--play", 6)    ? "play"
                        : !strncmp(command, "--store", 7)   ? "store"
                        : _strnicmp(command, "steam://", 8) == 0 || strstr(command, "steam://") ? "url"
@@ -1369,6 +1659,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR runtime_command
     if (!strncmp(command, "--prepare-steam-host", 20)) return prepare_steam_host();
     if (!strncmp(command, "--register", 10)) return register_steam(command + 10);
     if (!strncmp(command, "--ubisoft", 9)) return register_ubisoft_only(command + 9);
+    if (!strncmp(command, "--play-rockstar", 15)) return play_rockstar(command + 15);
     if (!strncmp(command, "--play", 6)) return play_game(command + 6);
     if (!strncmp(command, "--store", 7)) return store_game(command + 7);
     if (command[0]) {

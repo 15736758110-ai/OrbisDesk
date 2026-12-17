@@ -81,9 +81,13 @@ struct ps4_guest
     DWORD_PTR affinity;             /* W275: the one core its threads run on, or 0 */
     INIT_ONCE version_once;          /* 04.59: version queries are cached per guest, not per desktop */
     RTL_OSVERSIONINFOEXW version_info;
+    /* A storefront helper is a separate Wine process. Keep its visible identity with this game guest because
+     * OrbisDesk runs unrelated programs as threads of the shared explorer process. */
+    DWORD launcher_pid;
+    WCHAR launcher_image[MAX_PATH];
 };
-/* TEB.UserReserved[0..1] holds the guest of the thread; [2] marks a guest image load; [4] asks ntdll for memory
- * below 4 GiB (05.91, PS4_GUEST_LOW_MEMORY below) */
+/* TEB.UserReserved[0..1] holds the guest; [2] marks a guest image load; [3] is ntdll's process-state counter;
+ * [4] asks ntdll for memory below 4 GiB (05.91, PS4_GUEST_LOW_MEMORY below). */
 #define PS4_GUEST_LOADING 0x47345350
 /* 05.91 (Crysis 64, W303 05.90 run-0142: CrySoundSystem.dll stored a heap pointer of 0x2_0ad1_6ef8 in 32 bits and
  * faulted on 0x0ad1_6ef8): Windows gives a 64-bit process whose EXE lacks IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA
@@ -174,6 +178,9 @@ static inline const WCHAR *ps4_log_cmdline( const WCHAR *cmd, WCHAR *out, SIZE_T
 }
 '''
 (overlay/'kernelbase').mkdir(parents=True,exist_ok=True);(overlay/'kernelbase/ps4_guest.h').write_text(GUEST_H)
+# ntdll reads launcher identity from the same guest object. Its UserReserved[3] slot is already
+# ntdll's process-state counter, so do not use it for per-guest identity.
+(overlay/'ntdll').mkdir(parents=True,exist_ok=True);(overlay/'ntdll/ps4_guest.h').write_text(GUEST_H)
 for header in ('pw_execution_mode.h','pw_execution_policy.h'):
     shutil.copyfile(ROOT/'platform/ps4'/header,overlay/'kernelbase'/header)
 
@@ -3236,6 +3243,172 @@ revise('kernelbase','process','''    UINT i;
 # W208 (W207: Pale Moon's unhandled fault took the whole title down through ntdll's
 # NtTerminateProcess): an unhandled exception on a guest thread ends the guest only.
 revise('kernelbase','debug','#include "kernelbase.h"','#include "kernelbase.h"\n#include "ps4_guest.h"','Guest state.')
+revise('ntdll','process','''#include "unix_private.h"''','''#include "unix_private.h"
+#include "ps4_guest.h"''','Read the game-scoped launcher identity from shared guest state.', 'dlls/ntdll/unix/process.c')
+revise('ntdll','system','''#include "unix_private.h"''','''#include "unix_private.h"
+#include "ps4_guest.h"''','Read the game-scoped launcher identity from shared guest state.', 'dlls/ntdll/unix/system.c')
+revise('ntdll','process','''                            pbi.UniqueProcessId = reply->pid;
+                            pbi.InheritedFromUniqueProcessId = reply->ppid;
+                            if (is_old_wow64())''','''                            pbi.UniqueProcessId = reply->pid;
+                            pbi.InheritedFromUniqueProcessId = reply->ppid;
+                            /* This guest's helper is its visible parent; other guests keep Wine's real parent. */
+                            {
+                                struct ps4_guest *guest = ps4_guest_current();
+                                if (guest && guest->launcher_pid &&
+                                    reply->pid == HandleToULong( NtCurrentTeb()->ClientId.UniqueProcess ))
+                                    pbi.InheritedFromUniqueProcessId = UlongToHandle( guest->launcher_pid );
+                            }
+                            if (is_old_wow64())''',
+       'Report the helper PID as ProcessBasicInformation parent for its game guest.', 'dlls/ntdll/unix/process.c')
+revise('ntdll','process','''                            pbi.UniqueProcessId = reply->pid;
+                            pbi.InheritedFromUniqueProcessId = reply->ppid;
+                        }
+                    }
+                    SERVER_END_REQ;
+
+                    memcpy( info, &pbi, sizeof(PROCESS_BASIC_INFORMATION64) );''','''                            pbi.UniqueProcessId = reply->pid;
+                            pbi.InheritedFromUniqueProcessId = reply->ppid;
+                            {
+                                struct ps4_guest *guest = ps4_guest_current();
+                                if (guest && guest->launcher_pid &&
+                                    reply->pid == HandleToULong( NtCurrentTeb()->ClientId.UniqueProcess ))
+                                    pbi.InheritedFromUniqueProcessId = UlongToHandle( guest->launcher_pid );
+                            }
+                        }
+                    }
+                    SERVER_END_REQ;
+
+                    memcpy( info, &pbi, sizeof(PROCESS_BASIC_INFORMATION64) );''',
+       'Report the helper PID as NtWow64QueryInformationProcess64 parent for its game guest.', 'dlls/ntdll/unix/process.c')
+revise('ntdll','system','''            nt_process->UniqueProcessId = UlongToHandle(server_process->pid);
+            nt_process->ParentProcessId = UlongToHandle(server_process->parent_pid);''','''            struct ps4_guest *guest = ps4_guest_current();
+            nt_process->UniqueProcessId = UlongToHandle(server_process->pid);
+            nt_process->ParentProcessId = UlongToHandle(server_process->parent_pid);
+            if (guest && guest->launcher_pid &&
+                server_process->pid == HandleToULong( NtCurrentTeb()->ClientId.UniqueProcess ))
+                nt_process->ParentProcessId = UlongToHandle( guest->launcher_pid );''',
+       'Report the helper PID as SystemProcessInformation parent for its game guest.', 'dlls/ntdll/unix/system.c')
+revise('kernelbase','debug','''/***********************************************************************
+ *         EnumProcessModulesEx   (kernelbase.@)''','''/* A separate launcher process cannot be read through the shared explorer address space. Report its identity as
+ * one synthetic module, and only to threads of the game that was started beside that launcher. */
+static BOOL ps4_is_launcher_process( HANDLE process )
+{
+    struct ps4_guest *guest = ps4_guest_current();
+    return guest && guest->launcher_pid && guest->launcher_image[0] && process != GetCurrentProcess() &&
+           GetProcessId( process ) == guest->launcher_pid;
+}
+
+static const WCHAR *ps4_launcher_image(void)
+{
+    struct ps4_guest *guest = ps4_guest_current();
+    return guest && guest->launcher_pid && guest->launcher_image[0] ? guest->launcher_image : NULL;
+}
+
+/***********************************************************************
+ *         EnumProcessModulesEx   (kernelbase.@)''',
+       'Add a game-scoped module identity for the external launcher.')
+revise('kernelbase','debug','''    TRACE( "(%p, %p, %ld, %p, %ld)\\n", process, module, count, needed, filter );
+
+    if (process != GetCurrentProcess())
+    {
+        if (!IsWow64Process( process, &target_wow64 )) return FALSE;
+    }
+    else target_wow64 = is_wow64;
+
+    if (filter & ~LIST_MODULES_ALL)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    list_mode = filter & LIST_MODULES_ALL;''','''    TRACE( "(%p, %p, %ld, %p, %ld)\\n", process, module, count, needed, filter );
+
+    if (process != GetCurrentProcess())
+    {
+        if (!IsWow64Process( process, &target_wow64 )) return FALSE;
+    }
+    else target_wow64 = is_wow64;
+
+    if (filter & ~LIST_MODULES_ALL)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    list_mode = filter & LIST_MODULES_ALL;
+
+    if (count && !module)
+    {
+        SetLastError( ERROR_NOACCESS );
+        return FALSE;
+    }
+    if (ps4_is_launcher_process( process ))
+    {
+        if (count >= sizeof(HMODULE) && module) module[0] = (HMODULE)0x10000000;
+        if (needed) *needed = sizeof(HMODULE);
+        return TRUE;
+    }
+
+    /* Can't access a 64-bit process from WOW64. */
+    if (is_wow64 && !target_wow64)
+    {
+        SetLastError( ERROR_PARTIAL_COPY );
+        return FALSE;
+    }''',
+       'Answer module enumeration for the scoped launcher process.')
+revise('kernelbase','debug','''DWORD WINAPI DECLSPEC_HOTPATCH GetModuleBaseNameW( HANDLE process, HMODULE module,
+                                                   WCHAR *name, DWORD size )
+{
+    BOOL wow64, found = FALSE;
+
+    if (!IsWow64Process( process, &wow64 )) return 0;''','''DWORD WINAPI DECLSPEC_HOTPATCH GetModuleBaseNameW( HANDLE process, HMODULE module,
+                                                   WCHAR *name, DWORD size )
+{
+    BOOL wow64, found = FALSE;
+
+    /* PSAPI callers may pass NULL for the executable module. The synthetic process has one image either way. */
+    if (ps4_is_launcher_process( process ))
+    {
+        const WCHAR *image = ps4_launcher_image(), *base = image, *p;
+        DWORD length;
+        if (!name || !size) { SetLastError( ERROR_INVALID_PARAMETER ); return 0; }
+        for (p = image; *p; p++) if (*p == '\\\\' || *p == '/') base = p + 1;
+        length = lstrlenW( base );
+        if (length >= size) length = size - 1;
+        memcpy( name, base, length * sizeof(WCHAR) );
+        name[length] = 0;
+        return length;
+    }
+
+    if (!IsWow64Process( process, &wow64 )) return 0;''',
+       'Answer the helper module basename without reading its address space.')
+revise('kernelbase','debug','''DWORD WINAPI DECLSPEC_HOTPATCH GetModuleFileNameExW( HANDLE process, HMODULE module,
+                                                     WCHAR *name, DWORD size )
+{
+    BOOL wow64, found = FALSE;
+    DWORD len = 0;
+
+    if (!size) return 0;
+
+    if (module)''','''DWORD WINAPI DECLSPEC_HOTPATCH GetModuleFileNameExW( HANDLE process, HMODULE module,
+                                                     WCHAR *name, DWORD size )
+{
+    BOOL wow64, found = FALSE;
+    DWORD len = 0;
+
+    if (!name || !size) { SetLastError( ERROR_INVALID_PARAMETER ); return 0; }
+
+    /* PSAPI callers may pass NULL for the executable module. The synthetic process has one image either way. */
+    if (ps4_is_launcher_process( process ))
+    {
+        const WCHAR *image = ps4_launcher_image();
+        len = lstrlenW( image );
+        if (len >= size) len = size - 1;
+        memcpy( name, image, len * sizeof(WCHAR) );
+        name[len] = 0;
+        return len;
+    }
+
+    if (module)''',
+       'Answer the helper module path without reading its address space.')
 revise('kernelbase','debug','''        if (top_filter && !nested)
         {
             LONG ret = top_filter( epointers );
@@ -3430,6 +3603,23 @@ revise('kernelbase','process','''    if (!(guest = RtlAllocateHeap( GetProcessHe
     }
     if (!(guest = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*guest) ))) return FALSE;''',
        'A guest starting its own program again (W210).')
+revise('kernelbase','process','''    if (!(guest = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*guest) ))) return FALSE;''','''    if (!(guest = RtlAllocateHeap( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*guest) ))) return FALSE;
+    /* Capture this launch's helper identity before its temporary environment is restored. */
+    {
+        WCHAR pid_text[16], image[MAX_PATH], *end;
+        DWORD pid_chars = GetEnvironmentVariableW( L"PW_LAUNCHER_PID", pid_text, ARRAY_SIZE(pid_text) );
+        DWORD image_chars = GetEnvironmentVariableW( L"PW_LAUNCHER_IMAGE", image, ARRAY_SIZE(image) );
+        ULONG_PTR pid = pid_chars && pid_chars < ARRAY_SIZE(pid_text) ? wcstoul( pid_text, &end, 10 ) : 0;
+
+        if (pid && pid <= MAXDWORD && end != pid_text && !*end && image_chars && image_chars < ARRAY_SIZE(image))
+        {
+            guest->launcher_pid = (DWORD)pid;
+            lstrcpynW( guest->launcher_image, image, ARRAY_SIZE(guest->launcher_image) );
+            ERR( "PWGUEST launcher_identity app=%s pid=%lu image=%s\\n", debugstr_w(app_name),
+                 guest->launcher_pid, debugstr_w(guest->launcher_image) );
+        }
+    }''',
+       'Copy the separate launcher identity into only the matching game guest.')
 revise('kernelbase','process','''    ps4_guest_note_modules( guest );  /* W208 */''','''    ps4_guest_note_modules( guest );  /* W208 */
     guest->ended = CreateEventW( NULL, TRUE, FALSE, NULL );  /* W210 */''','The end of a guest, as an event (W210).')
 revise('kernelbase','process','''        ps4_guest_live_remove( guest );  /* W209 */''','''        ps4_guest_live_remove( guest );  /* W209 */

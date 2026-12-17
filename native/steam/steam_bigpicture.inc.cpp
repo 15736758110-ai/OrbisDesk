@@ -6,7 +6,6 @@
 // through Explorer. Logs carry events and counts, never a game or the account.
 
 #include "../../platform/ps4/pw_steamstub_profile.h"
-
 #ifdef STEAM_UI_HOSTED
 #include <orbis/Rtc.h>
 #endif
@@ -208,6 +207,7 @@ struct Shell {
   std::string library_refresh_note;
   std::vector<orbisdesk::GameStorage> drives;
   bool drives_loaded = false;
+  std::unique_ptr<playden::runtime::PhoneRelay> rockstar_relay;
   // a game Play started that is still in front (the client came back over it)
   std::uint32_t running_app = 0;
   unsigned running_token = 0;
@@ -244,6 +244,166 @@ bool GogPlay(Shell& shell, const Game& game);
 // Create shortcuts: an installed store game's (prefix false: no OrbisDesk prefix; skipped "not installed": none here)
 orbisdesk::ShortcutResult EpicShortcutsFor(Shell& shell, const Game& game);
 orbisdesk::ShortcutResult GogShortcutsFor(Shell& shell, const Game& game);
+
+bool Confirm(const std::string& label, const std::string& title, const std::string& text, const std::string& yes,
+             const std::string& no, bool warn, int focus = 0);
+void Splash(const std::string& what, int percent = -1);
+
+std::string RockstarSettingValue() {
+  const auto account = orbisdesk::rockstar::Account();
+  switch (account.state) {
+    case playden::runtime::PublisherAccountState::kSignedIn:
+      return account.display.empty() ? "SIGNED IN" : account.display;
+    case playden::runtime::PublisherAccountState::kExpired: return "SIGN IN AGAIN";
+    case playden::runtime::PublisherAccountState::kSignedOut: return "SIGN IN";
+  }
+  return "SIGN IN";
+}
+
+std::optional<std::string> RockstarSignInPage(const std::string& path) {
+  const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0) return std::nullopt;
+  std::string page;
+  char buffer[16 * 1024];
+  bool ok = true;
+  for (;;) {
+    const auto got = ::read(fd, buffer, sizeof(buffer));
+    if (got < 0 && errno == EINTR) continue;
+    if (got <= 0) {
+      ok = got == 0;
+      break;
+    }
+    page.append(buffer, static_cast<std::size_t>(got));
+    if (page.size() > 1024 * 1024) {
+      ok = false;
+      break;
+    }
+  }
+  ::close(fd);
+  return ok && !page.empty() ? std::optional<std::string>(std::move(page)) : std::nullopt;
+}
+
+void RockstarAccountScreen(Shell& shell) {
+  std::string pack_dir, reason;
+  Splash("CHECKING ROCKSTAR SUPPORT");
+  if (!orbisdesk::rockstar::EnsurePack(shell.context.ca, &pack_dir, &reason)) {
+    StorageMessage("ROCKSTAR GAMES\n" + Upper(reason));
+    return;
+  }
+  playden::runtime::PublisherStageManifest manifest;
+  if (!orbisdesk::rockstar::LoadManifest(pack_dir, &manifest, &reason)) {
+    StorageMessage("ROCKSTAR GAMES\n" + Upper(reason));
+    return;
+  }
+  int focus = 0;
+  std::string shown_url;
+  auto shown_phase = playden::runtime::PhoneRelayPhase::kClosed;
+  for (;;) {
+    if (shell.rockstar_relay && shell.rockstar_relay->Running()) {
+      const auto status = shell.rockstar_relay->Status();
+      if (status.phase == playden::runtime::PhoneRelayPhase::kAccepted) {
+        shell.rockstar_relay->Stop();
+        shell.rockstar_relay.reset();
+        Splash(status.display.empty() ? "ROCKSTAR SIGN-IN SAVED" : "SIGNED IN TO ROCKSTAR GAMES");
+        continue;
+      }
+      const std::string url = shell.rockstar_relay->Address();
+      std::string text = "SIGN IN TO ROCKSTAR GAMES\nSCAN THIS CODE WITH YOUR PHONE AND SIGN IN ON ROCKSTAR'S PAGE.\n"
+                         "THE SIGN-IN IS SENT DIRECTLY TO THIS CONSOLE AND SAVED PRIVATELY." PAGE_FOOTER "O: CANCEL";
+      if (status.phase == playden::runtime::PhoneRelayPhase::kConnected)
+        text = "ROCKSTAR GAMES\nPHONE CONNECTED. COMPLETE THE SIGN-IN ON ROCKSTAR'S PAGE." PAGE_FOOTER "O: CANCEL";
+      else if (status.phase == playden::runtime::PhoneRelayPhase::kChecking)
+        text = "ROCKSTAR GAMES\nCHECKING THE SIGN-IN..." PAGE_FOOTER "O: CANCEL";
+      else if (status.phase == playden::runtime::PhoneRelayPhase::kRefused)
+        text = "ROCKSTAR SIGN-IN NOT ACCEPTED\n" + Upper(status.message) + PAGE_FOOTER "O: CANCEL";
+      if (url != shown_url || status.phase != shown_phase) {
+        steam_ui_show(text.c_str(), url.c_str());
+        shown_url = url;
+        shown_phase = status.phase;
+      }
+      if (steam_ui_wait_for(STEAM_UI_CIRCLE, 1000) == STEAM_UI_CIRCLE) {
+        shell.rockstar_relay->Close();
+        shell.rockstar_relay->Stop();
+        shell.rockstar_relay.reset();
+        return;
+      }
+      continue;
+    }
+
+    const auto account = orbisdesk::rockstar::Account();
+    if (account.state == playden::runtime::PublisherAccountState::kSignedIn) {
+      bp::MessageView page;
+      page.label = "ROCKSTAR GAMES";
+      page.title = account.display.empty() ? "Signed in" : "Signed in as " + account.display;
+      page.text = "The game uses this Rockstar sign-in with Steam's ownership check. The real Rockstar launcher is not run.";
+      page.buttons = {"REFRESH", "SIGN OUT", "BACK"};
+      if (focus > 2) focus = 0;
+      page.focus = focus;
+      page.hints = {{bp::kCross, "", page.buttons[static_cast<std::size_t>(focus)]},
+                    {bp::kNoButton, bp::kLeftRight, "CHOOSE"}, {bp::kCircle, "", "BACK"}};
+      Present([&](bp::Painter& p) { bp::DrawMessage(p, page); });
+      const auto button = steam_ui_wait_for(STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT, 1000);
+      if (button == STEAM_UI_LEFT) focus = (focus + 2) % 3;
+      else if (button == STEAM_UI_RIGHT) focus = (focus + 1) % 3;
+      else if (button == STEAM_UI_CIRCLE || (button == STEAM_UI_CROSS && focus == 2)) return;
+      else if (button == STEAM_UI_CROSS && focus == 0) {
+        Splash("REFRESHING ROCKSTAR SIGN-IN");
+        reason.clear();
+        if (!orbisdesk::rockstar::RefreshAccount(shell.context.ca, pack_dir, &reason))
+          StorageMessage("ROCKSTAR GAMES\n" + Upper(reason));
+        focus = 0;
+      } else if (button == STEAM_UI_CROSS && focus == 1 &&
+                 Confirm("ROCKSTAR GAMES", "Sign out of Rockstar Games?",
+                         "The saved Rockstar sign-in is deleted from this console.", "SIGN OUT", "CANCEL", true, 1)) {
+        reason.clear();
+        if (!orbisdesk::rockstar::SignOut(&reason)) StorageMessage("ROCKSTAR GAMES\n" + Upper(reason));
+        focus = 0;
+      }
+      continue;
+    }
+
+    bp::MessageView page;
+    page.label = "ROCKSTAR GAMES";
+    page.title = account.state == playden::runtime::PublisherAccountState::kExpired ? "Sign in again" : "Sign in";
+    page.text = "Sign in on Rockstar's website with your phone. OrbisDesk never asks for your Rockstar password. "
+                "Steam ownership checks remain enabled; the real Rockstar launcher is replaced by the Playden helper.";
+    page.buttons = {"SIGN IN", "BACK"};
+    page.focus = focus;
+    page.hints = {{bp::kCross, "", focus == 0 ? "SIGN IN" : "BACK"},
+                  {bp::kNoButton, bp::kLeftRight, "CHOOSE"}, {bp::kCircle, "", "BACK"}};
+    Present([&](bp::Painter& p) { bp::DrawMessage(p, page); });
+    const auto button = steam_ui_wait_for(STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT, 1000);
+    if (button == STEAM_UI_LEFT || button == STEAM_UI_RIGHT) focus = 1 - focus;
+    else if (button == STEAM_UI_CIRCLE || (button == STEAM_UI_CROSS && focus == 1)) return;
+    else if (button == STEAM_UI_CROSS && focus == 0) {
+      auto host = playden::runtime::LanAddress();
+      auto html = RockstarSignInPage(pack_dir + "/signin/index.html");
+      if (!host || !html) {
+        StorageMessage("ROCKSTAR SIGN-IN\nTHE CONSOLE HAS NO NETWORK ADDRESS OR THE SIGN-IN PAGE IS MISSING.");
+        continue;
+      }
+      auto relay = std::make_unique<playden::runtime::PhoneRelay>();
+      std::string start_error;
+      const std::string ca = shell.context.ca;
+      const std::string page_pack = pack_dir;
+      const bool started = relay->Start(*host, 8099, {"Sign in to Rockstar Games", std::move(*html)},
+          [ca, page_pack](std::string credential) {
+            std::string display, submit_error;
+            const bool ok = orbisdesk::rockstar::AcceptSignIn(ca, page_pack, std::move(credential), &display,
+                                                               &submit_error);
+            return playden::runtime::PhoneRelayAnswer{ok, std::move(display), std::move(submit_error)};
+          }, &start_error);
+      if (!started) {
+        StorageMessage("ROCKSTAR SIGN-IN\n" + Upper(start_error));
+        continue;
+      }
+      shell.rockstar_relay = std::move(relay);
+      shown_url.clear();
+      shown_phase = playden::runtime::PhoneRelayPhase::kClosed;
+      focus = 0;
+    }
+  }
+}
 
 GameStore StoreOf(const Game& game) {
   return game.epic ? kStoreEpic : game.gog ? kStoreGog : game.non_steam ? kStoreLocal : kStoreSteam;
@@ -524,7 +684,7 @@ bp::HomeView HomeViewFor(Shell& shell, const HomeShelves& shelves) {
 
 // ---- a modal message and a yes/no question, over the current screen ----
 bool Confirm(const std::string& label, const std::string& title, const std::string& text, const std::string& yes,
-             const std::string& no, bool warn, int focus = 0) {
+             const std::string& no, bool warn, int focus) {
   for (;;) {
     Present([&](bp::Painter& p) {
       bp::MessageView view;
@@ -543,7 +703,7 @@ bool Confirm(const std::string& label, const std::string& title, const std::stri
   }
 }
 
-void Splash(const std::string& what, int percent = -1) {
+void Splash(const std::string& what, int percent) {
   Present([&](bp::Painter& p) { bp::DrawSplash(p, what, percent); });
 }
 
@@ -1341,6 +1501,11 @@ struct LaunchPlan {
   bool online = false;           // Valve Steam (Online): "state=online", prepared by this client before it starts
   std::string registry_seed;     // validated title-local seed, imported by steam-open before the first game process
   std::string registry_state;    // title-local one-time state, written by steam-open through Wine's registry API
+  std::string helper_image;      // publisher launcher helper, if this title has a verified staged runtime
+  std::string helper_directory;
+  std::string helper_ready;
+  std::string helper_credential;
+  unsigned helper_wait = 0;
 };
 
 // A title registry seed steam-open still has to import, for Steam installs and imported games: a new one (pending);
@@ -1382,6 +1547,32 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
     while (!selected_mode.empty() && (selected_mode.back() == '\n' || selected_mode.back() == '\r'))
       selected_mode.pop_back();
   }
+  const auto cold = ReadColdClient(root);
+  const bool full_emulation = cold.on;  // the game's launch mode (LaunchModeMenu), SteamStub or not
+  const bool rockstar_staged = app == 12210 && orbisdesk::PathExists(root + "/.playden-rockstar/Launcher.exe") &&
+                               orbisdesk::PathExists(root + "/.playden-rockstar/helper");
+  const auto set_rockstar_launch = [&] {
+    plan.start.ok = true;
+    plan.start.image = orbisdesk::UnixToWindows(root + "/GTAIV/GTAIV.exe");
+    plan.start.arguments = "-skipPatcherCheck -useSteam -steamAppId=12210 -scCommerceProvider=4";
+    plan.start.directory = orbisdesk::UnixToWindows(root);
+    // The Steam entry for GTA IV is PlayGTAIV.exe, but Playden starts GTAIV.exe directly. Save
+    // compatibility settings for the process that will actually run, rather than the unused stub.
+    if (!ColdClientCompatibilityProfile(plan.start, full_emulation && cold.compatibility)) {
+      plan.message = "The executable startup compatibility profile could not be saved.";
+      return false;
+    }
+    plan.helper_image = orbisdesk::UnixToWindows(root + "/.playden-rockstar/Launcher.exe");
+    plan.helper_directory = orbisdesk::UnixToWindows(root);
+    plan.helper_ready = "C:\\playden\\rockstar-launcher.ready";
+    std::string credential_error;
+    if (!orbisdesk::rockstar::CredentialPath(root, &plan.helper_credential, &credential_error)) {
+      plan.message = credential_error;
+      return false;
+    }
+    plan.helper_wait = 90;
+    return true;
+  };
   if (selected_mode == "online") {
     // steam-open asks this client to prepare it (the account stays here: OnlineRequest), then starts the entry
     const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
@@ -1392,10 +1583,15 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
     }
     plan.ok = plan.online = true;
     plan.start = entry;
+    if (rockstar_staged && !set_rockstar_launch()) return plan;
     return plan;
   }
-  const auto cold = ReadColdClient(root);
-  const bool full_emulation = cold.on;  // the game's launch mode (LaunchModeMenu), SteamStub or not
+  if (rockstar_staged) {
+    // The Rockstar handoff still requires the signed-in Valve client. Do not let this helper
+    // become a route around SteamStub or Steam ownership checks.
+    plan.message = "Choose Valve Steam (Online) for GTA IV before starting its Rockstar helper.";
+    return plan;
+  }
   if (record.steamstub && !full_emulation && !orbisdesk::ReadLaunchOverride(root).set) {
     plan.message = "This game has SteamStub DRM. Choose Valve Steam (Online) in its Launch Mode in Steam Big Picture, "
                    "then start it again.";
@@ -1458,6 +1654,10 @@ bool RefreshLaunchPlan(std::uint32_t app) {
     text = std::string("state=") + state + "\nimage=" + plan.start.image + "\ncommand=" + command + "\ndirectory=" + plan.start.directory +
            "\nini=" + (ini ? "1" : "0") + "\nchosen=" + (plan.chosen ? "1" : "0") + "\n";  // (steam-open reads by key)
     if (!plan.registry_seed.empty()) text += "registry_seed=" + plan.registry_seed + "\nregistry_state=" + plan.registry_state + "\n";
+    if (!plan.helper_image.empty())
+      text += "helper_image=" + plan.helper_image + "\nhelper_directory=" + plan.helper_directory +
+              "\nhelper_ready=" + plan.helper_ready + "\nhelper_credential=" + plan.helper_credential +
+              "\nhelper_wait=" + std::to_string(plan.helper_wait) + "\n";
   } else {
     text = "state=blocked\nmessage=" + (plan.ok ? std::string("The loader settings could not be saved.") : plan.message) + "\n";
   }
@@ -1914,7 +2114,24 @@ std::string OnlineEnvironment(std::uint32_t app, const orbisdesk::InstalledRecor
 bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRecord& record, const std::string& root,
                    orbisdesk::LaunchEntry* entry) {
   trace_note("PWSTEAM online prepare begin app=%u", game.app);
-  *entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
+  if (game.app == 12210) {
+    Splash("PREPARING GRAND THEFT AUTO IV");
+    std::string pack_dir, reason;
+    playden::runtime::PublisherStageManifest manifest;
+    if (!orbisdesk::rockstar::EnsurePack(shell.context.ca, &pack_dir, &reason) ||
+        !orbisdesk::rockstar::LoadManifest(pack_dir, &manifest, &reason) ||
+        !orbisdesk::rockstar::PrepareTitle(shell.context.ca, pack_dir, manifest, root, &reason)) {
+      StorageMessage("PLAY\n" + game.name + "\n" + Upper(reason.empty() ? "ROCKSTAR SUPPORT COULD NOT BE PREPARED." : reason));
+      return false;
+    }
+  }
+  const auto plan = PlanLaunch(game.app, record, root);
+  if (!plan.ok || !plan.online) {
+    StorageMessage("PLAY\n" + game.name + "\n" +
+                   (plan.message.empty() ? "THE ONLINE START PLAN COULD NOT BE PREPARED." : Upper(plan.message)));
+    return false;
+  }
+  *entry = plan.start;
   trace_note("PWSTEAM online entry app=%u ok=%d chosen=%d", game.app, entry->ok, entry->chosen);
   if (!entry->ok) {
     StorageMessage("PLAY\n" + game.name + "\nTHERE IS NO WINDOWS EXECUTABLE TO START: " + Upper(entry->skipped) + ".");
@@ -1939,7 +2156,18 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
     note("PWSTEAM online environment app=%u steam2 set=0", game.app);
   }
   trace_note("PWSTEAM online prepare ready app=%u", game.app);
-  return StartSteamHost(shell, game);
+  if (!StartSteamHost(shell, game)) return false;
+  if (!plan.helper_image.empty()) {
+    // Steam stays the signed-in owner and starts the game through its native host. steam-open then
+    // performs the staged Playden helper handoff from the already-prepared launch plan.
+    entry->ok = true;
+    entry->image = "C:\\orbis\\steam-open.exe";
+    entry->arguments = "--play-rockstar " + std::to_string(game.app);
+    entry->directory = "C:\\orbis";
+    entry->environment.clear();
+    note("PWSTEAM online rockstar_handoff=1 app=%u", game.app);
+  }
+  return true;
 }
 
 // An Online game's shortcut, tile or steam://run (OnlineRequest): started here as Play starts it, through the title's
@@ -3410,7 +3638,7 @@ void DrawTab(Shell& shell) {
         for (const auto& drive : shell.drives)
           if (drive.id == id) location = Upper(DriveShort(drive));
       }
-      std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 4 account, 5 non-Steam, 6 shortcuts, 7 Steam Online, 10 release updates, 11 download connections, 12 Epic account, 13 GOG account (8 and 9: #171)
+      std::vector<int> kinds;  // ... 12 Epic, 13 GOG account, 14 Rockstar account (8 and 9: #171)
       if (InOrbisDesk()) {
         view.rows.push_back({"Start OrbisDesk in", StartupBigPicture() ? "STEAM BIG PICTURE" : "DESKTOP", true, false});
         kinds.push_back(0);
@@ -3447,6 +3675,12 @@ void DrawTab(Shell& shell) {
       }
       if (GogAvailable()) {
         view.rows.push_back({"GOG account", GogSettingValue(), false, true});
+        kinds.push_back(13);
+      }
+      if (InOrbisDesk()) {
+        view.rows.push_back({"Rockstar Games account", RockstarSettingValue(), false, true});
+        kinds.push_back(14);
+      }
         kinds.push_back(13);
       }
       view.rows.push_back({"Steam account", shell.session.account_name.empty() ? "SIGN OUT" : shell.session.account_name, false, false});
@@ -3506,7 +3740,13 @@ void DrawTab(Shell& shell) {
           EpicSettingText(&view);
           break;
         case 13:
+        case 13:
           GogSettingText(&view);
+          break;
+        case 14:
+          view.lead = "Sign in to Rockstar Games on your phone for games that use Social Club.";
+          view.detail = "Steam ownership checks remain enabled. OrbisDesk uses the Playden helper instead of running "
+                        "Rockstar's launcher. Your sign-in is stored privately on this console.";
           break;
         default:
           view.lead = "Signing out deletes the saved Steam session from this console.";
@@ -3686,6 +3926,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       if (InOrbisDesk()) kinds.push_back(3), kinds.push_back(5), kinds.push_back(6), kinds.push_back(7), kinds.push_back(10);
       if (EpicAvailable()) kinds.push_back(12);
       if (GogAvailable()) kinds.push_back(13);
+      if (InOrbisDesk()) kinds.push_back(14);
       kinds.push_back(4);
       const int n = static_cast<int>(kinds.size());
       int& row = shell.set_row;
@@ -3776,7 +4017,9 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       } else if (kind == 12 && button == STEAM_UI_CROSS) {
         EpicAccountScreen(shell);
       } else if (kind == 13 && button == STEAM_UI_CROSS) {
-        GogAccountScreen(shell);
+      } else if ((kind == 13 || kind == 14) && button == STEAM_UI_CROSS) {
+        if (kind == 13) GogAccountScreen(shell);
+        else RockstarAccountScreen(shell);
       } else if (kind == 4 && button == STEAM_UI_CROSS) {
         if (DownloadRunning()) StorageMessage("SIGN OUT\nPAUSE THE DOWNLOAD FIRST.");
         else if (ConfirmSignOut()) return kSignOut;

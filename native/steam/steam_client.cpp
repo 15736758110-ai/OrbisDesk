@@ -81,6 +81,8 @@
 #include "steam_ui.h"
 #include "steam_valve_client.h"
 #include "steam_valve_host.h"
+#include "rockstar_support.h"
+#include "runtime/phone_relay.h"
 
 #if defined(STEAM_UI_HOSTED)
 // Inside OrbisDesk's title: the same data as the standalone title (session, library, games), the CA
