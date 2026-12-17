@@ -646,7 +646,10 @@ static BOOL dinput_unacquire_orphans(void)
     struct dinput_device *impl, *next;
     BOOL any = FALSE;
 
-    EnterCriticalSection( &dinput_hook_crit );
+    /* 06.97 (run-0571, Skyrim SE hung on its exit): input_thread_remove_user holds dinput_hook_crit while it sends this
+     * thread NOTIFY_THREAD_STOP and waits for it to end. A thread blocked on the section never takes that message, so
+     * a held section means: not now, the next round (500 ms) looks again */
+    if (!TryEnterCriticalSection( &dinput_hook_crit )) return FALSE;
     LIST_FOR_EACH_ENTRY_SAFE( impl, next, &acquired_device_list, struct dinput_device, entry )
     {
         DWORD tid = 0;
@@ -659,6 +662,9 @@ static BOOL dinput_unacquire_orphans(void)
         dinput_device_internal_unacquire( &impl->IDirectInputDevice8W_iface, STATUS_UNACQUIRED );
         any = TRUE;
     }
+    /* 06.97: the device list again while the section is still this thread's (di_em_win is this thread's window, so
+     * the refresh runs here and enters the section recursively); taken with TryEnter, nobody else holds it */
+    if (any) SendMessageW( di_em_win, INPUT_THREAD_NOTIFY, NOTIFY_REFRESH_DEVICES, 0 );
     LeaveCriticalSection( &dinput_hook_crit );
     return any;
 }
@@ -676,11 +682,10 @@ revise('''    while (state.running && (ret = MsgWaitForMultipleObjectsEx( state.
         if (GetTickCount() - orphans_checked >= 500)
         {
             orphans_checked = GetTickCount();
-            if (dinput_unacquire_orphans())
-            {
-                SendMessageW( di_em_win, INPUT_THREAD_NOTIFY, NOTIFY_REFRESH_DEVICES, 0 );
-                continue;
-            }
+            /* 06.97 (run-0571): the refresh happens inside dinput_unacquire_orphans, still in the section; a refresh
+             * here took dinput_hook_crit again while the program's last release held it and waited for this thread:
+             * "dinput_hook_crit wait timed out in thread 0154, blocked by 0084" */
+            if (dinput_unacquire_orphans()) continue;
         }
         if (ret == WAIT_TIMEOUT) continue;
         if (ret < state.events_count)''','dinput_main.c: the input thread looks for them every 500 ms while devices are acquired (PoP D.5).','dinput_main.c')
