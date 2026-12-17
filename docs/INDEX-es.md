@@ -220,6 +220,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [HARDWARE_fase7-mando-plan-borrador-es.md](HARDWARE_fase7-mando-plan-borrador-es.md) — Fase 7, resto: mando de la PS4 por XInput y DirectInput, y joy.cpl (plan, borrador)
 - [HARDWARE_fase7-plan-borrador-es.md](HARDWARE_fase7-plan-borrador-es.md) — Fase 7 del plan PE32: dxgi de DXVK por programa y winecfg (plan, borrador)
 - [HARDWARE_temas-plan-borrador-es.md](HARDWARE_temas-plan-borrador-es.md) — Temas claro y oscuro en winecfg (plan, borrador)
+- [ROCKSTAR_PLAYDEN_PLAN-es.md](ROCKSTAR_PLAYDEN_PLAN-es.md) — Compatibilidad con Rockstar siguiendo Playden
 
 ## Otras notas públicas
 

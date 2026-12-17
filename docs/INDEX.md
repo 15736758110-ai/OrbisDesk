@@ -220,6 +220,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [HARDWARE_fase7-mando-plan-borrador.md](HARDWARE_fase7-mando-plan-borrador.md) — Phase 7, rest: command of PS4 by XInput and DirectInput, and joy.cpl (plan, draft)
 - [HARDWARE_fase7-plan-borrador.md](HARDWARE_fase7-plan-borrador.md) — Phase 7 of the plan PE32: dxgi of DXVK per program and winecfg (plan, draft)
 - [HARDWARE_temas-plan-borrador.md](HARDWARE_temas-plan-borrador.md) — Clear and dark themes in winecfg (plan, draft)
+- [ROCKSTAR_PLAYDEN_PLAN.md](ROCKSTAR_PLAYDEN_PLAN.md) — Rockstar support following Playden
 
 ## Other public notes
 
@@ -255,7 +256,6 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [SHADER_CACHE.md](SHADER_CACHE.md) — Shader compiles, frame time and the disk shader cache
 - [TITAN_QUEST_DX11.md](TITAN_QUEST_DX11.md) — Titan Quest DX11 launch investigation
 - [UBISOFT_STANDIN.md](UBISOFT_STANDIN.md) — Ubisoft launcher, offline stand-ins
-- [ROCKSTAR_PLAYDEN_PLAN.md](ROCKSTAR_PLAYDEN_PLAN.md) — Rockstar publisher-pack implementation plan, following Playden
 - [VCRUNTIME_FALLBACK.md](VCRUNTIME_FALLBACK.md) — Visual C++ runtime DLLs after a redistributable's uninstall (04.92)
 - [WARCRAFT3.md](WARCRAFT3.md) — Warcraft III 1.07: Storm's static imports and the AVI intro movies
 - [WINE_MONO.md](WINE_MONO.md) — Wine Mono: .NET programs
