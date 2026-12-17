@@ -92,4 +92,5 @@ Before this change, on the console, `heap` should push about 384 MB into the fle
 ## Risks
 
 - A decommit inside direct memory no longer gives memory back until the region is released. A program that reserves a lot, commits it once and decommits it keeps it. Direct memory is 4.6 GB, and the guest's regions are released when it exits (W208/W211).
+  Later (PEAK, run-0056): when a commit finds no direct memory, `pw_direct_reclaim` gives back the direct memory that decommits kept outside that commit, and tries once more. Until memory runs out, decommits keep it as described here. Log line: `PWVM direct reclaim … release_refused=` (first 16).
 - When the pool is low, executable pages (the JIT) can get direct memory. W224's fallback already did that. Whether the console allows execution on direct memory under GoldHEN has not been tested on its own. The `jit` step tests it only if the pool is low when it runs.

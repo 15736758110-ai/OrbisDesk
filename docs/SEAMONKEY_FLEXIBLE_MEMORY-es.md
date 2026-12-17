@@ -92,4 +92,5 @@ Antes de este cambio, en la consola, `heap` debería llevar unos 384 MB a la res
 ## Riesgos
 
 - Un decommit dentro de memoria directa ya no devuelve memoria hasta que se libera la región. Un programa que reserva mucho, lo compromete una vez y lo descompromete se queda con ella. La memoria directa es de 4,6 GB, y las regiones de un invitado se liberan al salir (W208/W211).
+  Después (PEAK, run-0056): cuando un commit no encuentra memoria directa, `pw_direct_reclaim` devuelve la memoria directa que guardaron los decommits fuera de ese commit y lo intenta una vez más. Hasta que se acaba la memoria, los decommits la guardan como se describe aquí. Línea de log: `PWVM direct reclaim … release_refused=` (las primeras 16).
 - Con la reserva baja, las páginas ejecutables (el JIT) pueden recibir memoria directa. La alternativa de W224 ya lo hacía. No se ha probado por separado si la consola permite ejecutar en memoria directa con GoldHEN. El paso `jit` solo lo prueba si la reserva está baja cuando se ejecuta.
