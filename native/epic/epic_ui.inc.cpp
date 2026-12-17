@@ -484,6 +484,52 @@ bool WriteOwnershipToken(const std::string& path, const std::string& token) {
   return true;
 }
 
+// The program Play starts. The one chosen with EXECUTABLE comes first: orbisdesk::LaunchOverride, kept in the game's
+// folder as a Steam game's is, so it stays after restarts and goes with an uninstall. When that program is gone, or
+// none was chosen, it is the manifest's. Paths are game-relative with '/' separators; `folder` is "" for the game's
+// folder itself.
+struct EpicProgram {
+  std::string exe, folder, arguments;
+  bool chosen = false, chosen_missing = false;
+};
+std::string EpicRelative(std::string path) {
+  std::replace(path.begin(), path.end(), '\\', '/');
+  while (!path.empty() && path.front() == '/') path.erase(0, 1);
+  // a ".." folder would leave the game's folder; a name like "Game..exe" is fine
+  for (std::size_t at = 0; at <= path.size();) {
+    const std::size_t end = std::min(path.find('/', at), path.size());
+    const std::string part = path.substr(at, end - at);
+    if (part == "..") return std::string();
+    at = end + 1;
+  }
+  if (path == ".") path.clear();
+  return path;
+}
+std::string EpicFolderOf(const std::string& exe) {
+  const auto slash = exe.rfind('/');
+  return slash == std::string::npos ? "" : exe.substr(0, slash);
+}
+EpicProgram EpicLaunchProgram(const std::string& root, const oe::InstallRecord& record) {
+  EpicProgram out;
+  const auto chosen = orbisdesk::ReadLaunchOverride(root);
+  if (chosen.set) {
+    const std::string exe = EpicRelative(chosen.program);
+    if (!exe.empty() && orbisdesk::PathExists(root + "/" + exe)) {
+      out.exe = exe;
+      out.folder = chosen.folder.empty() ? EpicFolderOf(exe) : EpicRelative(chosen.folder);
+      out.arguments = chosen.arguments;
+      out.chosen = true;
+      return out;
+    }
+    out.chosen_missing = true;
+  }
+  out.exe = EpicRelative(record.launch_exe);
+  out.folder = EpicRelative(record.launch_working_dir);
+  if (out.folder.empty()) out.folder = EpicFolderOf(out.exe);
+  out.arguments = record.launch_arguments;
+  return out;
+}
+
 bool EpicPlay(Shell& shell, const Game& game) {
   orbisdesk::GameStorage storage;
   const std::string root = EpicFindRoot(shell, game, true, &storage);
@@ -492,27 +538,18 @@ bool EpicPlay(Shell& shell, const Game& game) {
     StorageMessage("PLAY\n" + game.name + "\nTHE GAME IS NOT ON A DRIVE THAT IS CONNECTED NOW.");
     return false;
   }
-  std::string exe = record->launch_exe;
-  std::replace(exe.begin(), exe.end(), '\\', '/');
-  while (!exe.empty() && exe.front() == '/') exe.erase(0, 1);
-  if (exe.empty() || exe.find("..") != std::string::npos || !orbisdesk::PathExists(root + "/" + exe)) {
-    note("PWEPIC play no_program record_exe=%d", !record->launch_exe.empty());
+  const EpicProgram program = EpicLaunchProgram(root, *record);
+  if (program.exe.empty() || !orbisdesk::PathExists(root + "/" + program.exe)) {
+    note("PWEPIC play no_program record_exe=%d chosen_missing=%d", !record->launch_exe.empty(), program.chosen_missing);
     StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S PROGRAM IS MISSING. UNINSTALL IT AND INSTALL IT AGAIN.");
     return false;
   }
-  std::string folder = record->launch_working_dir;
-  std::replace(folder.begin(), folder.end(), '\\', '/');
-  while (!folder.empty() && folder.front() == '/') folder.erase(0, 1);
-  if (folder.find("..") != std::string::npos) folder.clear();
-  if (folder.empty()) {
-    const auto slash = exe.rfind('/');
-    folder = slash == std::string::npos ? "" : exe.substr(0, slash);
-  }
   orbisdesk::LaunchEntry entry;
   entry.ok = true;
-  entry.image = orbisdesk::StorageWindowsPath(root, exe);
-  entry.directory = orbisdesk::StorageWindowsPath(root, folder);
-  entry.arguments = record->launch_arguments;
+  entry.image = orbisdesk::StorageWindowsPath(root, program.exe);
+  entry.directory = orbisdesk::StorageWindowsPath(root, program.folder);
+  entry.arguments = program.arguments;  // Epic's sign-in arguments follow, for the chosen program too
+  entry.chosen = program.chosen;
   Splash("SIGNING IN TO EPIC");
   const std::atomic<bool> no_cancel{false};
   const std::string ovt_file = std::string(EPIC_DIR) + "/" + kEpicOwnershipTokenFile;
@@ -573,49 +610,302 @@ bool EpicPlay(Shell& shell, const Game& game) {
   return outcome.ended;
 }
 
+// ---- an Epic game's details for its page ----
+// What an install downloads and takes, the build, the program it starts and whether it needs Epic online, asked of
+// Epic on a thread the first time a page opens (oe::FetchGameDetails) and kept for the title's life. An answer that
+// failed is asked again the next time the page opens.
+struct EpicDetailsStore {
+  std::mutex mutex;
+  std::map<std::string, oe::GameDetails> answers;  // by catalog item ID
+  std::set<std::string> asking;
+};
+EpicDetailsStore* epic_details = new EpicDetailsStore;  // never freed: an asking thread may outlive every page
+
+// Starts asking for `game` when it has no answer yet (or, `again`, a failed one); false while there is none to show.
+bool EpicDetailsFor(Shell& shell, const Game& game, bool again, oe::GameDetails* out) {
+  std::string namespace_id, app_name;
+  for (const auto& known : epic_games)
+    if (known.catalog_item_id == game.epic_id) namespace_id = known.namespace_id, app_name = known.app_name;
+  std::lock_guard<std::mutex> lock(epic_details->mutex);
+  const auto found = epic_details->answers.find(game.epic_id);
+  const bool have = found != epic_details->answers.end();
+  const bool settled = have && (found->second.status == oe::GameDetails::Status::kOk ||
+                                found->second.status == oe::GameDetails::Status::kNotInstallable);
+  if (have) *out = found->second;
+  if (settled || (have && !again) || !epic_account || namespace_id.empty() || epic_details->asking.count(game.epic_id))
+    return have;
+  epic_details->asking.insert(game.epic_id);
+  const std::string id = game.epic_id, ca = shell.context.ca;
+  oe::Account* account = epic_account;
+  std::thread([account, id, namespace_id, app_name, ca] {
+    static const std::atomic<bool> no_cancel{false};
+    auto answer = oe::FetchGameDetails(*account, namespace_id, id, app_name, playden::epic::ClientTransport(ca),
+                                       no_cancel, [](const std::string& line) { note("%s", line.c_str()); });
+    {
+      std::lock_guard<std::mutex> done(epic_details->mutex);
+      epic_details->answers[id] = std::move(answer);
+      epic_details->asking.erase(id);
+    }
+    steam_ui_poke();
+  }).detach();
+  return have;
+}
+
+bool EpicDetailsAsking(const Game& game) {
+  std::lock_guard<std::mutex> lock(epic_details->mutex);
+  return epic_details->asking.count(game.epic_id) != 0;
+}
+
+std::string EpicOnlineFact(bool can_run_offline, bool ownership_token) {
+  if (ownership_token) return "Needed to start  \xc2\xb7  the game checks its ownership token";
+  if (!can_run_offline) return "Needed to start";
+  return "Signs in when online  \xc2\xb7  starts offline too";
+}
+
+// The page as Steam's games have it (GameViewFor): the cover, a status line, the facts and a note, its buttons in
+// `actions`.
+bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std::vector<std::string>* actions) {
+  bp::GameView view;
+  view.frame = FrameFor(shell, bp::kLibrary);
+  view.cover = CoverFor(shell, game);
+  view.status_chip = "EPIC GAMES";
+  const auto& info = shell.info[game.app];
+  actions->clear();
+  auto add = [&](const std::string& label, bool disabled = false) {
+    view.buttons.push_back(label);
+    view.disabled.push_back(disabled);
+    actions->push_back(label);
+  };
+  oe::GameDetails details;
+  const bool have = EpicDetailsFor(shell, game, asking_again, &details);
+  const bool asking = EpicDetailsAsking(game);
+  const bool sized = have && details.status == oe::GameDetails::Status::kOk && !details.installer_only;
+  const std::string checking = asking ? "Asking Epic\xe2\x80\xa6" : "Epic did not answer";
+  if (DownloadingApp(game.app)) {
+    view.state = bp::kDownloading;
+    download->Sample();
+    const int permille = download->Permille();
+    view.progress = permille;
+    view.status = download->cancel.load() ? "STOPPING..." : "DOWNLOADING \xc2\xb7 " + Percent(permille);
+    add("STOP DOWNLOAD", download->cancel.load());
+    add("BACK");
+    view.facts = {{"DOWNLOAD SIZE", sized ? Size(details.download_bytes) : checking},
+                  {"INSTALL SIZE", sized ? Size(details.install_bytes) : checking},
+                  {"INSTALL TO", orbisdesk::StorageWindowsPath(download->root, "")}};
+    view.note = "The download goes on while you use the rest of OrbisDesk. Follow it under Downloads; stopping keeps "
+                "what was downloaded.";
+    return view;
+  }
+  if (info.installed) {
+    orbisdesk::GameStorage storage;
+    const std::string root = EpicFindRoot(shell, game, true, &storage);
+    const auto record = root.empty() ? std::nullopt : oe::ReadInstallRecord(root);
+    view.state = bp::kInstalled;
+    view.status = "INSTALLED ON " + Upper(info.drive_name.empty() ? "this console" : info.drive_name);
+    view.cross_hint = true;
+    add("PLAY", !record);
+    if (record) add("EXECUTABLE");
+    add("UNINSTALL");
+    add("BACK");
+    view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
+    view.facts.push_back({"SIZE", Size(record && record->install_bytes ? record->install_bytes : info.bytes)});
+    view.facts.push_back({"LOCATION", orbisdesk::StorageWindowsPath(root, "")});
+    const EpicProgram program = record ? EpicLaunchProgram(root, *record) : EpicProgram{};
+    if (record) {
+      view.facts.push_back({"STARTS", program.exe + (program.chosen ? "  \xc2\xb7  CHOSEN" : "")});
+      view.facts.push_back({"VERSION", record->build_version +
+                                           (sized && details.build_version != record->build_version
+                                                ? "  \xc2\xb7  EPIC HAS " + details.build_version
+                                                : std::string())});
+      view.facts.push_back({"EPIC ONLINE", EpicOnlineFact(record->can_run_offline, record->ownership_token)});
+      view.note = "Play signs the game in to Epic with your account, then starts " + Basename(program.exe) +
+                  (program.chosen ? " (chosen with EXECUTABLE)" : "") +
+                  ". The game takes the screen; this page comes back when it closes.";
+      if (program.chosen_missing) {
+        view.note = "The program chosen with EXECUTABLE is not in the game's folder any more, so Play starts Epic's, " +
+                    Basename(program.exe) + ". EXECUTABLE chooses another one.";
+        view.note_warn = true;
+      }
+    } else {
+      view.note = "The game's install record can't be read, so it can't be started. Uninstall it and install it again.";
+      view.note_warn = true;
+    }
+    return view;
+  }
+  view.state = info.paused ? bp::kPaused : bp::kNotInstalled;
+  view.cross_hint = true;
+  const bool blocked = have && details.status == oe::GameDetails::Status::kNotInstallable;
+  if (info.paused) {
+    view.status = "STOPPED  \xc2\xb7  GO ON DOWNLOADS ONLY WHAT IS MISSING";
+    add("GO ON");
+    add("DELETE DOWNLOAD");
+  } else {
+    view.status = sized ? "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(details.install_bytes)
+                  : blocked ? "CAN'T BE INSTALLED HERE"
+                            : "NOT INSTALLED";
+    add("INSTALL", blocked);
+  }
+  add("BACK");
+  orbisdesk::GameStorage target;
+  std::string to = "Asks every time  \xc2\xb7  SETTINGS CHANGES IT";
+  bool short_of_space = false;
+  if (DefaultInstallStorage(&target)) {
+    to = DriveShort(target);
+    if (target.free.ok) {
+      to += "  \xc2\xb7  " + Size(target.free.bytes) + " free";
+      short_of_space = sized && target.free.bytes < details.install_bytes;
+    }
+  }
+  if (blocked) {
+    view.facts = {{"EPIC", details.why}};
+    view.note = details.why;
+    view.note_warn = true;
+    return view;
+  }
+  view.facts = {{"DOWNLOAD SIZE", sized ? Size(details.download_bytes)
+                                        : have && details.installer_only ? "Not known: the build is the game's own "
+                                                                           "installer"
+                                                                         : checking},
+                {"INSTALL SIZE", sized ? Size(details.install_bytes) : have && details.installer_only ? "Not known" : checking},
+                {"INSTALL TO", to}, {"LANGUAGE", LanguageName(SteamLanguage()) + "  \xc2\xb7  SETTINGS CHANGES IT"}};
+  if (have && details.status == oe::GameDetails::Status::kOk) {
+    view.facts.push_back({"VERSION", details.build_version});
+    view.facts.push_back({"STARTS", details.launch_exe});
+    view.facts.push_back({"EPIC ONLINE", EpicOnlineFact(details.can_run_offline, details.ownership_token)});
+    if (!details.developer.empty()) view.facts.push_back({"DEVELOPER", details.developer});
+  }
+  if (short_of_space) {
+    view.note = "Not enough space on " + DriveShort(target) + ": the game takes " + Size(details.install_bytes) +
+                ". Free some space, or choose another drive under Settings.";
+    view.note_warn = true;
+  } else if (have && details.status == oe::GameDetails::Status::kSignedOut) {
+    view.note = "Sign in under Settings \xe2\x80\xba Epic Games account to install this game.";
+    view.note_warn = true;
+  } else {
+    view.note = "Install downloads the game's Windows version from Epic into its own Epic Games folder on the drive. "
+                "You can keep using OrbisDesk while it downloads.";
+  }
+  return view;
+}
+
+// ---- an installed Epic game's executable ----
+// EXECUTABLE on an Epic game's page chooses what Play starts, as it does for a Steam game: the program (any exe in the
+// game's folder), the folder it starts in and its launch options, kept in the game's folder (orbisdesk::LaunchOverride).
+// Play still adds Epic's sign-in arguments after the options: a game that uses Epic online needs them.
+void EpicExecutableScreen(Shell& shell, const Game& game, const std::string& root, const oe::InstallRecord& record) {
+  auto edited = orbisdesk::ReadLaunchOverride(root);
+  const bool had = edited.set;
+  auto windows = [&](const std::string& relative) {
+    return relative.empty() || relative == "." ? orbisdesk::StorageWindowsPath(root, "") : orbisdesk::StorageWindowsPath(root, relative);
+  };
+  const std::string epics = EpicRelative(record.launch_exe).empty() ? "EPIC'S" : "EPIC'S: " + Basename(EpicRelative(record.launch_exe));
+  trace_note("PWEPIC launch_exe open chosen=%d", had);
+  int selected = 0;
+  for (;;) {
+    bp::DetailsView view;
+    view.label = "EXECUTABLE";
+    view.cover = CoverFor(shell, game);
+    view.title = game.name;
+    view.rows = {{"Program", edited.set ? windows(edited.program) : epics, false, !edited.set},
+                 {"Start in", edited.set ? windows(edited.folder.empty() ? EpicFolderOf(edited.program) : edited.folder) : "AS EPIC SAYS", false, !edited.set},
+                 {"Launch options", edited.set ? (edited.arguments.empty() ? "NONE" : edited.arguments) : "AS EPIC SAYS", false, !edited.set}};
+    view.buttons = {"SAVE", "USE EPIC'S", "CANCEL"};
+    view.selected = selected;
+    view.note = "Play starts the program chosen here, with Epic's sign-in after its launch options. It is kept in the "
+                "game's folder: it stays after restarts and updates. Only programs in the game's folder can be chosen.";
+    view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE"}, {bp::kCross, "", selected < 3 ? "CHANGE" : "SELECT"},
+                  {bp::kNoButton, "OPTIONS", "SAVE"}, {bp::kCircle, "", "CANCEL"}};
+    Present([&](bp::Painter& p) { bp::DrawDetails(p, view); });
+    const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_CROSS |
+                                          STEAM_UI_CIRCLE | STEAM_UI_OPTIONS);
+    if (button == STEAM_UI_CIRCLE) return;
+    if (button == STEAM_UI_UP && selected > 0) --selected;
+    else if (button == STEAM_UI_DOWN && selected < 5) ++selected;
+    else if ((button == STEAM_UI_LEFT || button == STEAM_UI_RIGHT) && selected >= 3)
+      selected = 3 + (selected - 3 + (button == STEAM_UI_RIGHT ? 1 : 2)) % 3;
+    else if (button == STEAM_UI_OPTIONS || (button == STEAM_UI_CROSS && (selected == 3 || selected == 4))) {
+      if (button == STEAM_UI_CROSS && selected == 4) edited = orbisdesk::LaunchOverride{};
+      if (!edited.set && !had) return;  // nothing to change
+      const bool saved = orbisdesk::WriteLaunchOverride(root, edited);
+      note("PWEPIC launch_exe set chosen=%d saved=%d", edited.set, saved);
+      if (!saved) StorageMessage("EXECUTABLE\n" + game.name + "\nTHE CHOICE COULD NOT BE SAVED IN THE GAME'S FOLDER.");
+      return;
+    } else if (button == STEAM_UI_CROSS && selected == 5) {
+      return;
+    } else if (button == STEAM_UI_CROSS && selected == 0) {
+      const std::string program = BrowseFor("CHOOSE THE PROGRAM", {".exe"},
+                                            "The game's folder is first. Only folders, .exe files and shortcuts are shown; "
+                                            "the name on the right is the one the exe carries.",
+                                            root);
+      if (program.empty()) continue;
+      const std::string unix_path = orbisdesk::WindowsToUnix(program);
+      std::string relative;
+      if (unix_path.empty() || !InGameFolder(root, unix_path, &relative) || relative.empty()) {
+        StorageMessage("EXECUTABLE\nCHOOSE A PROGRAM IN THE GAME'S FOLDER (" + Upper(orbisdesk::StorageWindowsPath(root, "")) + ").");
+        continue;
+      }
+      if (!orbisdesk::ReadExeInfo(unix_path).pe) {
+        StorageMessage("EXECUTABLE\nTHIS FILE IS NOT A WINDOWS PROGRAM.");
+        continue;
+      }
+      edited.set = true;
+      edited.program = relative;
+      edited.folder.clear();
+      // Epic's own program brings its arguments
+      edited.arguments = orbisdesk::LowerAscii(relative) == orbisdesk::LowerAscii(EpicRelative(record.launch_exe))
+                             ? record.launch_arguments
+                             : std::string();
+    } else if (button == STEAM_UI_CROSS && selected == 1) {
+      if (!edited.set) {
+        StorageMessage("EXECUTABLE\nCHOOSE THE PROGRAM FIRST. UNTIL THEN THE GAME STARTS AS EPIC SAYS.");
+        continue;
+      }
+      std::string folder = windows(edited.folder.empty() ? EpicFolderOf(edited.program) : edited.folder);
+      if (!Keyboard("START IN", view.cover, &folder, 240)) continue;
+      std::string relative;
+      const std::string unix_path = orbisdesk::WindowsToUnix(folder);
+      if (unix_path.empty() || !orbisdesk::PathExists(unix_path) || !InGameFolder(root, unix_path, &relative)) {
+        StorageMessage("EXECUTABLE\nTHE FOLDER HAS TO BE THE GAME'S FOLDER OR ONE INSIDE IT.");
+        continue;
+      }
+      edited.folder = relative.empty() ? "." : relative;
+    } else if (button == STEAM_UI_CROSS && selected == 2) {
+      if (!edited.set) {
+        StorageMessage("EXECUTABLE\nCHOOSE THE PROGRAM FIRST. UNTIL THEN THE GAME STARTS AS EPIC SAYS.");
+        continue;
+      }
+      std::string options = edited.arguments;
+      if (Keyboard("LAUNCH OPTIONS", view.cover, &options, 240)) edited.arguments = options;
+    }
+  }
+}
+
 // An Epic game's page: play it, install it, follow or stop its download, go on with a stopped one, or uninstall it.
 void EpicGameScreen(Shell& shell, const Game& game) {
   int focus = 0;
+  bool ask_again = true;  // a failed answer is asked again once, as the page opens
   std::vector<std::string> shown;  // the buttons last drawn: when they change, focus goes back to the first
   for (;;) {
     RefreshGame(shell, game);
-    const auto& info = shell.info[game.app];
-    const bool downloading = DownloadingApp(game.app);
-    bp::MessageView page;
-    page.label = "EPIC GAMES";
-    page.title = game.name;
     std::vector<std::string> actions;
-    if (downloading) {
-      page.text = "Downloading to " + download->drive + ". Follow it under Downloads; you can keep using OrbisDesk.";
-      page.permille = download->Permille();
-      actions = {"STOP DOWNLOAD", "BACK"};
-    } else if (info.installed) {
-      page.text = "Installed on " + info.drive_name + (info.bytes ? " (" + Size(info.bytes) + ")" : std::string()) +
-                  ".";
-      actions = {"PLAY", "UNINSTALL", "BACK"};
-    } else if (info.paused) {
-      page.text = "The download was stopped. Go on downloads only what is missing.";
-      actions = {"GO ON", "DELETE DOWNLOAD", "BACK"};
-    } else {
-      page.text = "In your Epic Games library. Install downloads the game's Windows version into its own Epic Games "
-                  "folder on the drive you choose.";
-      actions = {"INSTALL", "BACK"};
-    }
+    bp::GameView view = EpicGameView(shell, game, ask_again, &actions);
+    ask_again = false;
     if (actions != shown || focus >= static_cast<int>(actions.size())) focus = 0;
     shown = actions;
-    page.buttons = actions;
-    page.focus = focus;
-    page.hints = {{bp::kCross, "", actions[static_cast<std::size_t>(focus)]}, {bp::kNoButton, bp::kLeftRight, "CHOOSE"},
+    view.focus = focus;
+    view.hints = {{bp::kCross, "", actions[static_cast<std::size_t>(focus)]}, {bp::kNoButton, bp::kLeftRight, "ACTIONS"},
                   {bp::kCircle, "", "BACK"}};
-    Present([&](bp::Painter& p) { bp::DrawMessage(p, page); });
+    Present([&](bp::Painter& p) { bp::DrawGame(p, view); });
     const int count = static_cast<int>(actions.size());
     const unsigned keys = STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT;
-    // while it downloads the page is drawn again every second (its progress bar); else it waits for a button
-    const unsigned button = downloading ? steam_ui_wait_for(keys, 1000) : steam_ui_wait(keys);
+    // drawn again every second while it downloads (its progress bar) or Epic is asked (an answer pokes it sooner)
+    const bool moving = view.state == bp::kDownloading || EpicDetailsAsking(game);
+    const unsigned button = moving ? steam_ui_wait_for(keys, 1000) : steam_ui_wait(keys);
     if (button == STEAM_UI_LEFT) focus = (focus + count - 1) % count;
     else if (button == STEAM_UI_RIGHT) focus = (focus + 1) % count;
     else if (button == STEAM_UI_CIRCLE) return;
     else if (button == STEAM_UI_CROSS) {
+      if (view.disabled[static_cast<std::size_t>(focus)]) continue;
       const std::string& action = actions[static_cast<std::size_t>(focus)];
       if (action == "BACK") return;
       if (action == "PLAY") {
@@ -629,6 +919,11 @@ void EpicGameScreen(Shell& shell, const Game& game) {
       } else if (action == "STOP DOWNLOAD") {
         if (DownloadingApp(game.app)) download->cancel = true;
         return;
+      } else if (action == "EXECUTABLE") {
+        orbisdesk::GameStorage storage;
+        const std::string root = EpicFindRoot(shell, game, true, &storage);
+        const auto record = root.empty() ? std::nullopt : oe::ReadInstallRecord(root);
+        if (record) EpicExecutableScreen(shell, game, root, *record);
       } else if (action == "UNINSTALL") {
         orbisdesk::GameStorage storage;
         const std::string root = EpicFindRoot(shell, game, true, &storage);

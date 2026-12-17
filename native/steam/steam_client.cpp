@@ -125,6 +125,7 @@
 #include "epic_account.h"
 #include "epic_install.h"
 #include "epic_launch.h"
+#include "epic_details.h"
 #include "platform/secret.h"
 #endif
 

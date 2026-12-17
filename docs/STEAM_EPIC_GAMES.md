@@ -41,3 +41,12 @@ Settings shows seven rows around the selected one, with a scroll bar and MORE ma
 - Explorer's launch request holds 1023 characters of command line. A longer one (a very long path with many arguments) is refused with a message instead of starting the game with its sign-in cut off.
 - The Epic Games Launcher's URL scheme key (`HKCR\com.epicgames.launcher`, both registry views) exists in the prefix with no handler: Fallout: New Vegas and other EOS titles exit at once without it. It opens nothing.
 - Epic's in-game overlay is not set up (`EOS_NotConfigured`): in-game purchases and the social overlay are off.
+
+## A game's page
+
+- An Epic game's page is drawn like a Steam game's: the cover, a status line, a facts table and a note.
+- **Not installed:** the first time the page opens, Epic is asked in the background for the game's live build (`native/epic/epic_details.cpp`). Until it answers the facts say "Asking Epic…". The answer is kept for the session; a failed one is asked again the next time the page opens. The page shows the download and install sizes, measured over every file, so a game installed in one language takes less than shown.
+- A game that can't be installed here (no Windows build, or a partner launcher in its catalog item) says so, and INSTALL is greyed out.
+- **Installed:** size, location, program, version and Epic online needs come from the install record. When Epic's live build differs, VERSION adds `EPIC HAS <build>`.
+- **EXECUTABLE** picks the program PLAY starts, as on a Steam or local game's page. The program and folder must be inside the game's folder. SAVE keeps the choice (`.orbisdesk-launch-exe.txt` in the game's folder), USE EPIC'S goes back to the manifest's program and arguments, CANCEL leaves it as it was. The chosen program still gets the sign-in arguments.
+- The language comes from Settings › Steam language; the page has no choice of its own.

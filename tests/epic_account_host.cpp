@@ -16,6 +16,7 @@
 
 #include "epic_account.h"
 #include "epic_install.h"
+#include "epic_details.h"
 #include "epic_launch.h"
 #include "epic_library.h"
 #include "epic_session.h"
@@ -40,6 +41,8 @@ constexpr char kGame2[] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 constexpr char kDlc[] = "cccccccccccccccccccccccccccccccc";
 constexpr char kEngine[] = "dddddddddddddddddddddddddddddddd";
 constexpr char kAccount[] = "0123456789abcdef0123456789abcdef";
+// a build of Game1: one 1024-byte program in one chunk of 800 bytes (Playden's epic_api_test JSON manifest)
+constexpr char kManifest[] = R"({"ManifestFileVersion":"013000000000","bIsFileData":false,"AppID":"000000000000","AppNameString":"Game1","BuildVersionString":"1.9.1","LaunchExeString":"Bin\\Game.exe","LaunchCommand":"","FileManifestList":[{"Filename":"Bin/Game.exe","FileHash":"001002003004005006007008009010011012013014015016017018019020","FileChunkParts":[{"Guid":"0102030405060708090A0B0C0D0E0F10","Offset":"000000000000","Size":"000004000000"}]}],"ChunkHashList":{"0102030405060708090A0B0C0D0E0F10":"232003000000000000000000"},"ChunkShaList":{"0102030405060708090A0B0C0D0E0F10":"00112233445566778899aabbccddeeff00112233"},"DataGroupList":{"0102030405060708090A0B0C0D0E0F10":"005"},"ChunkFilesizeList":{"0102030405060708090A0B0C0D0E0F10":"032003000000"}})";
 
 struct FakeEpic {
   std::mutex mutex;
@@ -47,6 +50,7 @@ struct FakeEpic {
   int catalog_requests = 0;
   int ownership_requests = 0;
   bool refuse_ownership = false;
+  bool partner_launcher = false;
   int refreshes = 0;
   int kills = 0;
   bool reject_refresh = false;
@@ -107,8 +111,9 @@ struct FakeEpic {
                          body == "nsCatalogItemId=8549e5bffe744f67933bf4f8689030c4%3Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
       return right ? Reply(200, "OVT-SECRET-BYTES") : Reply(400, "{}");
     }
+    if (url == "https://cdn.example/Builds/x/m.manifest") return Reply(200, kManifest);
     if (has("/launcher/api/public/assets/v2/platform/Windows/namespace/"))  // a manifest location, with its sidecar
-      return Reply(200, "{\"elements\":[{\"hash\":\"0123456789abcdef0123456789abcdef01234567\",\"buildVersion\":\"1\","
+      return Reply(200, "{\"elements\":[{\"hash\":\"71a98f230da730d1cab6c76a50574ad8ce9bdde1\",\"buildVersion\":\"1.9.1\","
                         "\"manifests\":[{\"uri\":\"https://cdn.example/Builds/x/m.manifest\"}],"
                         "\"sidecar\":{\"config\":\"{\\\"deploymentId\\\":\\\"dep0123\\\"}\"}}]}");
     if (has("/launcher/api/public/assets/Windows"))
@@ -134,6 +139,12 @@ struct FakeEpic {
                             "\",\"keyImages\":[{\"type\":\"DieselGameBoxTall\",\"url\":\"https://cdn1.epicgames.com/" +
                             ids[i] + ".jpg\"}],\"categories\":[{\"path\":\"games\"}]";
         if (i == 2) entry += std::string(",\"mainGameItem\":{\"id\":\"") + kGame2 + "\"}";
+        if (i == 0 && partner_launcher)
+          entry += ",\"customAttributes\":{\"ThirdPartyManagedApp\":{\"type\":\"STRING\",\"value\":\"Origin\"}}";
+        else if (i == 0)
+          entry += ",\"developer\":\"Zeta Studio\",\"customAttributes\":{\"CanRunOffline\":{\"type\":\"STRING\","
+                   "\"value\":\"false\"},\"OwnershipToken\":{\"type\":\"STRING\",\"value\":\"true\"}}";
+
         return Reply(200, entry + "}}");
       }
       return Reply(404, "{}");
@@ -344,6 +355,25 @@ C",)"
       record.ownership_token = false;
       // a record that has its deployment id isn't asked again, and keeps it through a save
       CHECK(!oe::PrepareSignIn(account, record, transport, "", go, nullptr).learned_deployment);
+      // a game's page details before it is installed: the manifest's sizes and the catalog's flags
+      std::vector<std::string> said;
+      auto details = oe::FetchGameDetails(account, "ns1", kGame1, "Game1", transport, go,
+                                          [&](const std::string& line) { said.push_back(line); });
+      CHECK(details.status == oe::GameDetails::Status::kOk);
+      CHECK(details.download_bytes == 800 && details.install_bytes == 1024 && details.files == 1);
+      CHECK(details.build_version == "1.9.1" && details.launch_exe == "Bin/Game.exe");
+      CHECK(!details.can_run_offline && details.ownership_token && !details.installer_only);
+      CHECK(details.developer == "Zeta Studio");
+      CHECK(!said.empty() && said.back().find("download=800 install=1024") != std::string::npos);
+      for (const auto& line : said) CHECK(line.find("ACCESS-SECRET") == std::string::npos);
+      fake.partner_launcher = true;
+      details = oe::FetchGameDetails(account, "ns1", kGame1, "Game1", transport, go, nullptr);
+      CHECK(details.status == oe::GameDetails::Status::kNotInstallable && !details.why.empty());
+      fake.partner_launcher = false;
+      CHECK(oe::FetchGameDetails(account, "ns1", "", "Game1", transport, go, nullptr).status ==
+            oe::GameDetails::Status::kFailed);
+      CHECK(oe::FetchGameDetails(account, "ns1", kGame1, "Game1", transport, stop, nullptr).status ==
+            oe::GameDetails::Status::kCanceled);
       const auto again = oe::DecodeInstallRecord(oe::EncodeInstallRecord(record));
       CHECK(again && again->deployment_id == "dep0123");
       for (const auto& line : lines) CHECK(line.find("EXCHANGE-SECRET") == std::string::npos);  // never logged

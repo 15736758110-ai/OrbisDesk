@@ -41,3 +41,12 @@ Settings muestra siete filas alrededor de la seleccionada, con una barra de desp
 - El pedido de arranque de Explorer admite 1023 caracteres de línea de comandos. Una más larga (una ruta muy larga con muchos argumentos) se rechaza con un mensaje en lugar de arrancar el juego con el inicio de sesión cortado.
 - La clave del esquema de URL del Epic Games Launcher (`HKCR\com.epicgames.launcher`, en las dos vistas del registro) existe en el prefijo sin manejador: Fallout: New Vegas y otros títulos con EOS se cierran enseguida sin ella. No abre nada.
 - El overlay de Epic dentro del juego no está configurado (`EOS_NotConfigured`): las compras dentro del juego y el overlay social están apagados.
+
+## La página de un juego
+
+- La página de un juego de Epic se dibuja como la de un juego de Steam: la portada, una línea de estado, una tabla de datos y una nota.
+- **Sin instalar:** la primera vez que se abre la página, se le pide a Epic en segundo plano la build actual del juego (`native/epic/epic_details.cpp`). Hasta que responde, los datos dicen "Asking Epic…". La respuesta se guarda durante la sesión; una que falló se vuelve a pedir la próxima vez que se abre la página. La página muestra los tamaños de descarga e instalación, medidos sobre todos los archivos, así que un juego instalado en un solo idioma ocupa menos de lo que se muestra.
+- Un juego que no se puede instalar acá (sin build de Windows, o con un launcher de terceros en su ítem de catálogo) lo dice, e INSTALL aparece en gris.
+- **Instalado:** tamaño, ubicación, programa, versión y necesidades de Epic online salen del registro de instalación. Si la build actual de Epic es otra, VERSION agrega `EPIC HAS <build>`.
+- **EXECUTABLE** elige el programa que arranca PLAY, como en la página de un juego de Steam o local. El programa y la carpeta tienen que estar dentro de la carpeta del juego. SAVE guarda la elección (`.orbisdesk-launch-exe.txt` en la carpeta del juego), USE EPIC'S vuelve al programa y los argumentos del manifiesto, CANCEL lo deja como estaba. El programa elegido igual recibe los argumentos de inicio de sesión.
+- El idioma sale de Settings › Steam language; la página no tiene una elección propia.
