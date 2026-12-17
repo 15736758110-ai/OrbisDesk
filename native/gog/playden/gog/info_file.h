@@ -56,6 +56,13 @@ std::optional<Info> ParseInfo(std::string_view text);
 // name, cut to kMaxLaunchLabelBytes. At most kMaxLaunchOptions.
 std::vector<stores::LaunchOption> LaunchesFromInfo(const Info& info);
 
+// OrbisDesk: what Play starts, in LaunchesFromInfo's order, except that a `launcher` default gives way to the game it
+// starts: its first hidden `game` FileTask, else its first `game` FileTask, with the launcher after it. In the shared
+// 32-bit world a launcher holds the address its game needs, and alone it has no GPU or sound device (Fallout 3 GOTY,
+// "No sound device detected"). LaunchesFromInfo itself stays GOG's choice: the install record and the GOG registry
+// values (exe, exeFile) name the primary task, as Galaxy writes them.
+std::vector<stores::LaunchOption> PlayLaunchesFromInfo(const Info& info);
+
 // The absolute path of goggame-<product>.info at the install root, matched ignoring case in the root's listing and
 // spelled as the listing has it; nothing when there is none or it isn't a regular file.
 std::optional<std::string> FindInfoFile(const std::string& root, std::uint64_t product);

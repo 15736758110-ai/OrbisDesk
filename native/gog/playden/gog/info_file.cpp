@@ -134,6 +134,36 @@ std::vector<stores::LaunchOption> LaunchesFromInfo(const Info& info) {
   return launches;
 }
 
+std::vector<stores::LaunchOption> PlayLaunchesFromInfo(const Info& info) {
+  std::size_t primary = info.tasks.size();
+  for (std::size_t index = 0; index < info.tasks.size() && primary == info.tasks.size(); ++index)
+    if (IsFileTask(info.tasks[index]) && info.tasks[index].primary) primary = index;
+  for (std::size_t index = 0; index < info.tasks.size() && primary == info.tasks.size(); ++index)
+    if (IsFileTask(info.tasks[index])) primary = index;
+  if (primary == info.tasks.size() || info.tasks[primary].category != "launcher") return LaunchesFromInfo(info);
+  std::size_t game = info.tasks.size();
+  for (std::size_t index = 0; index < info.tasks.size() && game == info.tasks.size(); ++index)
+    if (IsFileTask(info.tasks[index]) && info.tasks[index].hidden && info.tasks[index].category == "game") game = index;
+  for (std::size_t index = 0; index < info.tasks.size() && game == info.tasks.size(); ++index)
+    if (IsFileTask(info.tasks[index]) && info.tasks[index].category == "game") game = index;
+  if (game == info.tasks.size()) return LaunchesFromInfo(info);
+  Info play = info;
+  for (auto& task : play.tasks) task.primary = false;
+  play.tasks[game].primary = true;
+  auto launches = LaunchesFromInfo(play);
+  // the launcher stays a choice, right after the game, even when the game was its hidden task
+  const auto launcher = LaunchesFromInfo(info);
+  if (!launcher.empty() && launches.size() > 1)
+    for (std::size_t index = 1; index < launches.size(); ++index)
+      if (launches[index].executable == launcher.front().executable) {
+        const auto option = launches[index];
+        launches.erase(launches.begin() + static_cast<std::ptrdiff_t>(index));
+        launches.insert(launches.begin() + 1, option);
+        break;
+      }
+  return launches;
+}
+
 std::optional<std::string> FindInfoFile(const std::string& root, std::uint64_t product) {
   if (root.empty() || root.front() != '/') return std::nullopt;
   const std::string name = "goggame-" + std::to_string(product) + ".info";
