@@ -592,28 +592,65 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
     p.Text(590, y + 44, 20, kDim, "NOTHING IS DOWNLOADING.");
     y += 110;
   }
-  auto section = [&](const char* title, const std::vector<DownloadRow>& rows) {
-    if (rows.empty()) return;
-    p.Text(590, y, 20, kDim, title);
-    y += 30;
-    for (const auto& r : rows) {
-      if (y > 840) {
-        ++row;
-        continue;
-      }
-      const bool sel = view.selected == row++;
-      sd_round(p.canvas(), 590, y, 1144, 76, 8, sel ? 0x0fffffff : kBg);
-      if (sel) sd_round_outline(p.canvas(), 590, y, 1144, 76, 8, 1.5f, Alpha(kAccent, 153));
-      const float w = p.TextFit(614, y + 22, 22, kInk, r.name, 420);
-      p.TextFit(614 + w + 20, y + 26, 17, kDim, r.detail, 1100 - w - 20 - (r.right.empty() ? 0 : p.Width(17, r.right) + 20));
-      if (!r.right.empty()) p.TextRight(1710, y + 26, 17, kAccent, r.right);
-      y += 86;
+  struct ListItem {
+    const char* heading = nullptr;
+    const DownloadRow* download = nullptr;
+    int selected_row = -1;
+    float top = 0;
+  };
+  std::vector<ListItem> items;
+  float content_height = 0;
+  auto section = [&](const char* title, const std::vector<DownloadRow>& downloads) {
+    if (downloads.empty()) return;
+    items.push_back({title, nullptr, -1, content_height});
+    content_height += 30;
+    for (const auto& download : downloads) {
+      items.push_back({nullptr, &download, row++, content_height});
+      content_height += 86;
     }
-    y += 14;
+    content_height += 14;
   };
   section("QUEUED GAMES - SQUARE REMOVES", view.queued);
   section("PAUSED", view.paused);
   section("FINISHED THIS SESSION", view.finished);
+
+  constexpr float kListBottom = 896;
+  const float viewport_height = std::max(0.0f, kListBottom - y);
+  float scroll = 0;
+  for (const auto& item : items) {
+    if (!item.download || item.selected_row != view.selected) continue;
+    if (item.top < scroll) scroll = item.top;
+    else if (item.top + 76 > scroll + viewport_height) scroll = item.top + 76 - viewport_height;
+    break;
+  }
+  scroll = std::clamp(scroll, 0.0f, std::max(0.0f, content_height - viewport_height));
+
+  // The active download stays fixed above this viewport. The sections below it scroll as one list, so
+  // moving the selection through queued, paused, and finished rows never lands on an invisible item.
+  sd_canvas* c = p.canvas();
+  sd_clip(c, 590, y, 1144, viewport_height);
+  for (const auto& item : items) {
+    const float item_y = y + item.top - scroll;
+    if (item.heading) {
+      p.Text(590, item_y, 20, kDim, item.heading);
+      continue;
+    }
+    const auto& download = *item.download;
+    const bool selected = view.selected == item.selected_row;
+    sd_round(c, 590, item_y, 1144, 76, 8, selected ? 0x0fffffff : kBg);
+    if (selected) sd_round_outline(c, 590, item_y, 1144, 76, 8, 1.5f, Alpha(kAccent, 153));
+    const float name_width = p.TextFit(614, item_y + 22, 22, kInk, download.name, 420);
+    p.TextFit(614 + name_width + 20, item_y + 26, 17, kDim, download.detail,
+              1100 - name_width - 20 - (download.right.empty() ? 0 : p.Width(17, download.right) + 20));
+    if (!download.right.empty()) p.TextRight(1710, item_y + 26, 17, kAccent, download.right);
+  }
+  sd_unclip(c);
+  if (content_height > viewport_height && viewport_height > 0) {
+    const float thumb_height = std::max(40.0f, viewport_height * viewport_height / content_height);
+    const float thumb_y = y + (viewport_height - thumb_height) * scroll / (content_height - viewport_height);
+    sd_round(c, 1748, y, 6, viewport_height, 3, Alpha(kDim, 60));
+    sd_round(c, 1748, thumb_y, 6, thumb_height, 3, kAccent);
+  }
   p.HintBar({{kNoButton, kUpDown, "CHOOSE"}, {kCross, "", "OPEN / START NEXT"},
              {kSquare, "", view.active ? "PAUSE / REMOVE" : "REMOVE"}, {kNoButton, "L1 / R1", "SECTIONS"},
              {kNoButton, "OPTIONS", "POWER"}});
