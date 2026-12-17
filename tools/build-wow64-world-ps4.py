@@ -354,7 +354,21 @@ replace('virtual','''NTSTATUS virtual_alloc_teb( struct thread_data *data )
  * process; TEB blocks reserved from now on are below it too */
 void pw_virtual_set_wow_limit(void)
 {
-    if (!user_space_wow_limit) user_space_wow_limit = limit_4g - 1;
+    void *hole = (void *)0xfff00000;
+    SIZE_T hole_size = 0xf0000;
+    NTSTATUS status;
+
+    if (user_space_wow_limit) return;
+    user_space_wow_limit = limit_4g - 1;
+    /* 07.09 (ElAmigos repacks, run-0627): Wine's own large-address-aware WoW64 setup keeps
+     * [0xfff00000, 0xffff0000) out of use ("some apps break if the entire high 2G is available").
+     * Without it the 32-bit world had one free range of 0x80010000 bytes from 0x7fff0000 to 4 GiB.
+     * FreeArc's unarc.dll looks for its largest block with a binary search whose midpoint is
+     * (low + high) / 2 in 32 bits: once a block of 2 GiB succeeds the sum overflows and the
+     * search never ends, so the installer hung at its first file. A no-access reservation there
+     * keeps every free range of the 32-bit world under 2 GiB, as on Windows. */
+    status = NtAllocateVirtualMemory( NtCurrentProcess(), &hole, 0, &hole_size, MEM_RESERVE, PAGE_NOACCESS );
+    fprintf( stderr, "PWWOW top_hole %p+%#lx status=%#x\\n", hole, (unsigned long)hole_size, (unsigned int)status );
 }
 #endif
 
