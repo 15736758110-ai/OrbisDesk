@@ -19,6 +19,7 @@
 #include "installs/install_record.h"
 #include "gog_redist.h"
 #include "steam_nonsteam_redist.h"
+#include "gog/content.h"
 
 #include <fstream>
 #include <sys/stat.h>
@@ -1058,10 +1059,23 @@ void NonSteamRedists() {
 
 }  // namespace
 
+// A meta without buildId, as older builds have (Fallout 3 GOTY's 2017 build): it still parses. A buildId that is
+// there must be an ID.
+void MetaWithoutBuildId() {
+  const std::string depots = ",\"depots\":[{\"productId\":\"1900000001\",\"languages\":[\"*\"],"
+                             "\"manifest\":\"0123456789abcdef0123456789abcdef\",\"size\":10,\"compressedSize\":8}]";
+  const auto without = playden::gog::ParseMeta("{\"baseProductId\":\"1900000001\",\"version\":2" + depots + "}");
+  CHECK(without && without->base_product == 1900000001u && without->build_id.empty() && without->depots.size() == 1);
+  const auto with = playden::gog::ParseMeta("{\"baseProductId\":\"1900000001\",\"buildId\":\"42\"" + depots + "}");
+  CHECK(with && with->build_id == "42");
+  CHECK(!playden::gog::ParseMeta("{\"baseProductId\":\"1900000001\",\"buildId\":\"x\"" + depots + "}"));
+}
+
 int main(int argc, char** argv) {
   CHECK(argc == 3);
   g_fixtures = argv[1];
   g_scratch = argv[2];
+  MetaWithoutBuildId();
   RecordsRoundTrip();
   RedistChoices();
   NonSteamRedists();
