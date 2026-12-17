@@ -2,7 +2,9 @@
 /* Minimal, self-contained wineserver wire types for the Phase B slim client (pop_wine_join.c).
  * include/wine/server_protocol.h cannot be included alone (it pulls in the full Windows headers), so these
  * structs are transcribed verbatim from the PINNED wine source
- * (.deps/wine/source/include/wine/server_protocol.h, SERVER_PROTOCOL_VERSION 961). Layouts, the fixed 64-byte
+ * (.deps/wine/source/include/wine/server_protocol.h), with the version of the console overlay's copy
+ * (.deps/wine/ps4-overlay/include/wine/server_protocol.h, SERVER_PROTOCOL_VERSION 963 since 06.92: prospero 1021
+ * appends release_fd_loan, docs/FILE_PARKING.md). Layouts, the fixed 64-byte
  * message size (struct request_max_size { int pad[16]; }), and the REQ_* enum ordinals are taken from it.
  * Drift is caught at runtime: the server sends its SERVER_PROTOCOL_VERSION during init and the client aborts
  * on mismatch, exactly like dlls/ntdll/unix/server.c. tools/check-wine-proto-pin.py re-verifies these values
@@ -11,7 +13,7 @@
 #define POP_WINE_PROTO_H
 #include <stdint.h>
 
-#define POP_SERVER_PROTOCOL_VERSION 961
+#define POP_SERVER_PROTOCOL_VERSION 963  /* 06.92; 961 before (docs/FILE_PARKING.md) */
 #define POP_REQ_init_first_thread   5
 #define POP_REQ_create_mutex        36
 #define POP_GENERIC_MESSAGE_SIZE    64   /* sizeof(union generic_request)=sizeof(struct request_max_size) */
@@ -72,7 +74,7 @@ _Static_assert(sizeof(struct create_mutex_request)<=POP_GENERIC_MESSAGE_SIZE,"cm
 _Static_assert(sizeof(struct object_attributes)==16,"object_attributes is 16 bytes");
 
 /* ---- Phase C (P015): window station, desktop, window, message queue. Transcribed from the same pinned
- * server_protocol.h (961); ordinals verified by tools/check-wine-proto-pin.py, layouts by the offsetof
+ * server_protocol.h (961, ordinals unchanged at 963); ordinals verified by tools/check-wine-proto-pin.py, layouts by the offsetof
  * asserts below. ---- */
 #define POP_REQ_get_message             122
 #define POP_REQ_reply_message           123

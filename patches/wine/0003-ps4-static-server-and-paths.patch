@@ -441,7 +441,7 @@
      }
  
      return fd;
-@@ -1191,19 +1248,45 @@
+@@ -1247,13 +1304,27 @@
                  if ((fd = wine_server_receive_fd( &fd_handle )) != -1)
                  {
                      assert( wine_server_ptr_handle(fd_handle) == handle );
@@ -470,8 +470,9 @@
              {
                  add_fd_to_cache( handle, ret, FD_TYPE_INVALID, 0, 0 );
              }
-         }
-         SERVER_END_REQ;
+@@ -1265,6 +1336,18 @@
+         else if (loan) ps5_give_back( loan );
+ #endif
      }
 +#ifdef __ORBIS__
 +    if (ret == STATUS_TOO_MANY_OPENED_FILES || ret == STATUS_NO_MEMORY || ret == STATUS_INSUFFICIENT_RESOURCES)
@@ -488,7 +489,7 @@
      server_leave_uninterrupted_section( &fd_cache_mutex, &sigset );
  
  done:
-@@ -1416,6 +1499,16 @@
+@@ -1480,6 +1563,16 @@
   */
  static int connect_inprocess_server(void)
  {
@@ -505,7 +506,7 @@
      Dl_info info;
      char *dir = NULL, *module_path, *nls_dir, *p;
      void *module;
-@@ -1455,6 +1548,7 @@
+@@ -1519,6 +1612,7 @@
      free( module_path );
      free( nls_dir );
      return fd;
@@ -513,7 +514,7 @@
  }
  
  
-@@ -1651,6 +1745,21 @@
+@@ -1715,6 +1809,21 @@
      ss.ss_flags = 0;
      sigaltstack( &ss, NULL );
  
@@ -535,7 +536,7 @@
      if (server_pipe( reply_pipe ) == -1) server_protocol_perror( "pipe" );
      if (server_pipe( data->wait_fd ) == -1) server_protocol_perror( "pipe" );
      wine_server_send_fd( reply_pipe[1] );
-@@ -1786,7 +1895,13 @@
+@@ -1850,7 +1959,13 @@
              supported_machines_count = wine_server_reply_size( reply ) / sizeof(*supported_machines);
              if (reply->inproc_device)
              {
@@ -1254,7 +1255,59 @@
          return STATUS_TOO_MANY_OPENED_FILES;
 --- a/server/fd.c
 +++ b/server/fd.c
-@@ -1793,6 +1793,78 @@
+@@ -1928,7 +1928,7 @@
+  * with STATUS_FILE_DELETED, as a parked directory does.
+  * WINE_PS5_PARK_FILES=0 parks nothing; =N keeps N files live; and
+  * WINE_PS5_CACHED_FILES=N lets the client cache N files. */
+-#define PS5_CACHED_FILES 48
++#define PS5_CACHED_FILES 64  /* OrbisDesk 06.92: the client's budget, tools/wine_fd_pressure.py */
+ #define PS5_LIVE_FILES   48
+ 
+ static int ps5_env_count( const char *name, int fallback )
+@@ -2052,6 +2052,12 @@
+     fd->ps5_offset = offset;
+     fd->ps5_parked = 1;
+     ps5_remove_live_file( fd );
++    {
++        static unsigned int parked;  /* OrbisDesk 06.92 */
++        if (!parked++ || !(parked % 500))
++            fprintf( stderr, "PWPARK parked=%u live=%u limit=%u writable=%d name=%s\n", parked, ps5_live_count,
++                     ps5_live_files_limit(), ps5_file_writable( fd ), fd->unix_name ? fd->unix_name : "?" );
++    }
+     return 1;
+ }
+ 
+@@ -2132,7 +2138,7 @@
+ 
+ static int ps5_reopen_file( struct fd *fd )
+ {
+-    struct stat st;
++    struct stat st = {0};  /* OrbisDesk 06.92: read by PWPARK reopen_changed */
+     int unix_fd;
+ 
+     ps5_trim_live_files( ps5_live_files_limit() ? ps5_live_files_limit() - 1 : 0, fd, 0 );
+@@ -2140,6 +2146,8 @@
+         unix_fd = open( fd->unix_name, fd->ps5_park_flags );
+     if (unix_fd == -1)
+     {
++        static unsigned int failures;  /* OrbisDesk 06.92 */
++        if (failures++ < 32) fprintf( stderr, "PWPARK reopen_failed errno=%d name=%s\n", errno, fd->unix_name );
+         file_set_error();
+         return -1;
+     }
+@@ -2147,6 +2155,11 @@
+         st.st_dev != fd->inode->device->dev || st.st_ino != fd->inode->ino ||
+         lseek( unix_fd, fd->ps5_offset, SEEK_SET ) == -1)
+     {
++        static unsigned int changed;  /* OrbisDesk 06.92 */
++        if (changed++ < 32)
++            fprintf( stderr, "PWPARK reopen_changed dev=%llx/%llx ino=%llx/%llx name=%s\n",
++                     (unsigned long long)st.st_dev, (unsigned long long)fd->inode->device->dev,
++                     (unsigned long long)st.st_ino, (unsigned long long)fd->inode->ino, fd->unix_name );
+         close( unix_fd );
+         set_error( STATUS_FILE_DELETED );
+         return -1;
+@@ -2247,6 +2260,78 @@
      return NULL;
  }
  
@@ -1333,7 +1386,7 @@
  /* find an existing fd object that can be reused for a mapping */
  struct fd *get_fd_object_for_mapping( struct fd *fd, unsigned int access, unsigned int sharing )
  {
-@@ -1801,7 +1873,7 @@
+@@ -2255,7 +2340,7 @@
      if (!fd->inode) return NULL;
  
      LIST_FOR_EACH_ENTRY( fd_ptr, &fd->inode->open, struct fd, inode_entry )

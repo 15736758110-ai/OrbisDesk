@@ -190,8 +190,16 @@ base['prospero_patches']=[]
 for filename in ['0101-server-realpath-into-server-memory.patch','0102-server-user-shared-data-fills-a-host-page.patch',
                  '0110-server-run-in-process-on-ps5.patch','0111-ntdll-connect-to-the-in-process-server.patch',
                  '0130-ntdll-ps5-report-main-exe-load-failure.patch',
-                 '0530-ntdll-syscall-dispatcher-slot-in-large-host-page.patch']:
-    original=ROOT/'upstream/prospero-win/wine/patches'/filename
+                 '0530-ntdll-syscall-dispatcher-slot-in-large-host-page.patch',
+                 # 06.92: file and folder parking from leolobato/prospero-win (Playden's Wine), newer than the
+                 # pinned prospero-win, so kept in patches/wine/prospero (docs/FILE_PARKING.md)
+                 'prospero/0871-server-ps5-park-directory-descriptors.patch',
+                 'prospero/0993-server-ps5-park-read-only-file-descriptors.patch',
+                 'prospero/1009-server-ps5-park-files-bound-to-a-completion-port.patch',
+                 'prospero/1021-server-ps5-park-files-opened-for-writing.patch']:
+    original=(ROOT/'patches/wine'/filename if filename.startswith('prospero/') else
+              ROOT/'upstream/prospero-win/wine/patches'/filename)
+    filename=pathlib.Path(filename).name
     adapted=original.read_text().replace('__PROSPERO__','__ORBIS__').replace('WINE_PS5_NTDLL_DIR','WINE_PS4_NTDLL_DIR')
     paths=re.findall(r'^\+\+\+ b/(.+)$',adapted,re.M)
     for path in paths:
@@ -204,6 +212,11 @@ for filename in ['0101-server-realpath-into-server-memory.patch','0102-server-us
     if run.returncode:raise SystemExit(run.stdout+run.stderr)
     base['prospero_patches'].append({'path':str(original.relative_to(ROOT)),'original_sha256':hashlib.sha256(original.read_bytes()).hexdigest(),
                                     'adapted_sha256':hashlib.sha256(adapted.encode()).hexdigest()})
+# 06.92: a .c file includes "request_trace.h" from its own folder first, so trace.c is compiled from the
+# overlay once a patch (prospero 1021: release_fd_loan) adds a request to that header
+if 'server/request_trace.h' in base['files'] and 'server/trace.c' not in base['files']:
+    (overlay/'server/trace.c').write_text((source/'server/trace.c').read_text())
+    base['files']['server/trace.c']={'original_sha256':hashlib.sha256((source/'server/trace.c').read_bytes()).hexdigest()}
 for path in base['files']:
     base['files'][path]['patched_sha256']=hashlib.sha256((overlay/path).read_bytes()).hexdigest()
 extra={}
@@ -987,6 +1000,61 @@ revise('server/request.c','''            set_fd_events( current->reply_fd, POLLO
             set_fd_events( current->request_fd, 0 );''','''            set_fd_events( current->reply_fd, POLLOUT );
             if (current->reply_fd != current->request_fd)  /* OrbisDesk 04.25: one socket */
                 set_fd_events( current->request_fd, 0 );''')
+# 06.92: what the file parking (prospero 0871-1021 above) does on the console, which the patches do not log:
+# the first parked file and every 500th, and each parked file that could not be opened again as it was.
+revise('server/fd.c','''    fd->ps5_offset = offset;
+    fd->ps5_parked = 1;
+    ps5_remove_live_file( fd );
+    return 1;
+}''','''    fd->ps5_offset = offset;
+    fd->ps5_parked = 1;
+    ps5_remove_live_file( fd );
+    {
+        static unsigned int parked;  /* OrbisDesk 06.92 */
+        if (!parked++ || !(parked % 500))
+            fprintf( stderr, "PWPARK parked=%u live=%u limit=%u writable=%d name=%s\\n", parked, ps5_live_count,
+                     ps5_live_files_limit(), ps5_file_writable( fd ), fd->unix_name ? fd->unix_name : "?" );
+    }
+    return 1;
+}''')
+revise('server/fd.c','''    if (unix_fd == -1)
+    {
+        file_set_error();
+        return -1;
+    }
+    if (fstat( unix_fd, &st ) == -1 || !S_ISREG( st.st_mode ) ||
+        st.st_dev != fd->inode->device->dev || st.st_ino != fd->inode->ino ||
+        lseek( unix_fd, fd->ps5_offset, SEEK_SET ) == -1)
+    {
+        close( unix_fd );''','''    if (unix_fd == -1)
+    {
+        static unsigned int failures;  /* OrbisDesk 06.92 */
+        if (failures++ < 32) fprintf( stderr, "PWPARK reopen_failed errno=%d name=%s\\n", errno, fd->unix_name );
+        file_set_error();
+        return -1;
+    }
+    if (fstat( unix_fd, &st ) == -1 || !S_ISREG( st.st_mode ) ||
+        st.st_dev != fd->inode->device->dev || st.st_ino != fd->inode->ino ||
+        lseek( unix_fd, fd->ps5_offset, SEEK_SET ) == -1)
+    {
+        static unsigned int changed;  /* OrbisDesk 06.92 */
+        if (changed++ < 32)
+            fprintf( stderr, "PWPARK reopen_changed dev=%llx/%llx ino=%llx/%llx name=%s\\n",
+                     (unsigned long long)st.st_dev, (unsigned long long)fd->inode->device->dev,
+                     (unsigned long long)st.st_ino, (unsigned long long)fd->inode->ino, fd->unix_name );
+        close( unix_fd );''')
+# 06.92: the line above prints st after a failed fstat too; zero it so such a line shows dev=0 ino=0
+revise('server/fd.c','''static int ps5_reopen_file( struct fd *fd )
+{
+    struct stat st;''','''static int ps5_reopen_file( struct fd *fd )
+{
+    struct stat st = {0};  /* OrbisDesk 06.92: read by PWPARK reopen_changed */''')
+# 06.92: the client caches up to 64 file descriptors (tools/wine_fd_pressure.py, PW_FILE_FD_CACHE_LIMIT); prospero's 48
+# left files 49 to 64, cached on dev, handed out for one call at a time with a release_fd_loan request after each
+from wine_fd_pressure import BUDGET_CHANGES as fd_budget_changes
+fd_cache_limit=int(re.search(r'PW_FILE_FD_CACHE_LIMIT = (\d+)',''.join(new for old,new in fd_budget_changes)).group(1))
+revise('server/fd.c','#define PS5_CACHED_FILES 48\n',
+       '#define PS5_CACHED_FILES %d  /* OrbisDesk 06.92: the client\'s budget, tools/wine_fd_pressure.py */\n'%fd_cache_limit)
 # 04.59: high-file-descriptor cache pressure fix, shared with the world producer.
 from wine_fd_pressure import OLD as fd_pressure_old, NEW as fd_pressure_new, BUDGET_CHANGES
 revise('dlls/ntdll/unix/server.c', fd_pressure_old, fd_pressure_new)

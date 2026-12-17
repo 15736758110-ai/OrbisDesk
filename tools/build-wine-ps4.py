@@ -79,6 +79,10 @@ def main():
         if not selected.is_file():raise SystemExit('Wine source not prepared: '+str(selected))
         source_sha256=hashlib.sha256(selected.read_bytes()).hexdigest()
         command=[str(selected) if arg==original else arg for arg in command]
+        # 06.92: the overlay's changed headers (prospero 1021's server_protocol.h, unix_private.h, request_*.h)
+        # come before Wine's, also for the copies later builders compile from these recipes
+        headers=[overlay/'include',overlay/('server' if args.server else 'dlls/ntdll/unix')]
+        command[1:1]=['-I'+str(path) for path in headers if path.is_dir() and any(path.rglob('*.h'))]
         command+=['-D__ORBIS__','-I'+str(ROOT/'platform/ps4'),'-I'+str(ROOT/'.deps/wine/source/dlls/ntdll/unix'),'-ffunction-sections','-fdata-sections']
         if args.server: command+=['-DWINE_INPROCESS_SERVER','-DPW_WINE_SERVER_SIDE','-I'+str(ROOT/'.deps/wine/source/server')]
         if args.boot: command+=['-include',str(ROOT/'platform/ps4/pw_wine_posix.h')]

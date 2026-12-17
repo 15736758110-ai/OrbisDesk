@@ -228,6 +228,7 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [CPU-IDENTITY-PROFILES-es.md](CPU-IDENTITY-PROFILES-es.md) — Perfiles de identidad de CPU por juego
 - [DESKTOP_BACKGROUND-es.md](DESKTOP_BACKGROUND-es.md) — Diálogo de fondo de escritorio: tus propias imágenes como fondo (borrador)
 - [FILE_DATES-es.md](FILE_DATES-es.md) — Fechas de archivo anteriores a 1980
+- [FILE_PARKING-es.md](FILE_PARKING-es.md) — Aparcar archivos: juegos con muchos archivos abiertos
 - [FPS_LIMIT-es.md](FPS_LIMIT-es.md) — Límite de FPS (por programa)
 - [FRAME_GENERATION-es.md](FRAME_GENERATION-es.md) — Generación de fotogramas (experimental)
 - [GUEST_COMPATIBILITY-es.md](GUEST_COMPATIBILITY-es.md) — Compatibilidad al iniciar guests: candidata 04.59

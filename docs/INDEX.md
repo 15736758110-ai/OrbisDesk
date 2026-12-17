@@ -228,6 +228,7 @@ Regenerate both languages: `python3 tools/build-doc-index.py`.
 - [CPU-IDENTITY-PROFILES.md](CPU-IDENTITY-PROFILES.md) — Per-game CPU identity profiles
 - [DESKTOP_BACKGROUND.md](DESKTOP_BACKGROUND.md) — Desktop background dialog: your own pictures as wallpaper (draft)
 - [FILE_DATES.md](FILE_DATES.md) — File dates before 1980
+- [FILE_PARKING.md](FILE_PARKING.md) — File parking: games with many open files
 - [FPS_LIMIT.md](FPS_LIMIT.md) — FPS limit (per program)
 - [FRAME_GENERATION.md](FRAME_GENERATION.md) — Frame generation (experimental)
 - [GUEST_COMPATIBILITY.md](GUEST_COMPATIBILITY.md) — Guest launch compatibility: 04.59 candidate

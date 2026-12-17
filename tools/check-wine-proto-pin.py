@@ -10,7 +10,11 @@ server sends; this is the build-time guard."""
 import pathlib,re,sys
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 proto=(ROOT/'native/pop_wine_proto.h').read_text()
-header=(ROOT/'.deps/wine/source/include/wine/server_protocol.h').read_text()
+# 06.92: the console builds from the overlay's copy when a patch changed it (prospero 1021: release_fd_loan, version
+# 963); the slim client must match what the title's server sends, not the pinned source
+HEADER=next(p for p in (ROOT/'.deps/wine/ps4-overlay/include/wine/server_protocol.h',
+                        ROOT/'.deps/wine/source/include/wine/server_protocol.h') if p.is_file())
+header=HEADER.read_text()
 
 def proto_def(name):
     m=re.search(r'#define\s+%s\s+(\d+)'%name,proto)
@@ -40,5 +44,5 @@ for macro,req in [(m,m[len('POP_REQ_'):]) for m in _re.findall(r'#define\s+(POP_
 
 if errors:
     print('check-wine-proto-pin: DRIFT\n  '+'\n  '.join(errors));sys.exit(1)
-print('check-wine-proto-pin OK: version %d, %d request ordinals match'%(
-      wine_version,len(_re.findall(r'#define\s+POP_REQ_\w+',proto))))
+print('check-wine-proto-pin OK: version %d, %d request ordinals match (%s)'%(
+      wine_version,len(_re.findall(r'#define\s+POP_REQ_\w+',proto)),HEADER.relative_to(ROOT)))
