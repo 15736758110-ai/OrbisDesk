@@ -9,6 +9,7 @@
 #include "gog/gog_cdn_stub.h"
 #include "gog/gog_synthetic_game.h"
 #include "gog/gog_stub_transport.h"
+#include "gog/info_file.h"
 
 #include "gog_account.h"
 #include "gog_details.h"
@@ -297,6 +298,13 @@ void Gen2Installs() {
   const auto record = og::ReadInstallRecord(root.string());
   CHECK(record && record->product_id == kBase && record->generation == 2 && record->language == "en-US");
   CHECK(record->launch_exe == "SyntheticLauncher.exe");
+  {
+    // the record keeps GOG's primary task (the launcher); Play starts the game it launches
+    auto older = *record;
+    CHECK(og::WithInfoLaunch(root.string(), older).launch_exe == "syntheticHR.exe");
+    older.product_id = 0;
+    CHECK(og::WithInfoLaunch(root.string(), older).launch_exe == "SyntheticLauncher.exe");
+  }
   CHECK(record->registry_values == kSeedValues);
   const std::string seed = Text(root / "registry.seed");
   // Galaxy's key, which a game's launcher reads (DiabloLauncher.exe: "PATH"), before the script's values
@@ -838,6 +846,27 @@ void RecordsRoundTrip() {
   CHECK(!og::DecodeInstallRecord("odgog-install 2\n"));
 }
 
+// A launcher primary task gives way to the game (Fallout 3 GOTY's info: launcher, then one visible game, a tool)
+void LauncherGivesWay() {
+  const auto info = playden::gog::ParseInfo(R"({"gameId":"1454315831","playTasks":[
+ {"category":"launcher","isPrimary":true,"name":"Fallout 3","path":"FalloutLauncher.exe","type":"FileTask"},
+ {"category":"game","name":"Fallout 3","path":"Fallout3.exe","type":"FileTask"},
+ {"category":"tool","name":"G.E.C.K.","path":"Geck.exe","type":"FileTask"},
+ {"category":"document","name":"Support","link":"https://example.invalid","type":"URLTask"}]})");
+  CHECK(info);
+  const auto launches = playden::gog::PlayLaunchesFromInfo(*info);
+  CHECK(launches.size() == 3 && launches[0].executable == "Fallout3.exe" &&
+        launches[1].executable == "FalloutLauncher.exe" && launches[2].executable == "Geck.exe");
+  // a primary game stays first
+  const auto plain = playden::gog::ParseInfo(R"({"playTasks":[
+ {"category":"game","isPrimary":true,"name":"G","path":"game.exe","type":"FileTask"},
+ {"category":"launcher","name":"L","path":"launcher.exe","type":"FileTask"}]})");
+  CHECK(plain);
+  const auto order = playden::gog::PlayLaunchesFromInfo(*plain);
+  CHECK(playden::gog::LaunchesFromInfo(*info).front().executable == "FalloutLauncher.exe");  // GOG's own choice
+  CHECK(order.size() == 2 && order[0].executable == "game.exe" && order[1].executable == "launcher.exe");
+}
+
 }  // namespace
 
 // A meta without buildId, as older builds have (Fallout 3 GOTY's 2017 build): it still parses. A buildId that is
@@ -857,6 +886,7 @@ int main(int argc, char** argv) {
   g_fixtures = argv[1];
   g_scratch = argv[2];
   MetaWithoutBuildId();
+  LauncherGivesWay();
   RecordsRoundTrip();
   RedistChoices();
   Gen2Installs();

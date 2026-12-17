@@ -66,6 +66,10 @@ struct InstallRecord {
 std::string EncodeInstallRecord(const InstallRecord& record);
 std::optional<InstallRecord> DecodeInstallRecord(const std::string& text);
 std::optional<InstallRecord> ReadInstallRecord(const std::string& root);
+// The record with the program Play starts: the game's goggame-<product>.info read again through PlayLaunchesFromInfo
+// (a launcher default gives way to its game), so an install from any earlier build plays the same way. The record's
+// own task when the file is missing or names none. Not saved: the record keeps GOG's primary task.
+InstallRecord WithInfoLaunch(const std::string& root, InstallRecord record);
 bool WriteInstallRecord(const std::string& root, const InstallRecord& record);
 // The same, for a record at `path` (an update's work folder keeps the new build's record there until it is in place).
 std::optional<InstallRecord> ReadInstallRecordFile(const std::string& path);

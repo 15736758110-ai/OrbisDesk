@@ -926,6 +926,18 @@ bool RefreshRegistrySeed(const std::string& root, std::string windows_root, Inst
   return true;
 }
 
+InstallRecord WithInfoLaunch(const std::string& root, InstallRecord record) {
+  if (!record.product_id) return record;
+  const auto info_path = pg::FindInfoFile(root, record.product_id);
+  const auto info = info_path ? pg::ReadInfo(*info_path) : std::nullopt;
+  const auto launches = info ? pg::PlayLaunchesFromInfo(*info) : std::vector<playden::stores::LaunchOption>{};
+  if (launches.empty()) return record;
+  record.launch_exe = Slashes(launches.front().executable);
+  record.launch_working_dir = Slashes(launches.front().working_directory);
+  record.launch_arguments = launches.front().arguments;
+  return record;
+}
+
 }  // namespace orbisdesk::gog
 
 // The record an update reads (native/gog/playden/stores/gog_update.h): OrbisDesk's .orbisdesk-gog.

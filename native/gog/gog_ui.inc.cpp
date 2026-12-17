@@ -660,6 +660,7 @@ bool GogPlay(Shell& shell, const Game& game) {
     StorageMessage("PLAY\n" + game.name + "\nAN UPDATE IS BEING PUT IN PLACE. FINISH UPDATE ON THE GAME'S PAGE FIRST.");
     return false;
   }
+  record = og::WithInfoLaunch(root, *record);  // 07.08: an install from before the launcher rule plays its game
   const GogProgram program = GogLaunchProgram(root, *record);
   if (program.exe.empty() || !orbisdesk::PathExists(root + "/" + program.exe)) {
     note("PWGOG play no_program record_exe=%d chosen_missing=%d", !record->launch_exe.empty(), program.chosen_missing);
@@ -1017,7 +1018,7 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
     view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
     view.facts.push_back({"SIZE", Size(record && record->install_bytes ? record->install_bytes : info.bytes)});
     view.facts.push_back({"LOCATION", orbisdesk::StorageWindowsPath(root, "")});
-    const GogProgram program = record ? GogLaunchProgram(root, *record) : GogProgram{};
+    const GogProgram program = record ? GogLaunchProgram(root, og::WithInfoLaunch(root, *record)) : GogProgram{};
     if (record) {
       view.facts.push_back({"STARTS", program.exe.empty() ? std::string("GOG names no program")
                                                           : program.exe + (program.chosen ? "  \xc2\xb7  CHOSEN" : "")});
@@ -1138,7 +1139,7 @@ void GogExecutableScreen(Shell& shell, const Game& game, const std::string& root
   auto windows = [&](const std::string& relative) {
     return relative.empty() || relative == "." ? orbisdesk::StorageWindowsPath(root, "") : orbisdesk::StorageWindowsPath(root, relative);
   };
-  const std::string task = GogRelative(record.launch_exe);
+  const std::string task = GogRelative(og::WithInfoLaunch(root, record).launch_exe);
   const std::string gogs = task.empty() ? "GOG'S" : "GOG'S: " + Basename(task);
   trace_note("PWGOG launch_exe open chosen=%d", had);
   int selected = 0;
