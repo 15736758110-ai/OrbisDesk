@@ -879,6 +879,24 @@ revise('dlls/win32u/vulkan.c','''    device->p_vkDestroySwapchainKHR( device->ho
 revise('dlls/win32u/vulkan.c','''        create_info_host.pNext = &scaling;''','''        scaling.pNext = create_info_host.pNext;
         create_info_host.pNext = &scaling;''',
        'Present scaling extends the client pNext chain.')
+# The format, colour space and flags each program creates its swapchain with. A native-Vulkan Unity
+# game (PEAK, -force-vulkan) that found no sRGB surface format asked for VK_FORMAT_UNDEFINED and the
+# presenter dropped every image (PWPIXELS rejected format=0); tools/vk-h0/patch-mesa-wsi.py now offers
+# the _SRGB formats. One line per swapchain: the first 32 of the session always, later ones with traces
+# (a program that recreates its swapchain on every resize would otherwise fill the log).
+revise('dlls/win32u/vulkan.c','''    if (surface) create_info_host.surface = surface->obj.host.surface;''','''#ifdef __ORBIS__
+    {
+        extern int pw_trace_enabled( void );  /* platform/ps4/pw_trace.h */
+        static LONG swapchains;
+        if (InterlockedIncrement( &swapchains ) <= 32 || pw_trace_enabled())
+            ERR( "PWVK create_swapchain hwnd=%p %ux%u format=%d colorspace=%d flags=%#x images=%u\\n",
+                 surface ? surface->hwnd : NULL, create_info->imageExtent.width, create_info->imageExtent.height,
+                 create_info->imageFormat, create_info->imageColorSpace, create_info->flags,
+                 create_info->minImageCount );
+    }
+#endif
+    if (surface) create_info_host.surface = surface->obj.host.surface;''',
+       'Log the format each swapchain is created with.')
 # W154: while a window is dragged its program presents nothing new (the move loop runs in its
 # thread), and in W153 its last Vulkan image stayed where it was presented while the frame moved
 # and showed the window's white client. The image follows the client area (new_rects->client,
