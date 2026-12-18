@@ -38,6 +38,17 @@ static unsigned pressed;
 static int poked;
 static volatile int running;
 static volatile int hidden, show_request;
+enum { KEYBOARD_QUEUE = 32 };
+static struct steam_ui_keyboard_event keyboard_queue[KEYBOARD_QUEUE];
+static unsigned keyboard_head, keyboard_count;
+static int keyboard_text_active, keyboard_caps_lock;
+
+static void keyboard_queue_clear(void)
+{
+  volatile unsigned char *bytes = (volatile unsigned char *)keyboard_queue;
+  for (unsigned i = 0; i < sizeof(keyboard_queue); ++i) bytes[i] = 0;
+  keyboard_head = keyboard_count = 0;
+}
 
 /* the frames: the client draws into the back one (render_lock held from begin to end), the display copies
  * the front one under frame_lock */
@@ -169,6 +180,102 @@ unsigned steam_ui_wait_for(unsigned mask, int timeout_ms)
   poked = 0;
   pthread_mutex_unlock(&lock);
   return buttons & -buttons;
+}
+
+void steam_ui_keyboard_begin(void)
+{
+  pthread_mutex_lock(&lock);
+  keyboard_queue_clear();
+  keyboard_text_active = 1;
+  pthread_mutex_unlock(&lock);
+}
+
+void steam_ui_keyboard_end(void)
+{
+  pthread_mutex_lock(&lock);
+  keyboard_text_active = 0;
+  keyboard_queue_clear();
+  pthread_cond_broadcast(&pressed_cond);
+  pthread_mutex_unlock(&lock);
+}
+
+static uint32_t keyboard_character(uint32_t vk, uint32_t modifiers, int caps_lock)
+{
+  static const char shifted_digits[] = ")!@#$%^&*(";
+  static const struct { uint32_t vk; char plain, shifted; } punctuation[] = {
+    {0xba, ';', ':'}, {0xbb, '=', '+'}, {0xbc, ',', '<'}, {0xbd, '-', '_'}, {0xbe, '.', '>'},
+    {0xbf, '/', '?'}, {0xc0, '`', '~'}, {0xdb, '[', '{'}, {0xdc, '\\', '|'}, {0xdd, ']', '}'}, {0xde, '\'', '"'}
+  };
+  const int shift = (modifiers & ((1u << 1) | (1u << 5))) != 0;
+  if (vk >= 'A' && vk <= 'Z') return (uint32_t)((shift != caps_lock) ? vk : vk + ('a' - 'A'));
+  if (vk >= '0' && vk <= '9') return shift ? (uint32_t)shifted_digits[vk - '0'] : vk;
+  if (vk == 0x20) return ' ';
+  if (vk >= 0x60 && vk <= 0x69) return (uint32_t)('0' + vk - 0x60);  /* numeric keypad */
+  if (vk == 0x6e) return '.';
+  if (vk == 0x6a) return '*';
+  if (vk == 0x6b) return '+';
+  if (vk == 0x6d) return '-';
+  if (vk == 0x6f) return '/';
+  for (unsigned i = 0; i < sizeof(punctuation) / sizeof(punctuation[0]); ++i)
+    if (vk == punctuation[i].vk) return (uint32_t)(shift ? punctuation[i].shifted : punctuation[i].plain);
+  return 0;
+}
+
+unsigned steam_ui_wait_keyboard(unsigned mask, struct steam_ui_keyboard_event *event)
+{
+  if (event) memset(event, 0, sizeof(*event));
+  if (steam_ui_quiet) return mask & -mask;
+  pthread_mutex_lock(&lock);
+  while (!(pressed & mask) && !(keyboard_text_active && keyboard_count)) pthread_cond_wait(&pressed_cond, &lock);
+  if (keyboard_text_active && keyboard_count) {
+    const unsigned index = keyboard_head;
+    if (event) *event = keyboard_queue[index];
+    volatile unsigned char *bytes = (volatile unsigned char *)&keyboard_queue[index];
+    for (unsigned i = 0; i < sizeof(keyboard_queue[index]); ++i) bytes[i] = 0;
+    keyboard_head = (keyboard_head + 1) % KEYBOARD_QUEUE;
+    --keyboard_count;
+    pthread_mutex_unlock(&lock);
+    return 0;
+  }
+  const unsigned buttons = pressed & mask;
+  pressed = 0;
+  pthread_mutex_unlock(&lock);
+  return buttons & -buttons;
+}
+
+int steam_ui_keyboard_input(uint32_t vk, uint32_t modifiers, int down)
+{
+  if (!down) return 1;
+  pthread_mutex_lock(&lock);
+  if (vk == 0x14) keyboard_caps_lock = !keyboard_caps_lock;  /* VK_CAPITAL */
+  if (keyboard_text_active) {
+    if (keyboard_count < KEYBOARD_QUEUE) {
+      const unsigned tail = (keyboard_head + keyboard_count) % KEYBOARD_QUEUE;
+      keyboard_queue[tail].vk = vk;
+      keyboard_queue[tail].character = keyboard_character(vk, modifiers, keyboard_caps_lock);
+      ++keyboard_count;
+    }
+    pthread_cond_broadcast(&pressed_cond);
+    pthread_mutex_unlock(&lock);
+    return 1;
+  }
+  pthread_mutex_unlock(&lock);
+
+  unsigned button = 0;
+  switch (vk) {
+    case 0x25: button = STEAM_UI_LEFT; break;   /* VK_LEFT */
+    case 0x26: button = STEAM_UI_UP; break;     /* VK_UP */
+    case 0x27: button = STEAM_UI_RIGHT; break;  /* VK_RIGHT */
+    case 0x28: button = STEAM_UI_DOWN; break;   /* VK_DOWN */
+    case 0x0d: case 0x20: button = STEAM_UI_CROSS; break;  /* Enter, Space */
+    case 0x1b: case 0x08: button = STEAM_UI_CIRCLE; break;  /* Escape, Backspace */
+    case 0x09: button = (modifiers & ((1u << 1) | (1u << 5))) ? STEAM_UI_L1 : STEAM_UI_R1; break; /* Tab */
+    case 0x21: button = STEAM_UI_L1; break;  /* Page Up */
+    case 0x22: button = STEAM_UI_R1; break;  /* Page Down */
+    default: break;
+  }
+  press(button);
+  return 1;
 }
 
 int steam_ui_hidden(void) { return hidden; }
@@ -375,6 +482,12 @@ void steam_ui_close(void)
 }
 
 int pw_hw_steam_active(void) { return running && !hidden; }
+
+int pw_hw_steam_keyboard(uint32_t vk, uint32_t modifiers, int down)
+{
+  if (!running || hidden) return 0;
+  return steam_ui_keyboard_input(vk, modifiers, down);
+}
 
 /* The sink, for every frame it shows: the client's last frame over the whole screen while it is open. 1 when
  * it drew. In a Big Picture start the first frame opens the client. */

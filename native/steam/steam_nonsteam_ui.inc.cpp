@@ -283,10 +283,37 @@ bool Keyboard(const std::string& field, const bp::Cover& cover, std::string* tex
       if (on) steam::ZeroizeSecret(text);
     }
   } wipe{secret, view.text};
+  struct PhysicalKeyboard {
+    PhysicalKeyboard() { steam_ui_keyboard_begin(); }
+    ~PhysicalKeyboard() { steam_ui_keyboard_end(); }
+  } physical_keyboard;
   for (;;) {
     Present([&](bp::Painter& p) { bp::DrawKeyboard(p, view); });
-    const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_CROSS |
-                                          STEAM_UI_CIRCLE | STEAM_UI_SQUARE | STEAM_UI_TRIANGLE | STEAM_UI_OPTIONS);
+    struct steam_ui_keyboard_event key{};
+    struct KeyboardEventWipe {
+      steam_ui_keyboard_event& key;
+      ~KeyboardEventWipe() {
+        volatile std::uint32_t* values = reinterpret_cast<volatile std::uint32_t*>(&key);
+        values[0] = values[1] = 0;
+      }
+    } wipe_key{key};
+    unsigned button = steam_ui_wait_keyboard(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_CROSS |
+                                             STEAM_UI_CIRCLE | STEAM_UI_SQUARE | STEAM_UI_TRIANGLE | STEAM_UI_OPTIONS, &key);
+    if (key.vk) {
+      switch (key.vk) {
+        case 0x08: button = STEAM_UI_SQUARE; break;  // Backspace
+        case 0x0d: button = STEAM_UI_OPTIONS; break;  // Enter accepts the field
+        case 0x1b: button = STEAM_UI_CIRCLE; break;  // Escape cancels
+        case 0x25: button = STEAM_UI_LEFT; break;
+        case 0x26: button = STEAM_UI_UP; break;
+        case 0x27: button = STEAM_UI_RIGHT; break;
+        case 0x28: button = STEAM_UI_DOWN; break;
+        case 0x14: continue;  // Caps Lock affects subsequent typed characters
+        default:
+          if (key.character && view.text.size() < most) view.text += static_cast<char>(key.character);
+          continue;
+      }
+    }
     if (button == STEAM_UI_CIRCLE) return false;
     if (button == STEAM_UI_UP) view.row = (view.row + bp::kKeyRows - 1) % bp::kKeyRows;
     else if (button == STEAM_UI_DOWN) view.row = (view.row + 1) % bp::kKeyRows;
