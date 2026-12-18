@@ -12,9 +12,11 @@ What differs from the standalone build, for living in Wine's ELF:
     (native/steam/orbis/orbis_net_fix.h);
   - clock_gettime/clock_getres renamed in the Steam objects only (objcopy --redefine-sym) to
     native/steam/orbis/orbis_clock.c's pw_steam_* (a global --wrap would also turn Wine's and Mesa's);
-  - every defined symbol made local except the seven OrbisDesk calls: pw_hw_steam_open,
+  - every defined symbol made local except the OrbisDesk calls: pw_hw_steam_open,
     pw_hw_steam_draw, pw_hw_steam_pad, pw_hw_steam_active, and pw_hw_steam_online and
-    pw_hw_steam_online_end (an Online game's shortcut, tile or steam://run, native/hw_pad.c), and pw_hw_steam_apply_pending (05.84: a launch mode the overlay kept).
+    pw_hw_steam_online_end (an Online game's shortcut, tile or steam://run, native/hw_pad.c),
+    pw_hw_steam_keyboard (the connected keyboard, native/hw_pad.c), and pw_hw_steam_apply_pending
+    (05.84: a launch mode the overlay kept).
     Nothing else can clash with Wine's.
 Then every symbol the object still needs must be defined or imported by the newest
 build/wine-hardware-w*/wine.elf, or be one of S2's console-proven imports (NEW_IMPORTS).
@@ -62,7 +64,7 @@ BACKEND=['proto_wire','auth_messages','cm_messages','json','token_claims','http_
          # so the native client can reconcile the installed game's saves with the signed-in account.
          'cloud_messages','cloud_mapping','cloud_sync','steam_cloud_runner']
 EXPORTS=['pw_hw_steam_open','pw_hw_steam_draw','pw_hw_steam_pad','pw_hw_steam_active','pw_hw_steam_online',
-         'pw_hw_steam_online_end','pw_hw_steam_apply_pending','pw_steam_layout_fetch','pw_steam_layout_app']  # 05.84: the overlay's kept launch mode; issue 278: KEY MAPPING's Steam layouts
+         'pw_hw_steam_online_end','pw_hw_steam_keyboard','pw_hw_steam_apply_pending','pw_steam_layout_fetch','pw_steam_layout_app']  # 05.84: the overlay's kept launch mode; issue 278: KEY MAPPING's Steam layouts
 # what the object may need that Wine's ELF doesn't have yet: the S2 imports the standalone title proved
 # on the console (docs/STEAM_S2.md), and OrbisDesk's optional ROOT accessor (weak)
 NEW_IMPORTS={'sceNetRecv','sceNetResolverAbort','sceNetGetDnsInfo','__pthread_cleanup_push_imp',
