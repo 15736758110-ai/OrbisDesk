@@ -1018,8 +1018,12 @@ static int parse_rockstar_ready_pid(const char *text, size_t size, DWORD *pid)
         value = value * 10 + digit;
         ++at;
     } while (at < size && text[at] >= '0' && text[at] <= '9');
+    /* The helper writes this record as one line. Do not accept an unterminated prefix:
+     * a concurrent read could otherwise mistake "ok pid=12" for PID 12 while it is
+     * still writing "ok pid=1234\n" and terminate the live helper. */
     if (at < size && text[at] == '\r') ++at;
-    if (at < size && text[at] == '\n') ++at;
+    if (at >= size || text[at] != '\n') return 0;
+    ++at;
     if (at != size || !value) return 0;
     *pid = (DWORD)value;
     return 1;
