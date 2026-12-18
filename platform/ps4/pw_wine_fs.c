@@ -126,11 +126,12 @@ int pw_wine_fs_drive_mounts(const char *prefix)
  * validated seen path, and received image files by the mark set in pw_wine_fs_disc_received(). */
 int pw_wine_fs_disc_image_fd(int fd,char *info,size_t size)
 {
-    size_t n=strlen(image_dir);int found=0;
+    size_t n=strlen(image_dir);int found=0;const char *source="-";
     if(!n || fd<0) return 0;
     pthread_mutex_lock(&lock);
     for(unsigned i=0;i<FD_RECORDS;++i) if(records[i].used && records[i].fd==fd) {
         found=!strncmp(records[i].path,image_dir,n) && (!records[i].path[n] || records[i].path[n]=='/');
+        if(found) source="path-record";
         break;
     }
     pthread_mutex_unlock(&lock);
@@ -139,11 +140,16 @@ int pw_wine_fs_disc_image_fd(int fd,char *info,size_t size)
         char path[PATH_BYTES];
         if(!pw_wine_fstat(fd,&st)) {
             if(S_ISDIR(st.st_mode) && !pw_wine_stat(image_dir,&root) &&
-               st.st_dev==root.st_dev && st.st_ino==root.st_ino) found=1;
+               st.st_dev==root.st_dev && st.st_ino==root.st_ino) {found=1;source="mount-root";}
             else if(S_ISDIR(st.st_mode) && !seen_path(&st,path) &&
-                    !strncmp(path,image_dir,n) && (!path[n] || path[n]=='/')) found=1;
+                    !strncmp(path,image_dir,n) && (!path[n] || path[n]=='/')) {found=1;source="seen-directory";}
         }
-        if(!found && disc_marked_fd(fd)) found=1;
+        if(!found && disc_marked_fd(fd)) {found=1;source="image-mark";}
+    }
+    if(found) {
+        static unsigned logged;
+        if(__atomic_fetch_add(&logged,1,__ATOMIC_RELAXED)<8)
+            fprintf(stderr,"PWDISC metadata descriptor fd=%d source=%s\n",fd,source);
     }
     if(found && info && size) snprintf(info,size,"%s",image_info);
     return found;
