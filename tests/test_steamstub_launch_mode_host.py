@@ -105,6 +105,12 @@ static InstalledRecord installed_record;  // what the install just wrote (SteamS
 static bool record_readable=true;
 static bool ReadInstallRecord(const std::string&,InstalledRecord* r){if(!record_readable)return false;*r=installed_record;return true;}
 }
+namespace orbisdesk::rockstar {
+static bool CredentialPath(const std::string& root,std::string* path,std::string*) {
+    *path=root+"/.playden-rockstar/test-credential";
+    return true;
+}
+}
 ''' + part('struct ColdClientState {','// a second launcher') + part('bool ColdClientFilesReady(',"// The loader's ini")
 code += part("// The loader's ini",'// ---- each installed game')
 code += part('struct LaunchPlan {','bool RefreshLaunchPlan(')
