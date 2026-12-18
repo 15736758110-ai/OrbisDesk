@@ -64,6 +64,8 @@ static char mount_prefix[PATH_BYTES];  /* the prefix of the table, for the hot-p
  * it is ejected. image_info describes the disc (label, serial, file system) for ntdll. Set once. */
 static char image_dir[PATH_BYTES],image_info[PATH_BYTES];
 static unsigned usb_mask;              /* the slots in the table */
+static int seen_path(const struct stat *st,char *out);
+static int disc_marked_fd(int fd);
 /* The slots with a disk (J001: /mnt/usbN is seen only after GoldHEN's jailbreak,
  * native/wine_hardware.c; an empty slot is a directory on /mnt's own device). No lock held. */
 static unsigned usb_scan(unsigned long long dev[USB_SLOTS])
@@ -118,8 +120,10 @@ int pw_wine_fs_drive_mounts(const char *prefix)
     pthread_mutex_unlock(&mount_lock);
     return 0;
 }
-/* Disc images: 1 when fd is a file or folder of M: (its record's path is under image_dir), with the
- * description file's path in info; for ntdll's CD-ROM answers (tools/build-wine-directory-ps4.py) */
+/* Disc images: 1 when fd is a file or folder of M:, with the description file's path in info; for
+ * ntdll's CD-ROM answers (tools/build-wine-directory-ps4.py). A descriptor received from the
+ * in-process server has no local record. Match M:'s root by identity, other directories by their
+ * validated seen path, and received image files by the mark set in pw_wine_fs_disc_received(). */
 int pw_wine_fs_disc_image_fd(int fd,char *info,size_t size)
 {
     size_t n=strlen(image_dir);int found=0;
@@ -130,6 +134,17 @@ int pw_wine_fs_disc_image_fd(int fd,char *info,size_t size)
         break;
     }
     pthread_mutex_unlock(&lock);
+    if(!found) {
+        struct stat st,root;
+        char path[PATH_BYTES];
+        if(!pw_wine_fstat(fd,&st)) {
+            if(S_ISDIR(st.st_mode) && !pw_wine_stat(image_dir,&root) &&
+               st.st_dev==root.st_dev && st.st_ino==root.st_ino) found=1;
+            else if(S_ISDIR(st.st_mode) && !seen_path(&st,path) &&
+                    !strncmp(path,image_dir,n) && (!path[n] || path[n]=='/')) found=1;
+        }
+        if(!found && disc_marked_fd(fd)) found=1;
+    }
     if(found && info && size) snprintf(info,size,"%s",image_info);
     return found;
 }
@@ -903,6 +918,21 @@ static struct {
     struct disc_file *files;size_t file_count;
     struct disc_extent *extents;size_t extent_count;
 } disc={.lock=PTHREAD_RWLOCK_INITIALIZER,.image=-1};
+
+/* A received image file has no path record in the receiving process, but recvmsg marks it with the
+ * current image-map generation. Validate that mark before using it for CD-ROM device metadata. */
+static int disc_marked_fd(int fd)
+{
+    int found=0;
+    if(fd<0 || fd>=DISC_FDS) return 0;
+    pthread_rwlock_rdlock(&disc.lock);
+    uint64_t mark=(uint64_t)__atomic_load_n(&disc_marks[fd],__ATOMIC_RELAXED);
+    uint32_t index=(uint32_t)mark;
+    if(disc.loaded && mark && (uint32_t)(mark>>32)==disc.generation && index && index<=disc.file_count)
+        found=1;
+    pthread_rwlock_unlock(&disc.lock);
+    return found;
+}
 
 static int disc_file_order(const void *a,const void *b)
 {

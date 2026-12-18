@@ -49,6 +49,11 @@ static void disc_in_place(const char *root,const char *prefix,const char *mounte
     fprintf(f,"f\t5000\t3\t6244:3000\t0:1000:z\t20480:1000\tSub Dir/DATA.BIN\n");
     fprintf(f,"f\t9\t1\t0:9\tMISSING.TXT\n");   /* no placeholder: left out */
     assert(!fclose(f));
+    int rootfd=open(mounted,O_RDONLY|O_DIRECTORY);assert(rootfd>=0);
+    char info[PATH_MAX],expected_info[PATH_MAX];
+    snprintf(expected_info,sizeof(expected_info),"%s.txt",mounted);
+    assert(pw_wine_fs_disc_image_fd(rootfd,info,sizeof(info))==1 && !strcmp(info,expected_info));
+    assert(!close(rootfd));
     snprintf(drive_path,sizeof(drive_path),"%s/dosdevices/m:/Sub Dir/DATA.BIN",prefix);
     int a=pw_wine_open(0,drive_path,O_RDONLY);assert(a>=0);
     unsigned char got[5000];
@@ -69,6 +74,7 @@ static void disc_in_place(const char *root,const char *prefix,const char *mounte
     int c=open(placeholder,O_RDONLY);assert(c>=0);
     assert(pw_wine_pread(c,got,4,0)==4 && !got[0]);   /* not yet: the sparse file's zeros */
     pw_wine_fs_disc_received(c);assert(pw_wine_pread(c,got,4,0)==4 && got[0]==disc_expected(0));
+    assert(pw_wine_fs_disc_image_fd(c,info,sizeof(info))==1 && !strcmp(info,expected_info));
     /* a plain file, and a closed descriptor's number, read as themselves */
     assert(!pw_wine_close(c));
     int plain=open(image,O_RDONLY);assert(plain>=0);
@@ -84,7 +90,9 @@ static void disc_in_place(const char *root,const char *prefix,const char *mounte
 }
 int main(void)
 {
-    char root[]="/tmp/orbisdesk-fs-XXXXXX";assert(mkdtemp(root));
+    char root[PATH_MAX];const char *tmpdir=getenv("TMPDIR");
+    if(!tmpdir || !*tmpdir) tmpdir="/tmp";
+    assert(snprintf(root,sizeof(root),"%s/orbisdesk-fs-XXXXXX",tmpdir)<(int)sizeof(root) && mkdtemp(root));
     char client[PATH_MAX],server[PATH_MAX],sub[PATH_MAX],link[PATH_MAX],cycle1[PATH_MAX],cycle2[PATH_MAX];
     snprintf(client,sizeof(client),"%s/client",root);snprintf(server,sizeof(server),"%s/server",root);
     snprintf(sub,sizeof(sub),"%s/server/sub",root);snprintf(link,sizeof(link),"%s/client/link",root);
