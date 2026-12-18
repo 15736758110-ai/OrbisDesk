@@ -537,16 +537,30 @@ void pw_hw_pad_profile(const char *exe)
  * without a profile file leaves the active one (The Lost Forest starts UnityCrashHandler64.exe as
  * another guest); a guest's exit clears only its own profile. */
 static pthread_mutex_t profile_request_lock=PTHREAD_MUTEX_INITIALIZER;
-static char profile_request[96];
-static int profile_request_kind;  /* 0 none, 1 load, 2 clear, 3 reload (04.36) */
+/* 06.99: a queue, applied in order. With one slot a launcher's exit (a clear of its own, ignored) replaced the load its
+ * game had just asked for: GOG's Play (steam-open.exe --play, then DOSBox.exe as a 32-bit guest) left Duke Nukem 3D
+ * without its map (run-0584). Full, the oldest goes: the latest of each program is what counts. */
+enum {PROFILE_REQUESTS=8};
+static struct {char name[96];int kind;} profile_requests[PROFILE_REQUESTS];  /* kind: 1 load, 2 clear, 3 reload (04.36) */
+static int profile_request_count;
+/* lock held */
+static void profile_request_add(const char *name,int kind)
+{
+    if(profile_request_count==PROFILE_REQUESTS) {
+        fprintf(stderr,"PWPAD profile request queue full: %s (kind %d) dropped\n",profile_requests[0].name,profile_requests[0].kind);
+        memmove(&profile_requests[0],&profile_requests[1],sizeof(profile_requests[0])*(PROFILE_REQUESTS-1));
+        profile_request_count--;
+    }
+    snprintf(profile_requests[profile_request_count].name,sizeof(profile_requests[0].name),"%s",name?name:"");
+    profile_requests[profile_request_count++].kind=kind;
+}
 /* 04.36: the overlay's KEY MAPPING saved <exe>.ini, or removed it: the pad thread loads it again (poll_input), or,
  * with no file left, clears the profile when it is that program's */
 void pw_hw_pad_profile_reload(const char *exe);
 void pw_hw_pad_profile_reload(const char *exe)
 {
     pthread_mutex_lock(&profile_request_lock);
-    snprintf(profile_request,sizeof(profile_request),"%s",exe?exe:"");
-    profile_request_kind=3;
+    profile_request_add(exe,3);
     pthread_mutex_unlock(&profile_request_lock);
 }
 /* W238: kernelbase's overlay closer reports MangoHud through this call ("<mangohud>", which no file
@@ -656,8 +670,7 @@ void pw_wine_pad_profile(const char *exe,int load)
     if(base && *base && load) snprintf(guest_program,sizeof(guest_program),"%s",base);
     else if(base && *base && !strcmp(guest_program,base)) guest_program[0]=0;  /* it ended: the desktop's freeze */
     pthread_mutex_lock(&profile_request_lock);
-    snprintf(profile_request,sizeof(profile_request),"%s",base?base:"");
-    profile_request_kind=load?1:2;
+    profile_request_add(base,load?1:2);
     pthread_mutex_unlock(&profile_request_lock);
 }
 static void profile_reset(uint32_t *previous)
@@ -670,13 +683,24 @@ static void profile_reset(uint32_t *previous)
     stick_keys_down=0;profile_buttons=0;profile_sticks=0;profile_sticks_named=0;profile_count=0;profile_active=0;profile_stick_mouse=0;profile_touchpad=0;profile_name[0]=0;
     rstick_mouse=0;rstick_speed=RSTICK_SPEED;rstick_deadzone=DEADZONE;rstick_fx=rstick_fy=0;  /* W248 */
 }
+static void profile_apply_one(uint32_t *previous,const char *name,int kind);
 static void profile_apply_request(uint32_t *previous)
 {
-    char name[96],file[256];int kind;
-    pthread_mutex_lock(&profile_request_lock);
-    kind=profile_request_kind;profile_request_kind=0;
-    snprintf(name,sizeof(name),"%s",profile_request);
-    pthread_mutex_unlock(&profile_request_lock);
+    for(;;) {
+        char name[96];int kind;
+        pthread_mutex_lock(&profile_request_lock);
+        if(!profile_request_count) {pthread_mutex_unlock(&profile_request_lock);return;}
+        kind=profile_requests[0].kind;
+        snprintf(name,sizeof(name),"%s",profile_requests[0].name);
+        memmove(&profile_requests[0],&profile_requests[1],sizeof(profile_requests[0])*(PROFILE_REQUESTS-1));
+        profile_request_count--;
+        pthread_mutex_unlock(&profile_request_lock);
+        profile_apply_one(previous,name,kind);
+    }
+}
+static void profile_apply_one(uint32_t *previous,const char *name,int kind)
+{
+    char file[256];
     if(kind==1) {
         snprintf(file,sizeof(file),"/data/wine-prefix/drive_c/orbis/padmaps/%s.ini",name);
         FILE *ini=fopen(file,"r");
@@ -1042,7 +1066,7 @@ static void *poll_input(void *unused)
         ++reads;
         /* W031 showed the USB modules do not disturb the controller: open them at once. */
         if(reads==1) open_usb_devices();
-        if(profile_request_kind) profile_apply_request(&pad_buttons);  /* W213: guest profiles */
+        if(profile_request_count) profile_apply_request(&pad_buttons);  /* W213: guest profiles */
         take_pointer();  /* 04.26: the stick and touchpad move from where the cursor is */
         if(pad>=0) changed|=poll_controller(reads,&pad_buttons,&moved);
         /* issue 283: the other signed-in users' pads, looked for about once a second */
