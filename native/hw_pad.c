@@ -984,10 +984,32 @@ static int poll_mouse(uint32_t *previous,int *moved)
 static int poll_keyboard(uint16_t *held,uint8_t *held_steam,unsigned *held_count,uint32_t *mods,uint32_t *forwarded_mods)
 {
     static unsigned steam_keyboard_probe_events;
+    static unsigned steam_keyboard_state_samples;
+    static unsigned steam_keyboard_polls;
+    ++steam_keyboard_polls;
     OrbisKeyboardData data;memset(&data,0,sizeof(data));
-    if(keyboard_read(keyboard,&data)) return 0;
-    int changed=0;unsigned n=data.nkeys>32?32:(unsigned)data.nkeys;
+    const int read_rc=keyboard_read(keyboard,&data);
     const int steam_active=pw_hw_steam_active();
+    if(read_rc) {
+        if(steam_active && steam_keyboard_state_samples<20 &&
+           (!steam_keyboard_state_samples || steam_keyboard_polls%60==1)) {
+            fprintf(stderr,"PWSTEAM keyboard_state sample=%u active=1 read=error rc=%d\n",
+                    steam_keyboard_state_samples+1,read_rc);
+            ++steam_keyboard_state_samples;
+        }
+        return 0;
+    }
+    const unsigned raw_n=data.nkeys>32?32:data.nkeys>0?(unsigned)data.nkeys:0;
+    unsigned n=raw_n;
+    /* OpenOrbis's keyboard sample explicitly drops a trailing zero from keycodes. */
+    while(n && !data.keycodes[n-1]) --n;
+    if(steam_active && steam_keyboard_state_samples<20 &&
+       (!steam_keyboard_state_samples || steam_keyboard_polls%60==1)) {
+        fprintf(stderr,"PWSTEAM keyboard_state sample=%u active=1 read=ok nkeys=%u keys=%u zero_tail=%u modifiers=%u\n",
+                steam_keyboard_state_samples+1,raw_n,n,raw_n-n,data.mods!=0);
+        ++steam_keyboard_state_samples;
+    }
+    int changed=0;
     for(unsigned bit=0;bit<8;bit++) {
         const uint32_t now=data.mods&(1u<<bit),forwarded=*forwarded_mods&(1u<<bit);
         if(steam_active && forwarded) {
