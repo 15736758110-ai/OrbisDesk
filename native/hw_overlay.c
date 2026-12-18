@@ -62,6 +62,7 @@
 #include <sys/stat.h>
 #include "pw_trace.h"  /* alpha 2: navigation and timing lines, traces only */
 #include "hw_winpath.h"
+#include "hw_install_key.h"  /* issue 386: one key map and Steam app per install for shared launchers */
 #include "steam/steam_input_padmap.h"  /* issue 278 */
 #include <time.h>
 #include <unistd.h>
@@ -392,7 +393,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_KM_APP_ASKING]="PREGUNTANDO A STEAM...",
         [S_KM_APP_HELP]="EL ID DE LA APP DEL JUEGO EN STEAM: EL NÚMERO DE LA DIRECCIÓN DE SU PÁGINA EN LA TIENDA "
                         "(STORE.STEAMPOWERED.COM/APP/22330). R1 Y JUGAR PIDEN SUS DISPOSICIONES A STEAM CON ÉL.",
-        [S_KM_APP_FOOT]="ARRIBA/ABAJO: CIFRA   IZQ./DER.: MOVER   X: GUARDAR Y PREGUNTAR A STEAM   O: CANCELAR",
+        [S_KM_APP_FOOT]="ARRIBA/ABAJO: CIFRA   IZQ./DER.: MOVER   X: GUARDAR Y PREGUNTAR   CUADRADO: QUITAR   O: CANCELAR",
         [S_T_KM_ASKING]="PREGUNTANDO A STEAM...",[S_T_KM_NO_APP]="SIN APP DE STEAM: L1 LA FIJA",
         [S_T_KM_NONE_KEYS]="STEAM NO TIENE UNA CON TECLAS",[S_T_KM_SIGNED_OUT]="INICIA SESIÓN EN STEAM PRIMERO",
         [S_T_KM_ASK_FAILED]="NO SE PUDO PREGUNTAR A STEAM",[S_T_KM_BUSY]="YA SE ESTÁ PREGUNTANDO A STEAM",
@@ -605,7 +606,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_KM_APP]="STEAM APP:",[S_KM_APP_NONE]="NONE",[S_KM_APP_CHANGE]="L1: CHANGE",[S_KM_APP_ASKING]="ASKING STEAM...",
         [S_KM_APP_HELP]="THE GAME'S STEAM APP ID: THE NUMBER IN ITS STORE PAGE'S ADDRESS (STORE.STEAMPOWERED.COM/APP/22330). "
                         "R1 AND PLAY ASK STEAM FOR ITS LAYOUTS WITH IT.",
-        [S_KM_APP_FOOT]="UP/DOWN: DIGIT   LEFT/RIGHT: MOVE   X: SAVE AND ASK STEAM   O: CANCEL",
+        [S_KM_APP_FOOT]="UP/DOWN: DIGIT   LEFT/RIGHT: MOVE   X: SAVE AND ASK STEAM   SQUARE: CLEAR   O: CANCEL",
         [S_T_KM_ASKING]="ASKING STEAM FOR A LAYOUT...",[S_T_KM_NO_APP]="NO STEAM APP FOUND: L1 SETS IT",
         [S_T_KM_NONE_KEYS]="STEAM HAS NO LAYOUT WITH KEYS",[S_T_KM_SIGNED_OUT]="SIGN IN TO STEAM IN ORBISDESK FIRST",
         [S_T_KM_ASK_FAILED]="STEAM COULD NOT BE ASKED",[S_T_KM_BUSY]="ALREADY ASKING STEAM",
@@ -721,7 +722,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_KM_APP_ASKING]="CONSULTANDO O STEAM...",
         [S_KM_APP_HELP]="O ID DO APP DO JOGO NO STEAM: O NÚMERO NO ENDEREÇO DA PÁGINA DELE NA LOJA "
                         "(STORE.STEAMPOWERED.COM/APP/22330). R1 E JOGAR PEDEM OS LAYOUTS AO STEAM COM ELE.",
-        [S_KM_APP_FOOT]="CIMA/BAIXO: DÍGITO   ESQ./DIR.: MOVER   X: SALVAR E CONSULTAR O STEAM   O: CANCELAR",
+        [S_KM_APP_FOOT]="CIMA/BAIXO: DÍGITO   ESQ./DIR.: MOVER   X: SALVAR E CONSULTAR   QUADRADO: LIMPAR   O: CANCELAR",
         [S_T_KM_ASKING]="PEDINDO LAYOUT AO STEAM...",[S_T_KM_NO_APP]="SEM APP DO STEAM: L1 DEFINE",
         [S_T_KM_NONE_KEYS]="STEAM SEM LAYOUT COM TECLAS",[S_T_KM_SIGNED_OUT]="ENTRE NO STEAM DO ORBISDESK ANTES",
         [S_T_KM_ASK_FAILED]="FALHA AO CONSULTAR O STEAM",[S_T_KM_BUSY]="CONSULTA AO STEAM EM ANDAMENTO",
@@ -935,7 +936,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_KM_APP_HELP]="L'ID D'APP STEAM DU JEU: LE NUMÉRO DANS L'ADRESSE DE SA PAGE MAGASIN "
                         "(STORE.STEAMPOWERED.COM/APP/22330). R1 ET JOUER S'EN SERVENT POUR DEMANDER SES CONFIGS À "
                         "STEAM.",
-        [S_KM_APP_FOOT]="HAUT/BAS: CHIFFRE   G./D.: DÉPLACER   X: ENREGISTRER ET DEMANDER À STEAM   O: ANNULER",
+        [S_KM_APP_FOOT]="HAUT/BAS: CHIFFRE   G./D.: DÉPLACER   X: ENREGISTRER ET DEMANDER   CARRÉ: EFFACER   O: ANNULER",
         [S_T_KM_ASKING]="DEMANDE DE CONFIG À STEAM...",[S_T_KM_NO_APP]="PAS D'APP STEAM: L1 LA DÉFINIT",
         [S_T_KM_NONE_KEYS]="STEAM: AUCUNE CONFIG CLAVIER",[S_T_KM_SIGNED_OUT]="CONNECTEZ-VOUS À STEAM D'ABORD",
         [S_T_KM_ASK_FAILED]="ÉCHEC DE LA DEMANDE À STEAM",[S_T_KM_BUSY]="DEMANDE À STEAM DÉJÀ EN COURS",
@@ -1150,7 +1151,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_KM_APP_NONE]="KEINE",[S_KM_APP_CHANGE]="L1: ÄNDERN",[S_KM_APP_ASKING]="STEAM WIRD GEFRAGT...",
         [S_KM_APP_HELP]="DIE STEAM-APP-ID DES SPIELS: DIE ZAHL IN DER ADRESSE SEINER SHOPSEITE "
                         "(STORE.STEAMPOWERED.COM/APP/22330). R1 UND SPIELEN FRAGEN DAMIT STEAM NACH SEINEN LAYOUTS.",
-        [S_KM_APP_FOOT]="OBEN/UNTEN: ZIFFER   LINKS/RECHTS: STELLE   X: SPEICHERN, STEAM FRAGEN   O: ABBRECHEN",
+        [S_KM_APP_FOOT]="OBEN/UNTEN: ZIFFER   LI./RE.: STELLE   X: SPEICHERN, STEAM FRAGEN   QUADRAT: LÖSCHEN   O: ABBRECHEN",
         [S_T_KM_ASKING]="LAYOUT WIRD ABGEFRAGT...",[S_T_KM_NO_APP]="KEINE STEAM-APP: L1 SETZT SIE",
         [S_T_KM_NONE_KEYS]="KEIN STEAM-LAYOUT MIT TASTEN",[S_T_KM_SIGNED_OUT]="BITTE ERST BEI STEAM ANMELDEN",
         [S_T_KM_ASK_FAILED]="STEAM-ABFRAGE FEHLGESCHLAGEN",[S_T_KM_BUSY]="STEAM WIRD BEREITS GEFRAGT",
@@ -1365,7 +1366,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_KM_APP_HELP]="L'ID APP DEL GIOCO SU STEAM: IL NUMERO NELL'INDIRIZZO DELLA PAGINA NEL NEGOZIO "
                         "(STORE.STEAMPOWERED.COM/APP/22330). R1 E GIOCA LO USANO PER CHIEDERE A STEAM LE "
                         "CONFIGURAZIONI.",
-        [S_KM_APP_FOOT]="SU/GIÙ: CIFRA   SX/DX: SPOSTA   X: SALVA E CHIEDI A STEAM   O: ANNULLA",
+        [S_KM_APP_FOOT]="SU/GIÙ: CIFRA   SX/DX: SPOSTA   X: SALVA E CHIEDI A STEAM   QUADRATO: TOGLI   O: ANNULLA",
         [S_T_KM_ASKING]="RICHIESTA CONFIG. A STEAM...",[S_T_KM_NO_APP]="SENZA APP STEAM: L1 LA IMPOSTA",
         [S_T_KM_NONE_KEYS]="STEAM NON NE HA UNA CON TASTI",[S_T_KM_SIGNED_OUT]="PRIMA ACCEDI A STEAM IN ORBISDESK",
         [S_T_KM_ASK_FAILED]="IMPOSSIBILE CHIEDERE A STEAM",[S_T_KM_BUSY]="RICHIESTA A STEAM GIÀ IN CORSO",
@@ -1660,7 +1661,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_KM_APP_ASKING]="STEAM'E SORULUYOR...",
         [S_KM_APP_HELP]="OYUNUN STEAM APP ID'Sİ: MAĞAZA SAYFASI ADRESİNDEKİ SAYI (STORE.STEAMPOWERED.COM/APP/22330). "
                         "R1 VE PLAY, STEAM'DEN TUŞ DÜZENLERİNİ BUNUNLA İSTER.",
-        [S_KM_APP_FOOT]="YUKARI/AŞAĞI: RAKAM   SOL/SAĞ: HAREKET   X: KAYDET VE STEAM'E SOR   O: İPTAL",
+        [S_KM_APP_FOOT]="YUKARI/AŞAĞI: RAKAM   SOL/SAĞ: HAREKET   X: KAYDET VE STEAM'E SOR   KARE: TEMİZLE   O: İPTAL",
         [S_T_KM_ASKING]="STEAM'DEN DÜZEN İSTENİYOR...",[S_T_KM_NO_APP]="STEAM APP YOK: L1 İLE AYARLAYIN",
         [S_T_KM_NONE_KEYS]="STEAM'DE TUŞLU DÜZEN YOK",[S_T_KM_SIGNED_OUT]="ÖNCE ORBISDESK'TE STEAM'E GİRİN",
         [S_T_KM_ASK_FAILED]="STEAM'E SORULAMADI",[S_T_KM_BUSY]="STEAM'E ZATEN SORULUYOR",
@@ -2619,6 +2620,49 @@ static const char *program_path(const char *name)
     for(int i=0;i<PROGRAM_PATHS;i++) if(program_paths[i].name[0] && !strcasecmp(program_paths[i].name,name)) return program_paths[i].path;
     return "-";
 }
+/* lock held, issue 386: the name the program's key map goes by: "<exe>@<install>" for a shared launcher started from a
+ * path this session saw (native/hw_install_key.h), else the EXE's own */
+static void program_key(const char *name,char *out,size_t size)
+{
+    const char *path=program_path(name);
+    if(!strcmp(path,"-")) snprintf(out,size,"%s",name);
+    else hw_install_key(path,out,size);
+}
+/* lock held, issue 386: the install a key names, for the screens: a GOG game's own name (goggame-<id>.info), else the
+ * game's folder; "" for a key that names no install */
+static void install_label(const char *name,const char *key,char *out,size_t size)
+{
+    char shared[HW_INSTALL_KEY_MAX],file[160],text[1024];
+    const char *at=strchr(key,'@');
+    out[0]=0;
+    if(!at || !hw_install_shared_of(key,shared,sizeof(shared))) return;
+    if(!strncmp(at+1,"gog-",4) && snprintf(file,sizeof(file),"/data/orbisdesk/gog-games/%s/goggame-%s.info",at+5,at+5)<(int)sizeof(file)) {
+        FILE *info=fopen(file,"r");
+        size_t got=info?fread(text,1,sizeof(text)-1,info):0;
+        if(info) fclose(info);
+        text[got]=0;
+        const char *field=strstr(text,"\"name\"");
+        if(field && (field=strchr(field+6,'"'))) {
+            size_t n=strcspn(field+1,"\"\n");
+            if(field[1+n]=='"' && n) {snprintf(out,size,"%.*s",(int)n,field+1);return;}
+        }
+    }
+    /* the folder above the EXE, or above the launcher's own subfolder (DOSBOX\DOSBox.exe) */
+    const char *path=program_path(name),*end=hw_install_base(path),*start;
+    char stem[48];
+    const char *dot=strrchr(end,'.');
+    snprintf(stem,sizeof(stem),"%.*s",(int)(dot?dot-end:(long)strlen(end)),end);
+    for(int up=0;up<2 && end>path;up++) {
+        start=end-1;
+        while(start>path && start[-1]!='\\' && start[-1]!='/') start--;
+        if(up || (size_t)(end-1-start)!=strlen(stem) || strncasecmp(start,stem,strlen(stem))) {
+            snprintf(out,size,"%.*s",(int)(end-1-start),start);
+            return;
+        }
+        end=start;
+    }
+    snprintf(out,size,"%s",at+1);
+}
 static int preset_index(const char *id)
 {
     for(unsigned i=0;i<sizeof(preset_info)/sizeof(preset_info[0]);i++) if(!strcmp(preset_info[i].id,id)) return (int)i;
@@ -3467,6 +3511,7 @@ static int steam_fetch_result;
 static char steam_fetch_message[32],steam_fetch_program[64],steam_fetch_exe[520];
 static unsigned map_steam_app;
 static int map_app_editing,map_app_digit;
+static char map_key_name[HW_INSTALL_KEY_MAX],map_label[64];  /* issue 386: the file's name, and the install's */
 static char map_app_digits[APP_DIGITS+1];
 static const char *map_exe(void);
 /* lock held: one profile file into keys (lower case) and base (every line that is not a listed source's key line);
@@ -3564,15 +3609,20 @@ static int map_dirty(void)
 /* lock held: the program's file into the pending and saved keys */
 static void map_load(void)
 {
-    char path[256];
+    char path[256],shared[HW_INSTALL_KEY_MAX];
     int found;
-    snprintf(path,sizeof(path),PADMAP_DIR "/%s.ini",map_program);
+    snprintf(path,sizeof(path),PADMAP_DIR "/%s.ini",map_key_name);
     found=map_read(path,map_saved,map_base_saved,&map_base_full);
+    /* issue 386: an install without its own map starts from the launcher's (saving makes it the install's own) */
+    if(!found && hw_install_shared_of(map_key_name,shared,sizeof(shared))) {
+        snprintf(path,sizeof(path),PADMAP_DIR "/%s.ini",shared);
+        found=map_read(path,map_saved,map_base_saved,&map_base_full)?2:0;
+    }
     memcpy(map_key,map_saved,sizeof(map_key));memcpy(map_base,map_base_saved,sizeof(map_base));
     map_rsmouse_pending=0;
     int keys=0;
     for(int i=0;i<MAPS;i++) keys+=map_key[i][0]!=0;
-    if(pw_trace_on()) fprintf(stderr,"PWOVERLAY keymap program=%s file=%s keys=%d%s\n",map_program,found?"yes":"none",keys,
+    if(pw_trace_on()) fprintf(stderr,"PWOVERLAY keymap program=%s file=%s keys=%d%s\n",map_key_name,found==2?"launcher's":found?"yes":"none",keys,
             map_base_full?" (other lines past 4 KiB not kept: saving refused)":"");
 }
 /* lock held: X on KEY MAPPING */
@@ -3581,6 +3631,8 @@ static void map_open(void)
     const char *name=edit_program;
     if(!name[0]) {set_toast(str(S_T_KM_NO_PROGRAM));fprintf(stderr,"PWOVERLAY keymap: no program open\n");return;}
     snprintf(map_program,sizeof(map_program),"%s",name);
+    program_key(map_program,map_key_name,sizeof(map_key_name));
+    install_label(map_program,map_key_name,map_label,sizeof(map_label));
     map_load();
     view=VIEW_MAPPER;map_row=0;map_picking=0;map_app_editing=0;
     map_steam_app=pw_steam_layout_app?pw_steam_layout_app(map_exe(),0):0;
@@ -3593,12 +3645,14 @@ static int map_save(void)
     char path[256],text[MAP_BASE+MAPS*48+256],line[256],value[16];
     size_t at=0;
     int lines=0,ok;
-    if(map_base_full) {fprintf(stderr,"PWOVERLAY keymap not saved: %s.ini has more than 4 KiB of other lines\n",map_program);return 0;}
-    snprintf(path,sizeof(path),PADMAP_DIR "/%s.ini",map_program);
+    if(map_base_full) {fprintf(stderr,"PWOVERLAY keymap not saved: %s.ini has more than 4 KiB of other lines\n",map_key_name);return 0;}
+    snprintf(path,sizeof(path),PADMAP_DIR "/%s.ini",map_key_name);
+    char shared[HW_INSTALL_KEY_MAX];
+    const int install=hw_install_shared_of(map_key_name,shared,sizeof(shared));
     text[0]=0;
     if(!map_base[0])
         at+=(size_t)snprintf(text+at,sizeof(text)-at,"; OrbisDesk pad profile for %s, written by the L3+R3 overlay's KEY MAPPING\n"
-                             "; (native/hw_overlay.c); read by native/hw_pad.c. Lines are \"source = key\".\n",map_program);
+                             "; (native/hw_overlay.c); read by native/hw_pad.c. Lines are \"source = key\".\n",map_key_name);
     for(const char *p=map_base;*p;) {
         size_t n=strcspn(p,"\n");
         char source[32];
@@ -3617,7 +3671,8 @@ static int map_save(void)
             at+=(size_t)snprintf(text+at,sizeof(text)-at,"%s = %s\n",map_sources[i].source,map_key[i]);
             lines++;
         }
-    if(!lines) ok=!unlink(path) || errno==ENOENT;
+    /* issue 386: an install's map with no keys stays, so the launcher's does not apply to it */
+    if(!lines && !install) ok=!unlink(path) || errno==ENOENT;
     else {
         FILE *file;
         mkdir(PADMAP_DIR,0777);
@@ -3629,8 +3684,8 @@ static int map_save(void)
         if(ok && rename(temporary,path)) ok=0;
         if(!ok) unlink(temporary);
     }
-    fprintf(stderr,"PWOVERLAY keymap saved program=%s lines=%d %s ok=%d errno=%d\n",map_program,lines,
-            lines?"written":"removed",ok,ok?0:errno);
+    fprintf(stderr,"PWOVERLAY keymap saved program=%s lines=%d %s ok=%d errno=%d\n",map_key_name,lines,
+            lines || install?"written":"removed",ok,ok?0:errno);
     if(!ok) return 0;
     const int rsmouse=map_rsmouse_pending;
     map_load();
@@ -3639,7 +3694,7 @@ static int map_save(void)
         const int stored=profile_value(IT_MOUSE) || profile_store(IT_MOUSE,1);
         fprintf(stderr,"PWOVERLAY keymap program=%s right_stick_mouse=on stored=%d\n",map_program,stored);
     }
-    if(program_count && !strcasecmp(map_program,cursor_program)) pw_hw_pad_profile_reload(map_program);  /* the pad thread applies it at its next read */
+    if(program_count && !strcasecmp(map_program,cursor_program)) pw_hw_pad_profile_reload(map_key_name);  /* the pad thread applies it at its next read */
     return 1;
 }
 /* lock held: TRIANGLE: the profile OrbisDesk ships for the program, or none; pending until OPTIONS */
@@ -3670,14 +3725,17 @@ static void map_steam(int ask)
     memset(&result,0,sizeof(result));
     /* steam_input.vdf beside the EXE first; else the community layout the Steam client saved at Play
      * (steam_layouts.inc.cpp): STEAM_LAYOUT_DIR/<exe name, lower case>.vdf */
-    for(int pass=0;pass<2 && !found;pass++) {
+    /* issue 386: an install's layout (<exe>@<install>.vdf) before the EXE's */
+    for(int pass=0;pass<3 && !found;pass++) {
         if(!pass) {
             if(!hw_windows_program_folder(program_path(map_program),folder,sizeof(folder),stem,sizeof(stem)) ||
                snprintf(path,sizeof(path),"%s/steam_input.vdf",folder)>=(int)sizeof(path)) continue;
         } else {
-            char lower[64];
+            char lower[HW_INSTALL_KEY_MAX];
+            const char *name=pass==1?map_key_name:map_program;
             size_t i=0;
-            for(;map_program[i] && i<sizeof(lower)-1;i++) lower[i]=(char)tolower((unsigned char)map_program[i]);
+            if(pass==2 && !strcasecmp(map_key_name,map_program)) continue;
+            for(;name[i] && i<sizeof(lower)-1;i++) lower[i]=(char)tolower((unsigned char)name[i]);
             lower[i]=0;
             if(!lower[0] || snprintf(path,sizeof(path),"%s/%s.vdf",STEAM_LAYOUT_DIR,lower)>=(int)sizeof(path)) continue;
         }
@@ -3806,6 +3864,12 @@ static void map_app_input(uint32_t pressed,uint32_t nav)
         map_app_editing=0;
         fprintf(stderr,"PWOVERLAY keymap steam app program=%s app=%u\n",map_program,map_steam_app);
         steam_fetch_start();
+    } else if(pressed&ORBIS_PAD_BUTTON_SQUARE) {
+        /* issue 386: the app shown cleared, with the layout Steam gave for it (steam_layouts.inc.cpp): for a shared
+         * launcher's install, its own, else the launcher's. What is left (the launcher's, or none) is shown. */
+        map_steam_app=pw_steam_layout_app(map_exe(),0xffffffffu);
+        map_app_editing=0;
+        fprintf(stderr,"PWOVERLAY keymap steam app program=%s cleared, now=%u\n",map_key_name,map_steam_app);
     } else if(pressed&ORBIS_PAD_BUTTON_CIRCLE) map_app_editing=0;
 }
 /* ---- input ---- */
@@ -4125,8 +4189,15 @@ static void share_finish(void)
     share.swapsticks=profile_value_of(share_program,IT_SWAPSTICKS);
     share.swapbuttons=profile_value_of(share_program,IT_SWAPBUTTONS);
     share.rsmouse=profile_value_of(share_program,IT_MOUSE);
-    snprintf(keys_path,sizeof(keys_path),PADMAP_DIR "/%s.ini",share_program);
+    /* issue 386: the install's own map, else the launcher's */
+    char keys_key[HW_INSTALL_KEY_MAX],keys_shared[HW_INSTALL_KEY_MAX];
+    program_key(share_program,keys_key,sizeof(keys_key));
+    snprintf(keys_path,sizeof(keys_path),PADMAP_DIR "/%s.ini",keys_key);
     keys=fopen(keys_path,"r");
+    if(!keys && hw_install_shared_of(keys_key,keys_shared,sizeof(keys_shared))) {
+        snprintf(keys_path,sizeof(keys_path),PADMAP_DIR "/%s.ini",keys_shared);
+        keys=fopen(keys_path,"r");
+    }
     share.keys=keys?"custom":"none";
     if(keys) fclose(keys);
     if(pw_hw_app_version) snprintf(share.version,sizeof(share.version),"%s",pw_hw_app_version());
@@ -5308,7 +5379,8 @@ static void draw_mapper(const struct surface *s)
     int cx=330,cy=332,right=s->width-40,row_y[MAPS],dirty=map_dirty();
     fill(s,0,0,s->width,s->height,C_PANEL);
     text(s,40,18,str(S_ITEM_KEYMAP),C_TEXT,3);
-    snprintf(line,sizeof(line),"%s %s",str(S_CURSOR_PROGRAM),map_program);
+    /* issue 386: and the install, for a shared launcher (DOSBox.exe (Duke Nukem 3D)) */
+    snprintf(line,sizeof(line),"%s %s%s%s%s",str(S_CURSOR_PROGRAM),map_program,map_label[0]?" (":"",map_label,map_label[0]?")":"");
     text(s,right-text_width(line,2),24,line,C_DIM,2);
     fill(s,40,56,s->width-80,1,C_ITEM);
     fill(s,LIST_X-20,64,1,FOOT-72,C_ITEM);

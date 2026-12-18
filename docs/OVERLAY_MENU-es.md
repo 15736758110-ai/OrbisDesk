@@ -290,6 +290,23 @@ CONTROLES → MAPEO DE TECLAS le da a cada botón y dirección de stick una tecl
 - **Un archivo sin ninguna línea de tecla se borra.** El mando funciona entonces como sin perfil.
 - **Un archivo nuevo** empieza con un comentario que nombra el programa y esta pantalla.
 
+**Lanzadores compartidos (issue 386).** Muchos juegos corren con un mismo EXE: todo juego DOS de GOG es `DOSBOX\DOSBox.exe`. Para esos lanzadores (`DOSBox.exe`, `dosbox-x.exe`, `scummvm.exe`; la lista está en `native/hw_install_key.h`), el mapa se guarda por instalación, como `C:\orbis\padmaps\<exe>@<instalación>.ini`:
+
+| La ruta del programa | Instalación |
+| --- | --- |
+| `Z:\orbisdesk\gog-games\<id de producto>\…` | `gog-<id de producto>` |
+| `Z:\orbisdesk\epic-games\<carpeta>\…`, `<unidad>:\Epic Games\<carpeta>\…` | `epic-<carpeta>`, en minúsculas |
+| cualquier otra | 8 dígitos hexadecimales de la ruta de la carpeta del juego; la subcarpeta propia del lanzador (`DOSBOX\`) cuenta como su carpeta padre |
+
+- Una instalación sin mapa propio usa el del lanzador (`DOSBox.exe.ini`), así que los mapas existentes siguen funcionando.
+- KEY MAPPING abre el mapa de la instalación, o el del lanzador si no tiene, y OPTIONS guarda el propio de la instalación. Un mapa de instalación guardado sin líneas de teclas se queda como archivo, para que el del lanzador no se aplique a esa instalación.
+- El título nombra la instalación: el nombre del juego de GOG (`goggame-<id>.info`) o, si no, la carpeta del juego, p. ej. `PROGRAMA: DOSBox.exe (Duke Nukem 3D)`.
+- El `<stem>.padmap.ini` propio de un juego se copia con el nombre de la instalación.
+- Los archivos de diseños de Steam (`C:\orbis\steam-layouts\`) siguen la misma regla: el `.app` y el `.vdf` de la instalación, o si no los del lanzador.
+- Cualquier otro programa conserva el nombre de su EXE. Los demás ajustes por EXE de la superposición (límite de FPS, estirado, …) siguen siendo por EXE.
+
+**APP DE STEAM.** L1 edita el id de la app de Steam con el que R1 y Jugar piden diseños. Mientras se edita, CUADRADO quita el id mostrado, con el diseño que Steam dio para él: el de la instalación o, si no, el del lanzador. Esos archivos los escribió el cliente de Steam, así que él los borra (el servidor FTP de la consola no puede). Jugar usa entonces el id de la app del juego, o el que encuentra su nombre.
+
 **La pantalla.**
 
 - **A la izquierda:** un DualShock 4 dibujado: L1/L2/R1/R2, la cruceta, los cuatro botones de acción, SHARE, OPTIONS, el touchpad, los dos sticks y el botón PS.
