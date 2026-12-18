@@ -12,6 +12,9 @@
 // no such layout gets <exe>.none and is asked again after kLayoutRetryDays. Issue 386: a shared launcher's (DOSBox.exe)
 // files are its install's, <exe>@<install> (native/hw_install_key.h); an install without its own app or layout reads
 // the launcher's, and KEY MAPPING's STEAM APP can clear the one it shows.
+// A game that reads the pad as XInput itself (native/hw_pad.c marks its EXE <exe>.xinput there after half a
+// minute of game mode) is never asked for one: a layout's keys and mouse would only take its own controller
+// support away (Titan Quest, 06.57).
 #include "steam_input_padmap.h"
 // steam/backend/json.h: included by steam_client.cpp at its top (this file is inside its namespace)
 
@@ -141,10 +144,29 @@ std::string LayoutPath(const std::string& name, const char* suffix) { return std
 
 }  // namespace
 
-// Whether Play should look for the program's layout: none saved, none beside the EXE, none missed lately.
+// Whether the program reads the pad as XInput itself (native/hw_pad.c xinput_game_mark)
+// The program's XInput mark: its EXE's, also for an install of a shared launcher (reading XInput is the program's,
+// whichever game it runs). "odxinput 1": hw_pad.c found it reading XInput. "odxinput 0 user": KEY MAPPING's STEAM APP
+// was set for it, so its layouts are wanted after all; hw_pad.c never writes over an existing mark.
+std::string LayoutXinputPath(const std::string& name) {
+  const std::string shared = LayoutShared(name);
+  return LayoutPath(shared.empty() ? name : shared, ".xinput");
+}
+bool LayoutXinputGame(const std::string& name) {
+  std::string text;
+  int error = 0;
+  return ReadAll(LayoutXinputPath(name), &text, &error) && text.rfind("odxinput 1", 0) == 0;
+}
+
+// Whether Play should look for the program's layout: not an XInput game, none saved, none beside the EXE, none missed
+// lately.
 bool SteamLayoutWanted(const std::string& exe_windows) {
   const std::string name = LayoutName(exe_windows);
   if (name.empty()) return false;
+  if (LayoutXinputGame(name)) {
+    note("PWSTEAM layout skip exe=%s reason=xinput-game", name.c_str());
+    return false;
+  }
   const std::string folder = orbisdesk::WindowsToUnix(orbisdesk::WindowsFolder(exe_windows));
   return !orbisdesk::PathExists(LayoutPath(name, ".vdf")) &&
          (folder.empty() || !orbisdesk::PathExists(folder + "/steam_input.vdf")) &&
@@ -308,6 +330,10 @@ int OverlayLayoutFetch(const std::string& exe_windows, char* message, std::size_
   if (!one.owns_lock()) return say(-1, "busy");
   const std::string name = LayoutName(exe_windows);
   if (name.empty()) return say(-1, "no-program");
+  if (LayoutXinputGame(name)) {
+    note("PWSTEAM layout overlay exe=%s saved=0 reason=xinput-game", name.c_str());
+    return say(0, "xinput");
+  }
   if (orbisdesk::PathExists(LayoutPath(name, ".vdf"))) return say(1, "saved");
   const auto started = std::chrono::steady_clock::now();
   std::string ca;
@@ -386,7 +412,11 @@ std::uint32_t OverlayLayoutApp(const std::string& exe_windows, std::uint32_t set
     if (!SaveLayoutApp(name, set, "user")) return before;
     if (before != set) unlink(LayoutPath(name, ".vdf").c_str());
     unlink(LayoutPath(name, ".none").c_str());
-    note("PWSTEAM layout app exe=%s app=%u before=%u", name.c_str(), set, before);
+    // An app chosen for a game marked as reading XInput: the user wants its layouts (Prince of Persia polls XInput but
+    // plays better with keys). The mark stays, turned off, so the pad doesn't write it again; the console's FTP server
+    // can't remove it.
+    const bool unmarked = LayoutXinputGame(name) && WriteText(LayoutXinputPath(name), "odxinput 0 user\n", 0644);
+    note("PWSTEAM layout app exe=%s app=%u before=%u xinput_unmarked=%d", name.c_str(), set, before, unmarked);
   }
   return LayoutApp(name, nullptr);
 }

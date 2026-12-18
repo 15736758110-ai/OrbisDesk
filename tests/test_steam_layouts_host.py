@@ -104,6 +104,20 @@ int main(){
        orbisdesk::PathExists(LayoutPath("oblivion.exe",".app")))return 27;
     if(OverlayLayoutApp(oblivion,kLayoutAppClear)!=0)return 28;  /* nothing to clear */
   }
+  { /* a game that reads the pad as XInput (native/hw_pad.c's <exe>.xinput): Play doesn't ask Steam */
+    mkdir(STEAM_LAYOUT_DIR,0777);
+    const std::string mark=std::string(STEAM_LAYOUT_DIR)+"/tq.exe.xinput";
+    unlink(mark.c_str());
+    if(!SteamLayoutWanted("Z:\\Games\\TQ.exe"))return 14;
+    FILE* f=fopen(mark.c_str(),"w");if(!f)return 15;fputs("odxinput 1\n",f);fclose(f);
+    if(SteamLayoutWanted("Z:\\Games\\TQ.exe")||!SteamLayoutWanted("Z:\\Games\\Oblivion.exe"))return 16;
+    /* STEAM APP set by the user: the mark is turned off, not removed, and the game's layouts are wanted again */
+    if(OverlayLayoutApp("Z:\\Games\\TQ.exe",475150)!=475150||LayoutXinputGame("tq.exe"))return 17;
+    {std::string text;int error=0;if(!ReadAll(mark,&text,&error)||text!="odxinput 0 user\n")return 18;}
+    if(!SteamLayoutWanted("Z:\\Games\\TQ.exe"))return 19;
+    unlink(LayoutPath("tq.exe",".app").c_str());
+    unlink(mark.c_str());
+  }
   puts("ok");return 0;}
 namespace playden::steam {
 const char* CmErrorName(CmError){return "stub";}
@@ -123,5 +137,7 @@ with tempfile.TemporaryDirectory() as work:
                     f'-I{playden / "include"}', str(source), str(playden / 'src/steam/backend/proto_wire.cpp'), str(playden / 'src/steam/backend/json.cpp'),
                     '-o', str(binary)], check=True)
     result = subprocess.run([str(binary)], capture_output=True, text=True)
-    assert result.returncode == 0 and result.stdout.strip().splitlines()[-1:] == ['ok'], (result.returncode, result.stdout, result.stderr)
+    lines = result.stdout.strip().splitlines()
+    assert result.returncode == 0 and lines[-1:] == ['ok'], (result.returncode, result.stdout, result.stderr)
+    assert 'PWSTEAM layout skip exe=tq.exe reason=xinput-game' in lines, lines
 print('steam layouts host test passed')

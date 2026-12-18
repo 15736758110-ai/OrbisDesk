@@ -2145,7 +2145,12 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
   ApplyPendingLaunchMode(game);
   WriteLaunchModes(game);
   RefreshLaunchPlan(game.app);  // its shortcut and steam://run start what this Play does
-  if (RegistrySeedToApply(root)) {
+  // An Online or Cloud game goes through steam-open only for a seed still to import (RegistrySeedArmed), as before
+  // #345: steam-open hands its start back (ServeOnlineRequest), and an applied seed's missing values are written back
+  // by its shortcut's and tile's steam-open (the launch plan) anyway. #345's write-back on every Play was for GOG
+  // Diablo; on every Play of Skyrim SE in Online mode it left the game unstarted (06.93, 06.94).
+  const bool seed_hands_back = CurrentLaunchMode(root) == kModeOnline || CloudRouted(game.app);
+  if (seed_hands_back ? RegistrySeedArmed(root) : RegistrySeedToApply(root)) {
     // The helper is a Wine guest, so it can update the shared prefix with RegSetValueEx before
     // starting this title. It then runs the launch plan: a Cloud or Online game comes back here
     // (ServeOnlineRequest) with the seed applied, for its Cloud check.
@@ -2154,8 +2159,24 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     seeded.image = "C:\\orbis\\steam-open.exe";
     seeded.arguments = "--play " + std::to_string(game.app);
     seeded.directory = "C:\\orbis";
+    // an Online or Cloud game: steam-open applies the seed, hands the start back and ends (its launch plan, state
+    // "online" or "client")
+    const bool hands_back = seed_hands_back;
     const auto outcome = LaunchAndWait(shell, game, seeded);
     AfterPlay(shell, game, root, record, outcome, false, "delegated-cloud-sync");
+    if (hands_back && shell.running_app == game.app) {
+      // The game is ServeOnlineRequest's to start. Left as this Play's running game, its request found the game
+      // "still running" and failed, and the page offered RESUME GAME (Skyrim SE in Online mode with a registry seed,
+      // 06.93 runs 0249 and 0250; an applied seed goes through steam-open on every Play since #345).
+      shell.running_app = 0;
+      shell.running_token = 0;
+      // Its request is written before steam-open ends; served now, from this page. Only Big Picture's own loop takes
+      // requests, and this page doesn't go back to it: the request stayed pending, and every later Play's got "busy"
+      // (06.94 run-0251).
+      const bool served = ServeOnlineRequest(shell);
+      note("PWSTEAM play seeded handed_back app=%u served_running=%u", game.app, shell.running_app);
+      if (served) return true;
+    }
     return outcome.ended;
   }
   if (CurrentLaunchMode(root) == kModeOnline) {

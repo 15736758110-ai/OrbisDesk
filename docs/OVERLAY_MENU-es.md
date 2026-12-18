@@ -307,6 +307,8 @@ CONTROLES → MAPEO DE TECLAS le da a cada botón y dirección de stick una tecl
 
 **APP DE STEAM.** L1 edita el id de la app de Steam con el que R1 y Jugar piden diseños. Mientras se edita, CUADRADO quita el id mostrado, con el diseño que Steam dio para él: el de la instalación o, si no, el del lanzador. Esos archivos los escribió el cliente de Steam, así que él los borra (el servidor FTP de la consola no puede). Jugar usa entonces el id de la app del juego, o el que encuentra su nombre.
 
+**Juegos que leen el mando por su cuenta.** Un programa que lee XInput durante 30 segundos seguidos (modo juego) maneja el mando él mismo, y un diseño de la comunidad de Steam, hecho de teclas y mouse, solo se lo quitaría (Titan Quest). Recibe `<exe>.xinput` en `C:\orbis\steam-layouts\`: Jugar no le pide un diseño a Steam, y R1 dice EL JUEGO USA EL MANDO: SIN PERFIL DE STEAM. Un `steam_input.vdf` junto al EXE y los mapas ya guardados siguen funcionando. Una instalación de un lanzador compartido usa la marca de su EXE. Para usar diseños igual en un juego marcado (Prince of Persia lee XInput pero se juega mejor con teclas), poné su APP DE STEAM: la marca se apaga y queda apagada.
+
 **La pantalla.**
 
 - **A la izquierda:** un DualShock 4 dibujado: L1/L2/R1/R2, la cruceta, los cuatro botones de acción, SHARE, OPTIONS, el touchpad, los dos sticks y el botón PS.

@@ -298,6 +298,8 @@ CONTROLS → KEY MAPPING gives each button and stick direction a keyboard key or
 
 **STEAM APP.** L1 edits the Steam app id whose layouts R1 and Play ask for. While editing, SQUARE clears the id shown, with the layout Steam gave for it: the install's own, else the launcher's. The Steam client wrote those files, so it removes them (the console's FTP server can't). Play then uses the game's own app id, or the one its name finds.
 
+**Games that read the pad themselves.** A program that keeps reading XInput for 30 seconds (game mode) plays the controller itself, and a Steam community layout, made of keys and a mouse, would only take that away (Titan Quest). It gets `<exe>.xinput` in `C:\orbis\steam-layouts\`: Play doesn't ask Steam for a layout, and R1 says THE GAME READS THE PAD: NO STEAM LAYOUT. A `steam_input.vdf` beside the EXE and pad maps already saved still work. An install of a shared launcher reads its EXE's mark. To use layouts for a marked game anyway (Prince of Persia polls XInput but plays better with keys), set its STEAM APP: the mark is then turned off and stays off.
+
 **The screen.**
 
 - **Left:** a DualShock 4 is drawn: L1/L2/R1/R2, the d-pad, the four face buttons, SHARE, OPTIONS, the touchpad, both sticks and the PS button.

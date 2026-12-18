@@ -151,7 +151,7 @@ enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_KM_MOUSE,S_KM_SYSTEM,S_KM_AUTO,S_KEY_UP,S_KEY_DOWN,S_KEY_LEFT,S_KEY_RIGHT,S_KEY_PGUP,S_KEY_PGDN,
       S_KEY_MOUSE_LEFT,S_KEY_MOUSE_RIGHT,S_KEY_MOUSE_MIDDLE,S_KEY_WHEEL_UP,S_KEY_WHEEL_DOWN,
       S_T_KM_SAVED,S_T_KM_NOT_SAVED,S_T_KM_NO_PROGRAM,S_T_KM_SHARE,S_T_KM_DEFAULT,S_T_KM_NO_DEFAULT,
-      S_T_KM_STEAM,S_T_KM_STEAM_EMPTY,S_T_KM_NO_STEAM,
+      S_T_KM_STEAM,S_T_KM_STEAM_EMPTY,S_T_KM_NO_STEAM,S_T_KM_XINPUT,
       /* issue 278: STEAM APP (L1) and R1 asking Steam */
       S_KM_APP,S_KM_APP_NONE,S_KM_APP_CHANGE,S_KM_APP_ASKING,S_KM_APP_HELP,S_KM_APP_FOOT,
       S_T_KM_ASKING,S_T_KM_NO_APP,S_T_KM_NONE_KEYS,S_T_KM_SIGNED_OUT,S_T_KM_ASK_FAILED,S_T_KM_BUSY,S_T_KM_APP_ZERO,
@@ -389,6 +389,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_DEFAULT]="PREDETERMINADO: OPTIONS LO GUARDA",[S_T_KM_NO_DEFAULT]="SIN PERFIL PREDETERMINADO: VACÍO",
         [S_T_KM_STEAM]="PERFIL DE STEAM: OPTIONS LO GUARDA",[S_T_KM_STEAM_EMPTY]="PERFIL DE STEAM SIN TECLAS",
         [S_T_KM_NO_STEAM]="SIN DISPOSICIÓN DE STEAM: JUEGA DESDE STEAM",
+        [S_T_KM_XINPUT]="EL JUEGO USA EL MANDO: SIN PERFIL DE STEAM",
         [S_KM_APP]="APP DE STEAM:",[S_KM_APP_NONE]="NINGUNA",[S_KM_APP_CHANGE]="L1: CAMBIAR",
         [S_KM_APP_ASKING]="PREGUNTANDO A STEAM...",
         [S_KM_APP_HELP]="EL ID DE LA APP DEL JUEGO EN STEAM: EL NÚMERO DE LA DIRECCIÓN DE SU PÁGINA EN LA TIENDA "
@@ -603,6 +604,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_DEFAULT]="DEFAULT LOADED: OPTIONS SAVES IT",[S_T_KM_NO_DEFAULT]="NO DEFAULT PROFILE: ALL CLEARED",
         [S_T_KM_STEAM]="STEAM LAYOUT LOADED: OPTIONS SAVES IT",[S_T_KM_STEAM_EMPTY]="STEAM LAYOUT: NO KEYS TO MAP",
         [S_T_KM_NO_STEAM]="NO STEAM LAYOUT: PLAY IT FROM STEAM ONCE",
+        [S_T_KM_XINPUT]="THE GAME READS THE PAD: NO STEAM LAYOUT",
         [S_KM_APP]="STEAM APP:",[S_KM_APP_NONE]="NONE",[S_KM_APP_CHANGE]="L1: CHANGE",[S_KM_APP_ASKING]="ASKING STEAM...",
         [S_KM_APP_HELP]="THE GAME'S STEAM APP ID: THE NUMBER IN ITS STORE PAGE'S ADDRESS (STORE.STEAMPOWERED.COM/APP/22330). "
                         "R1 AND PLAY ASK STEAM FOR ITS LAYOUTS WITH IT.",
@@ -717,7 +719,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_NOT_SAVED]="MAPA DE TECLAS: NÃO SALVO",[S_T_KM_NO_PROGRAM]="MAPA: NENHUM PROGRAMA ABERTO",
         [S_T_KM_SHARE]="SHARE É DO SISTEMA",[S_T_KM_DEFAULT]="PADRÃO CARREGADO: OPTIONS SALVA",
         [S_T_KM_NO_DEFAULT]="SEM PERFIL PADRÃO: TUDO LIMPO",[S_T_KM_STEAM]="LAYOUT STEAM CARREGADO: OPTIONS SALVA",
-        [S_T_KM_STEAM_EMPTY]="LAYOUT STEAM SEM TECLAS",[S_T_KM_NO_STEAM]="SEM LAYOUT STEAM: JOGUE PELO STEAM UMA VEZ",
+        [S_T_KM_STEAM_EMPTY]="LAYOUT STEAM SEM TECLAS",[S_T_KM_NO_STEAM]="SEM LAYOUT STEAM: JOGUE PELO STEAM UMA VEZ",[S_T_KM_XINPUT]="O JOGO LÊ O CONTROLE: SEM LAYOUT STEAM",
         [S_KM_APP]="APP DO STEAM:",[S_KM_APP_NONE]="NENHUM",[S_KM_APP_CHANGE]="L1: MUDAR",
         [S_KM_APP_ASKING]="CONSULTANDO O STEAM...",
         [S_KM_APP_HELP]="O ID DO APP DO JOGO NO STEAM: O NÚMERO NO ENDEREÇO DA PÁGINA DELE NA LOJA "
@@ -931,7 +933,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_SHARE]="SHARE APPARTIENT AU SYSTÈME",[S_T_KM_DEFAULT]="PAR DÉFAUT: OPTIONS L'ENREGISTRE",
         [S_T_KM_NO_DEFAULT]="PAS DE PROFIL PAR DÉFAUT: VIDÉ",[S_T_KM_STEAM]="CONFIG STEAM: OPTIONS L'ENREGISTRE",
         [S_T_KM_STEAM_EMPTY]="CONFIG STEAM SANS TOUCHES",
-        [S_T_KM_NO_STEAM]="AUCUNE CONFIG STEAM: LANCEZ-LE DEPUIS STEAM",[S_KM_APP]="APP STEAM:",
+        [S_T_KM_NO_STEAM]="AUCUNE CONFIG STEAM: LANCEZ-LE DEPUIS STEAM",[S_T_KM_XINPUT]="LE JEU LIT LA MANETTE: PAS DE CONFIG STEAM",[S_KM_APP]="APP STEAM:",
         [S_KM_APP_NONE]="AUCUNE",[S_KM_APP_CHANGE]="L1: CHANGER",[S_KM_APP_ASKING]="DEMANDE À STEAM...",
         [S_KM_APP_HELP]="L'ID D'APP STEAM DU JEU: LE NUMÉRO DANS L'ADRESSE DE SA PAGE MAGASIN "
                         "(STORE.STEAMPOWERED.COM/APP/22330). R1 ET JOUER S'EN SERVENT POUR DEMANDER SES CONFIGS À "
@@ -1147,7 +1149,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_SHARE]="SHARE GEHÖRT DEM SYSTEM",[S_T_KM_DEFAULT]="STANDARD: OPTIONS SPEICHERT",
         [S_T_KM_NO_DEFAULT]="KEIN STANDARDPROFIL: ALLES LEER",[S_T_KM_STEAM]="STEAM-LAYOUT: OPTIONS SPEICHERT",
         [S_T_KM_STEAM_EMPTY]="STEAM-LAYOUT OHNE TASTEN",
-        [S_T_KM_NO_STEAM]="KEIN STEAM-LAYOUT: ERST ÜBER STEAM SPIELEN",[S_KM_APP]="STEAM-APP:",
+        [S_T_KM_NO_STEAM]="KEIN STEAM-LAYOUT: ERST ÜBER STEAM SPIELEN",[S_T_KM_XINPUT]="DAS SPIEL LIEST DAS PAD: KEIN STEAM-LAYOUT",[S_KM_APP]="STEAM-APP:",
         [S_KM_APP_NONE]="KEINE",[S_KM_APP_CHANGE]="L1: ÄNDERN",[S_KM_APP_ASKING]="STEAM WIRD GEFRAGT...",
         [S_KM_APP_HELP]="DIE STEAM-APP-ID DES SPIELS: DIE ZAHL IN DER ADRESSE SEINER SHOPSEITE "
                         "(STORE.STEAMPOWERED.COM/APP/22330). R1 UND SPIELEN FRAGEN DAMIT STEAM NACH SEINEN LAYOUTS.",
@@ -1360,7 +1362,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_NOT_SAVED]="MAPPATURA TASTI: NON SALVATA",[S_T_KM_NO_PROGRAM]="MAPPATURA: NESSUN PROGRAMMA",
         [S_T_KM_SHARE]="SHARE APPARTIENE AL SISTEMA",[S_T_KM_DEFAULT]="PREDEFINITO: OPTIONS LO SALVA",
         [S_T_KM_NO_DEFAULT]="NESSUN PROFILO PREDEF.: SVUOTATO",[S_T_KM_STEAM]="CONFIG. STEAM: OPTIONS LA SALVA",
-        [S_T_KM_STEAM_EMPTY]="CONFIG. STEAM SENZA TASTI",[S_T_KM_NO_STEAM]="NESSUNA CONFIG. STEAM: GIOCALO DA STEAM",
+        [S_T_KM_STEAM_EMPTY]="CONFIG. STEAM SENZA TASTI",[S_T_KM_NO_STEAM]="NESSUNA CONFIG. STEAM: GIOCALO DA STEAM",[S_T_KM_XINPUT]="IL GIOCO LEGGE IL PAD: NESSUNA CONFIG. STEAM",
         [S_KM_APP]="APP STEAM:",[S_KM_APP_NONE]="NESSUNA",[S_KM_APP_CHANGE]="L1: CAMBIA",
         [S_KM_APP_ASKING]="RICHIESTA A STEAM...",
         [S_KM_APP_HELP]="L'ID APP DEL GIOCO SU STEAM: IL NUMERO NELL'INDIRIZZO DELLA PAGINA NEL NEGOZIO "
@@ -1656,7 +1658,7 @@ static const char *const strings[LANGS][STRINGS]={
         [S_T_KM_NO_PROGRAM]="TUŞ ATAMA: AÇIK PROGRAM YOK",[S_T_KM_SHARE]="SHARE SİSTEME AİTTİR",
         [S_T_KM_DEFAULT]="VARSAYILAN YÜKLENDİ: OPTIONS KAYDEDER",[S_T_KM_NO_DEFAULT]="VARSAYILAN PROFİL YOK: TEMİZLENDİ",
         [S_T_KM_STEAM]="STEAM DÜZENİ YÜKLENDİ: OPTIONS KAYDEDER",[S_T_KM_STEAM_EMPTY]="STEAM DÜZENİ: ATANACAK TUŞ YOK",
-        [S_T_KM_NO_STEAM]="STEAM DÜZENİ YOK: STEAM'DEN 1 KEZ AÇIN",
+        [S_T_KM_NO_STEAM]="STEAM DÜZENİ YOK: STEAM'DEN 1 KEZ AÇIN",[S_T_KM_XINPUT]="OYUN KOLU OKUYOR: STEAM DÜZENİ YOK",
         [S_KM_APP]="STEAM APP:",[S_KM_APP_NONE]="YOK",[S_KM_APP_CHANGE]="L1: DEĞİŞTİR",
         [S_KM_APP_ASKING]="STEAM'E SORULUYOR...",
         [S_KM_APP_HELP]="OYUNUN STEAM APP ID'Sİ: MAĞAZA SAYFASI ADRESİNDEKİ SAYI (STORE.STEAMPOWERED.COM/APP/22330). "
@@ -3710,7 +3712,9 @@ static void map_default(void)
 }
 /* lock held: R1, READ FROM STEAM (issue 278): the Steam Input layout kept beside the program's EXE, steam_input.vdf,
  * converted (native/steam/steam_input_padmap.h) into pending keys; OPTIONS saves them as DEFAULT's do. A layout with
- * nothing a pad map can hold changes nothing. */
+ * nothing a pad map can hold changes nothing. A game that reads the pad as XInput itself (native/hw_pad.c marks it
+ * <exe>.xinput there) gets no community layout and Steam isn't asked: steam_input.vdf beside its EXE, which someone
+ * put there, is still read. */
 #ifndef STEAM_LAYOUT_DIR  /* a host test points it elsewhere */
 #define STEAM_LAYOUT_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
 #endif
@@ -3720,9 +3724,20 @@ static void map_steam(int ask)
 {
     char folder[400],stem[96],path[520],text[MAP_BASE];
     struct sip_result result;
-    int found=0,mapped=0,full=0;
+    int found=0,mapped=0,full=0,xinput=0;
     const char *source="none";
+    char exe_lower[64];
+    size_t n=0;
     memset(&result,0,sizeof(result));
+    /* the XInput mark is the EXE's (native/hw_pad.c), also for an install of a shared launcher */
+    for(;map_program[n] && n<sizeof(exe_lower)-1;n++) exe_lower[n]=(char)tolower((unsigned char)map_program[n]);
+    exe_lower[n]=0;
+    if(exe_lower[0] && snprintf(path,sizeof(path),"%s/%s.xinput",STEAM_LAYOUT_DIR,exe_lower)<(int)sizeof(path)) {
+        /* "odxinput 1"; "odxinput 0 user" once STEAM APP was set for it (steam_layouts.inc.cpp) */
+        char mark[24]="";
+        FILE *file=fopen(path,"r");
+        if(file) {xinput=fgets(mark,sizeof(mark),file) && !strncmp(mark,"odxinput 1",10);fclose(file);}
+    }
     /* steam_input.vdf beside the EXE first; else the community layout the Steam client saved at Play
      * (steam_layouts.inc.cpp): STEAM_LAYOUT_DIR/<exe name, lower case>.vdf */
     /* issue 386: an install's layout (<exe>@<install>.vdf) before the EXE's */
@@ -3737,7 +3752,7 @@ static void map_steam(int ask)
             if(pass==2 && !strcasecmp(map_key_name,map_program)) continue;
             for(;name[i] && i<sizeof(lower)-1;i++) lower[i]=(char)tolower((unsigned char)name[i]);
             lower[i]=0;
-            if(!lower[0] || snprintf(path,sizeof(path),"%s/%s.vdf",STEAM_LAYOUT_DIR,lower)>=(int)sizeof(path)) continue;
+            if(xinput || !lower[0] || snprintf(path,sizeof(path),"%s/%s.vdf",STEAM_LAYOUT_DIR,lower)>=(int)sizeof(path)) continue;
         }
         FILE *file=fopen(path,"rb");
         if(file) {
@@ -3776,8 +3791,9 @@ static void map_steam(int ask)
             map_rsmouse_pending=1;
         }
     }
-    fprintf(stderr,"PWOVERLAY keymap steam program=%s file=%s mapped=%d skipped=%d right_stick_mouse=%d layout=\"%s\"\n",
-            map_program,source,mapped,result.skipped,map_rsmouse_pending,result.title);
+    fprintf(stderr,"PWOVERLAY keymap steam program=%s file=%s mapped=%d skipped=%d right_stick_mouse=%d xinput=%d layout=\"%s\"\n",
+            map_program,source,mapped,result.skipped,map_rsmouse_pending,xinput,result.title);
+    if(!found && xinput) {set_toast(str(S_T_KM_XINPUT));return;}
     if(!found && ask && pw_steam_layout_fetch) {steam_fetch_start();return;}
     set_toast(str(mapped?S_T_KM_STEAM:found?S_T_KM_STEAM_EMPTY:S_T_KM_NO_STEAM));
 }
@@ -3835,7 +3851,8 @@ static void steam_fetch_take(void)
     if(steam_fetch_result>0) {
         if(here) map_steam(0);
         else set_toast(str(S_T_KM_STEAM));
-    } else if(!strcmp(steam_fetch_message,"no-app")) set_toast(str(S_T_KM_NO_APP));
+    } else if(!strcmp(steam_fetch_message,"xinput")) set_toast(str(S_T_KM_XINPUT));
+    else if(!strcmp(steam_fetch_message,"no-app")) set_toast(str(S_T_KM_NO_APP));
     else if(!strcmp(steam_fetch_message,"none-with-keys")) set_toast(str(S_T_KM_NONE_KEYS));
     else if(!strcmp(steam_fetch_message,"signed-out")) set_toast(str(S_T_KM_SIGNED_OUT));
     else if(!strcmp(steam_fetch_message,"busy")) set_toast(str(S_T_KM_BUSY));

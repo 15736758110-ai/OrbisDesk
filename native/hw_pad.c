@@ -16,6 +16,7 @@
  * W181: a program with a key profile (C:\orbis\padmaps\<exe>.ini) gets keys from the buttons and
  * the left stick instead (pw_hw_pad_profile), for games that read only the keyboard.
  * The sink draws the pointer, since the driver has no cursor of its own. */
+#include <ctype.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -212,6 +213,18 @@ static OrbisPadData pad_last;
 static uint32_t pad_packet,touch_press_code;
 static uint64_t xinput_read_us;
 static int game_mode;
+/* Steam layouts skip XInput games: a program that keeps reading XInput for XINPUT_GAME_US plays the pad itself, and a
+ * Steam Input community layout (keyboard and mouse) would only take its buttons and sticks from it (Titan Quest, 06.57).
+ * It gets <exe name, lower case>.xinput in the Steam layouts folder, which Play's layout fetch
+ * (native/steam/steam_layouts.inc.cpp) and KEY MAPPING's READ FROM STEAM (native/hw_overlay.c map_steam) read. A game
+ * that reads XInput once at start and then only the keyboard (SuperMarioKart, W181) leaves game mode within a second. */
+enum {XINPUT_GAME_US=30000000};
+#ifndef XINPUT_GAME_DIR  /* a host test points it elsewhere */
+#define XINPUT_GAME_DIR "/data/wine-prefix/drive_c/orbis/steam-layouts"
+#endif
+static uint64_t game_mode_since;
+static int xinput_game_checked;  /* this stretch of game mode was looked at */
+static char title_program[64];   /* the program the launcher runs (pw_hw_pad_profile), by name */
 static int mouse_off;  /* W236: the overlay turned the pad as mouse off */
 static const struct {uint32_t orbis;uint16_t xinput;} xinput_map[]={
     {ORBIS_PAD_BUTTON_UP,0x0001},{ORBIS_PAD_BUTTON_DOWN,0x0002},{ORBIS_PAD_BUTTON_LEFT,0x0004},
@@ -494,6 +507,7 @@ void pw_hw_pad_profile(const char *exe)
     const char *base=exe;
     for(const char *at=exe;at && *at;at++) if(*at=='\\' || *at=='/') base=at+1;
     if(base!=exe) padmap_from_folder(exe);  /* issue 278 */
+    if(base!=exe) snprintf(title_program,sizeof(title_program),"%s",base);
     char key[HW_INSTALL_KEY_MAX],used[HW_INSTALL_KEY_MAX],line[160];
     if(base!=exe) hw_install_key(exe,key,sizeof(key));
     else snprintf(key,sizeof(key),"%s",base?base:"");
@@ -596,6 +610,25 @@ static char guest_program[64];
 const char *pw_hw_pad_program(void)
 {
     return guest_program;
+}
+/* XINPUT_GAME_DIR/<program, lower case>.xinput: the program reads the pad as XInput itself. 1 written, 0 there already,
+ * -1 not written. */
+static int xinput_game_mark(const char *program)
+{
+    char lower[64],path[192];
+    size_t i=0;
+    struct stat st;
+    for(;program && program[i] && i<sizeof(lower)-1;i++) lower[i]=(char)tolower((unsigned char)program[i]);
+    lower[i]=0;
+    if(!lower[0] || strchr(lower,'/') || snprintf(path,sizeof(path),"%s/%s.xinput",XINPUT_GAME_DIR,lower)>=(int)sizeof(path))
+        return -1;
+    if(!stat(path,&st)) return 0;
+    mkdir(XINPUT_GAME_DIR,0777);
+    FILE *file=fopen(path,"w");
+    int ok=file && fputs("odxinput 1\n",file)>=0;
+    if(file && fclose(file)) ok=0;
+    fprintf(stderr,"PWPAD xinput_game program=%s marked=%d errno=%d\n",program,ok,ok?0:errno);
+    return ok?1:-1;
 }
 void pw_wine_pad_profile(const char *exe,int load)
 {
@@ -807,6 +840,7 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
     int gaming=read_us && sceKernelGetProcessTime()-read_us<GAME_MODE_US,changed=0;
     if(gaming!=game_mode) {
         game_mode=gaming;
+        game_mode_since=sceKernelGetProcessTime();xinput_game_checked=0;
         fprintf(stderr,"PWPAD game_mode=%d\n",gaming);
         /* what the emulation holds is released, or it would stay down during the game */
         for(unsigned i=0;gaming && i<sizeof(pad_map)/sizeof(pad_map[0]);i++)
@@ -815,6 +849,12 @@ static int poll_controller(unsigned reads,uint32_t *previous,int *moved)
         /* the profile's button keys (05.23) and the stick keys its lines name go on in game mode (below), so they
          * stay held; the default WASD is released there (W181), below, and the game has the stick. Hardware 06.19:
          * Prince of Persia, which polls XInput, lost the WASD its Steam layout names for the left stick */
+    }
+    if(game_mode && !xinput_game_checked && sceKernelGetProcessTime()-game_mode_since>=XINPUT_GAME_US) {
+        char program[64];
+        xinput_game_checked=1;
+        snprintf(program,sizeof(program),"%s",guest_program[0]?guest_program:title_program);
+        xinput_game_mark(program);
     }
     if(hang_raw && (hang_taken || game_mode)) {extern void pw_hw_hang_input(int changed);pw_hw_hang_input(1);}
     int dx=(int)data.leftStick.x-128,dy=(int)data.leftStick.y-128;
