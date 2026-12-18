@@ -245,6 +245,7 @@ unsigned steam_ui_wait_keyboard(unsigned mask, struct steam_ui_keyboard_event *e
 
 int steam_ui_keyboard_input(uint32_t vk, uint32_t modifiers, int down)
 {
+  static unsigned keyboard_probe_events;
   if (!down) return 1;
   pthread_mutex_lock(&lock);
   if (vk == 0x14) keyboard_caps_lock = !keyboard_caps_lock;  /* VK_CAPITAL */
@@ -254,6 +255,11 @@ int steam_ui_keyboard_input(uint32_t vk, uint32_t modifiers, int down)
       keyboard_queue[tail].vk = vk;
       keyboard_queue[tail].character = keyboard_character(vk, modifiers, keyboard_caps_lock);
       ++keyboard_count;
+    }
+    if (keyboard_probe_events < 16) {
+      fprintf(stderr, "PWSTEAM keyboard_ui_probe event=%u text=1 queued=%u full=%d\n",
+              keyboard_probe_events + 1, keyboard_count, keyboard_count == KEYBOARD_QUEUE);
+      ++keyboard_probe_events;
     }
     pthread_cond_broadcast(&pressed_cond);
     pthread_mutex_unlock(&lock);
@@ -273,6 +279,11 @@ int steam_ui_keyboard_input(uint32_t vk, uint32_t modifiers, int down)
     case 0x21: button = STEAM_UI_L1; break;  /* Page Up */
     case 0x22: button = STEAM_UI_R1; break;  /* Page Down */
     default: break;
+  }
+  if (keyboard_probe_events < 16) {
+    fprintf(stderr, "PWSTEAM keyboard_ui_probe event=%u text=0 button=%u\n",
+            keyboard_probe_events + 1, button);
+    ++keyboard_probe_events;
   }
   press(button);
   return 1;

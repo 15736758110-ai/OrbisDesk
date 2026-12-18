@@ -983,6 +983,7 @@ static int poll_mouse(uint32_t *previous,int *moved)
 }
 static int poll_keyboard(uint16_t *held,uint8_t *held_steam,unsigned *held_count,uint32_t *mods,uint32_t *forwarded_mods)
 {
+    static unsigned steam_keyboard_probe_events;
     OrbisKeyboardData data;memset(&data,0,sizeof(data));
     if(keyboard_read(keyboard,&data)) return 0;
     int changed=0;unsigned n=data.nkeys>32?32:(unsigned)data.nkeys;
@@ -1024,7 +1025,17 @@ static int poll_keyboard(uint16_t *held,uint8_t *held_steam,unsigned *held_count
         else if(i==*held_count && vk) {
             next_steam[j]=(uint8_t)pw_hw_steam_keyboard(vk,data.mods,1);
             if(!next_steam[j]) push(1,vk,1,"keyboard");
+            if(steam_keyboard_probe_events<16) {
+                fprintf(stderr,"PWSTEAM keyboard_probe event=%u active=%d mapped=1 routed=%d modifiers=%u\n",
+                        steam_keyboard_probe_events+1,steam_active,next_steam[j],data.mods!=0);
+                ++steam_keyboard_probe_events;
+            }
             changed=1;
+        } else if(i==*held_count && steam_active && steam_keyboard_probe_events<16) {
+            /* Report unmapped physical key activity without logging key values or typed text. */
+            fprintf(stderr,"PWSTEAM keyboard_probe event=%u active=1 mapped=0 routed=0 modifiers=%u\n",
+                    steam_keyboard_probe_events+1,data.mods!=0);
+            ++steam_keyboard_probe_events;
         } else if(i<*held_count) next_steam[j]=held_steam[i];
     }
     memcpy(held,data.keycodes,n*sizeof(*held));memcpy(held_steam,next_steam,n);*held_count=n;
