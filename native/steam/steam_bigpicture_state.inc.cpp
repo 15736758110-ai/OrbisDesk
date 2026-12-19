@@ -231,7 +231,7 @@ void ReleaseUpdateFailed(const std::string& message) {
 }
 
 void DownloadOrbisDeskRelease(steam::HttpClient& http, const OrbisDeskReleaseAsset& release) {
-  if (mkdir("/data/pkg", 0777) != 0 && errno != EEXIST) { ReleaseUpdateFailed("Cannot create /data/pkg"); return; }
+  if (mkdir("/data/pkg", 0777) != 0 && errno != EEXIST) { ReleaseUpdateFailed("无法创建 /data/pkg 目录"); return; }
   // The SDK libc's struct stat is not the PS4 kernel's (steam_nonsteam.cpp): no stat()/fstat() field is read
   // here. A directory is checked by opening it as one, and file sizes come from lseek.
   {
@@ -266,12 +266,12 @@ void DownloadOrbisDeskRelease(steam::HttpClient& http, const OrbisDeskReleaseAss
     }
   }
   int fd = open(part.c_str(), O_CREAT | O_RDWR | O_NOFOLLOW, 0666);
-  if (fd < 0) { ReleaseUpdateFailed("Cannot create the package download in /data/pkg"); return; }
+  if (fd < 0) { ReleaseUpdateFailed("无法在 /data/pkg 创建安装包下载文件"); return; }
   const off_t part_size = lseek(fd, 0, SEEK_END);
-  if (part_size < 0) { close(fd); ReleaseUpdateFailed("Package partial file is invalid"); return; }
+  if (part_size < 0) { close(fd); ReleaseUpdateFailed("安装包临时文件无效"); return; }
   std::uint64_t done = static_cast<std::uint64_t>(part_size);
   if (done > release.size) {
-    if (ftruncate(fd, 0) != 0) { close(fd); ReleaseUpdateFailed("Cannot reset the partial package"); return; }
+    if (ftruncate(fd, 0) != 0) { close(fd); ReleaseUpdateFailed("无法重置已下载的安装包"); return; }
     done = 0;
   }
   // statvfs in this title's sandbox can return 0 without filling the struct
@@ -282,7 +282,7 @@ void DownloadOrbisDeskRelease(steam::HttpClient& http, const OrbisDeskReleaseAss
     note("PWSTEAM release-update free_space unknown %s", space.detail.c_str());
   } else if (space.bytes < release.size - done + (64ull << 20)) {
     close(fd);
-    ReleaseUpdateFailed("Not enough free space in /data/pkg for this package");
+    ReleaseUpdateFailed("/data/pkg 剩余空间不足，无法存放此安装包");
     return;
   }
   constexpr std::uint64_t chunk_size = 4ull << 20;
@@ -317,14 +317,14 @@ void DownloadOrbisDeskRelease(steam::HttpClient& http, const OrbisDeskReleaseAss
                                     static_cast<std::size_t>(end - done + 1));
       if (!retry.ok() || retry.status_code != 206 || retry.body.size() != end - done + 1 ||
           ReleaseHeader(retry, "content-range") != expected) {
-        close(fd); ReleaseUpdateFailed("GitHub package transfer stopped before it could be verified"); return;
+        close(fd); ReleaseUpdateFailed("安装包传输中断，未能完成校验"); return;
       }
       std::size_t written = 0;
       while (written < retry.body.size()) {
         const ssize_t n = pwrite(fd, retry.body.data() + written, retry.body.size() - written,
                                  static_cast<off_t>(done + written));
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) { close(fd); ReleaseUpdateFailed("Could not write the package to /data/pkg"); return; }
+        if (n <= 0) { close(fd); ReleaseUpdateFailed("无法将安装包写入 /data/pkg"); return; }
         written += static_cast<std::size_t>(n);
       }
     } else {
@@ -333,12 +333,12 @@ void DownloadOrbisDeskRelease(steam::HttpClient& http, const OrbisDeskReleaseAss
         const ssize_t n = pwrite(fd, response.body.data() + written, response.body.size() - written,
                                  static_cast<off_t>(done + written));
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) { close(fd); ReleaseUpdateFailed("Could not write the package to /data/pkg"); return; }
+        if (n <= 0) { close(fd); ReleaseUpdateFailed("无法将安装包写入 /data/pkg"); return; }
         written += static_cast<std::size_t>(n);
       }
     }
     done = end + 1;
-    if (fsync(fd) != 0) { close(fd); ReleaseUpdateFailed("Could not save package download progress"); return; }
+    if (fsync(fd) != 0) { close(fd); ReleaseUpdateFailed("无法保存安装包下载进度"); return; }
     SetReleaseUpdate([&](ReleaseUpdateSnapshot& s) { s.done = done; });
   }
   close(fd);
@@ -347,10 +347,10 @@ void DownloadOrbisDeskRelease(steam::HttpClient& http, const OrbisDeskReleaseAss
   const std::string actual = Sha256Hex(part, &hash_ok);
   if (!hash_ok || actual != release.sha256) {
     unlink(part.c_str());
-    ReleaseUpdateFailed("Downloaded package SHA-256 does not match the published release");
+    ReleaseUpdateFailed("已下载安装包的 SHA-256 与发布版本不符");
     return;
   }
-  if (rename(part.c_str(), path.c_str()) != 0) { ReleaseUpdateFailed("Could not finish the package in /data/pkg"); return; }
+  if (rename(part.c_str(), path.c_str()) != 0) { ReleaseUpdateFailed("无法在 /data/pkg 完成安装包收尾"); return; }
   SetReleaseUpdate([&](ReleaseUpdateSnapshot& s) { s.phase = ReleaseUpdatePhase::kDownloaded; s.path = path; s.done = s.size; });
   release_update.busy = false;
   note("PWSTEAM release-update downloaded version=%s bytes=%llu sha256=verified", release.version.c_str(),
@@ -373,8 +373,8 @@ void* ReleaseUpdateWorker(void* opaque) {
   static const std::atomic<bool> never_cancel{false};
   const auto response = http.Perform(request, never_cancel);
   if (!response.ok() || response.status_code != 200) {
-    ReleaseUpdateFailed("Could not check GitHub releases (HTTP " + std::to_string(response.status_code) + ", " +
-                        steam::HttpFailureName(response) + ")");
+    ReleaseUpdateFailed("无法检查 GitHub 发布版本（HTTP " + std::to_string(response.status_code) + ", " +
+                        steam::HttpFailureName(response) + "）");
     return nullptr;
   }
   const std::string body(response.body.begin(), response.body.end());
@@ -382,7 +382,7 @@ void* ReleaseUpdateWorker(void* opaque) {
   const auto release = ParseOrbisDeskReleases(body, &error);
   if (!release) { ReleaseUpdateFailed(error); return nullptr; }
   const char* current = pw_hw_app_version ? pw_hw_app_version() : nullptr;
-  if (!current || !ValidOrbisVersion(current)) { ReleaseUpdateFailed("Could not read this OrbisDesk version"); return nullptr; }
+  if (!current || !ValidOrbisVersion(current)) { ReleaseUpdateFailed("无法读取当前 OrbisDesk 版本"); return nullptr; }
   if (release->version <= current) {
     SetReleaseUpdate([&](ReleaseUpdateSnapshot& s) {
       s.phase = ReleaseUpdatePhase::kUpToDate; s.version = release->version; s.tag = release->tag; s.error.clear();
@@ -427,7 +427,7 @@ bool StartReleaseUpdateJob(const std::string& ca, bool download) {
   if (rc) {
     delete job;
     release_update.busy = false;
-    ReleaseUpdateFailed("Could not start the release check worker");
+    ReleaseUpdateFailed("无法启动发布检查线程");
     return false;
   }
   note("PWSTEAM release-update job=%s started=1", download ? "download" : "check");

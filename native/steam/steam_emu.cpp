@@ -327,17 +327,17 @@ bool EnableEmulator(const std::string& root, std::uint32_t app, const std::vecto
     std::string emulator, original;
     if (!ReadFile(std::string(kEmuAssets) + (x64 ? "x64-steam_api64.dll" : "x86-steam_api.dll"), &emulator) ||
         emulator.size() < 4096)
-      return undo("asset", "THE EMULATOR IS NOT IN THIS VERSION.");
+      return undo("asset", "此版本不含模拟器。");
     const std::string path = root + "/" + relative;
     std::string current;
-    if (!ReadFile(path, &current)) return undo("read", "COULD NOT READ THE GAME STEAM API.");
+    if (!ReadFile(path, &current)) return undo("read", "无法读取游戏的 Steam API。");
     note("PWSTEAM emu enable dll=%zu/%zu step=read arch=%s game_bytes=%zu emulator_bytes=%zu ms=%lld", index,
          steam_api_paths.size(), x64 ? "x64" : "x86", current.size(), emulator.size(), ms());
     if (PathExists(path + ".orig")) {
       // a .orig without a marker (a run stopped halfway): safe only when it is the game's DLL again
       // beside it (a verification put it back) or beside gbe_fork's (the copy had finished)
       if (!ReadFile(path + ".orig", &original))
-        return undo("orig_read", "COULD NOT READ THE SAVED STEAM API.");
+        return undo("orig_read", "无法读取已保存的 Steam API。");
       if (current == original) {
         unlink((path + ".orig").c_str());
         note("PWSTEAM emu enable stale_orig=same_as_game");
@@ -345,22 +345,22 @@ bool EnableEmulator(const std::string& root, std::uint32_t app, const std::vecto
         note("PWSTEAM emu enable stale_orig=emulator_in_place");
         marker.entries.emplace_back("dll", relative);
       } else {
-        return undo("orig_exists", "A SAVED STEAM API DOES NOT MATCH THE GAME. NOTHING WAS CHANGED.");
+        return undo("orig_exists", "已保存的 Steam API 与游戏不匹配，未做任何更改。");
       }
     } else {
       original = current;
     }
     if (current != emulator) {
-      if (rename(path.c_str(), (path + ".orig").c_str())) return undo("rename", "COULD NOT SAVE THE ORIGINAL STEAM API.");
+      if (rename(path.c_str(), (path + ".orig").c_str())) return undo("rename", "无法保存原始 Steam API。");
       marker.entries.emplace_back("dll", relative);
-      if (!WriteFile(path, emulator)) return undo("copy", "COULD NOT COPY THE EMULATOR.");
+      if (!WriteFile(path, emulator)) return undo("copy", "无法复制模拟器。");
       note("PWSTEAM emu enable dll=%zu step=copied ms=%lld", index, ms());
     } else {
       note("PWSTEAM emu enable dll=%zu step=already_emulator ms=%lld", index, ms());
     }
     const std::string folder = Folder(relative) + "steam_settings";
     if (!mkdir((root + "/" + folder).c_str(), 0777)) marker.entries.emplace_back("dir", folder);
-    else if (errno != EEXIST) return undo("mkdir", "COULD NOT CREATE THE EMULATOR SETTINGS.");
+    else if (errno != EEXIST) return undo("mkdir", "无法创建模拟器设置目录。");
     const std::string interfaces = SteamInterfaces(original);
     std::size_t lines = 0;
     for (const char c : interfaces) lines += c == '\n';
@@ -387,18 +387,18 @@ bool EnableEmulator(const std::string& root, std::uint32_t app, const std::vecto
           }
           note("PWSTEAM emu enable dll=%zu step=language file=existing state=%s language=%s", index, state,
                wanted_language.c_str());
-          if (std::string(state) == "write_failed") return undo("language", "COULD NOT WRITE THE EMULATOR LANGUAGE.");
+          if (std::string(state) == "write_failed") return undo("language", "无法写入模拟器语言。");
         }
         continue;
       }
-      if (!WriteFile(root + "/" + file, bytes)) return undo("settings", "COULD NOT WRITE THE EMULATOR SETTINGS.");
+      if (!WriteFile(root + "/" + file, bytes)) return undo("settings", "无法写入模拟器设置。");
       marker.entries.emplace_back("file", file);
       if (std::string(name) == "/configs.user.ini")
         note("PWSTEAM emu enable dll=%zu step=language file=new language=%s", index, wanted_language.c_str());
     }
     note("PWSTEAM emu enable dll=%zu step=settings ms=%lld", index, ms());
   }
-  if (!WriteFile(root + "/" + kMarker, marker.Text())) return undo("marker", "COULD NOT SAVE THE EMULATOR RECORD.");
+  if (!WriteFile(root + "/" + kMarker, marker.Text())) return undo("marker", "无法保存模拟器记录。");
   note("PWSTEAM emu enable done dlls=%zu entries=%zu ms=%lld", steam_api_paths.size(), marker.entries.size(), ms());
   return true;
 }
