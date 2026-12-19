@@ -2609,7 +2609,7 @@ bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record,
 }
 
 std::string ArchName(const std::string& arch) {
-  return arch == "x86" ? "32-bit" : arch == "x64" ? "64-bit" : arch.empty() ? "not read" : arch;
+  return arch == "x86" ? "32 位" : arch == "x64" ? "64 位" : arch.empty() ? "未读取" : arch;
 }
 
 std::string Basename(const std::string& path) {
