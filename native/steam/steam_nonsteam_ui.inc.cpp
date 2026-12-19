@@ -7,7 +7,7 @@
 std::string PlayedWhen(std::uint64_t when) {
   const auto now = static_cast<std::uint64_t>(time(nullptr));
   const std::uint64_t days = now > when ? (now - when) / 86400 : 0;
-  return days == 0 ? "Today" : days == 1 ? "Yesterday" : std::to_string(days) + " days ago";
+  return days == 0 ? "今天" : days == 1 ? "昨天" : std::to_string(days) + " 天前";
 }
 
 // ---- covers: the store's art by name, an image on the console, or the plain tile ----
@@ -327,7 +327,7 @@ bool Keyboard(const std::string& field, const bp::Cover& cover, std::string* tex
 }
 
 // ---- the browser: a file with one of `extensions` (Windows path), or "" when cancelled ----
-// `start`: a console folder the browser opens in, listed first as "Game folder" (a Steam game's executable)
+// `start`: a console folder the browser opens in, listed first as "游戏目录" (a Steam game's executable)
 std::string BrowseFor(const std::string& label, const std::vector<std::string>& extensions, const std::string& note_text,
                       const std::string& start = "") {
   const auto& roots = orbisdesk::Roots();
@@ -335,7 +335,7 @@ std::string BrowseFor(const std::string& label, const std::vector<std::string>& 
     std::string name, unix_path;
   };
   std::vector<Place> places;
-  if (!start.empty() && orbisdesk::PathExists(start)) places.push_back({"Game folder", start});
+  if (!start.empty() && orbisdesk::PathExists(start)) places.push_back({"游戏目录", start});
   places.push_back({"C: Windows", roots.drive_c});
   places.push_back({"Z: Internal", roots.z});
   for (std::size_t i = 0; i < roots.usb.size(); ++i)
@@ -356,7 +356,7 @@ std::string BrowseFor(const std::string& label, const std::vector<std::string>& 
     entries.clear();
     bool root = false;
     for (const auto& p : places) root = root || p.unix_path == dir;
-    if (!root) entries.push_back({"..", "UP ONE FOLDER", 0});
+    if (!root) entries.push_back({"..", "返回上级", 0});
     int read = 0;
     for (const auto& e : listing) {
       bp::BrowseEntry entry{e.name, "", e.folder ? 1 : 2};
@@ -446,7 +446,7 @@ std::string BrowseFor(const std::string& label, const std::vector<std::string>& 
 // then Wikipedia's article image, always asked for; a "SEARCH WIKIPEDIA" tile looks again by a name the user types;
 // then an image chosen on the console and the plain tile.
 bool ChooseCover(Shell& shell, const orbisdesk::NonSteamGame& game, CoverPick* out) {
-  Splash("LOOKING FOR A COVER");
+  Splash("正在查找封面");
   std::vector<CoverPick> found = LocalCovers(game, 2);
   const std::size_t local_count = found.size();
   auto store = StoreCovers(shell, game.name, game.program, game.named, 2);
@@ -553,15 +553,15 @@ bool ChooseCover(Shell& shell, const orbisdesk::NonSteamGame& game, CoverPick* o
         return true;
       }
       // the image: chosen with the browser, then used
-      const std::string path = BrowseFor("CHOOSE AN IMAGE", {".jpg", ".jpeg", ".png"},
-                                         "JPEG and PNG images are shown. The image is cropped to the portrait tile.");
+      const std::string path = BrowseFor("选择图片", {".jpg", ".jpeg", ".png"},
+                                         "显示 JPEG 与 PNG 图片；图片会按竖版封面裁剪。");
       if (path.empty()) continue;
       std::string bytes;
       int error = 0;
       std::vector<std::uint32_t> pixels;
       if (!ReadAll(orbisdesk::WindowsToUnix(path), &bytes, &error) ||
           !orbisdesk::Covers::Decode(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size(), &pixels)) {
-        StorageMessage("COVER\nTHIS IMAGE COULD NOT BE READ. CHOOSE A JPEG OR PNG FILE.");
+        StorageMessage("封面\n无法读取此图片，请选择 JPEG 或 PNG 文件。");
         continue;
       }
       file_pick.pixels = std::move(pixels);
@@ -730,7 +730,7 @@ void AddBrowsed(Shell& shell) {
 
 // The add flow from the Library's tile or Settings: the games found on the console, or the browser.
 void AddNonSteam(Shell& shell) {
-  Splash("LOOKING FOR GAMES ON THIS CONSOLE");
+  Splash("正在本机查找游戏");
   std::set<std::string> known;
   for (const auto& g : orbisdesk::LoadNonSteamGames(NONSTEAM_FILE)) known.insert(orbisdesk::LowerAscii(g.program));
   std::vector<std::string> skip = {orbisdesk::Roots().drive_c + "/orbis", orbisdesk::Roots().drive_c + "/windows",
