@@ -880,7 +880,7 @@ bool GogDetailsFor(Shell& shell, const Game& game, bool again, og::GameDetails* 
       } catch (const std::bad_alloc&) {  // the page says GOG did not answer; the title goes on
         answer = og::GameDetails{};
         answer.status = og::GameDetails::Status::kFailed;
-        answer.why = "not enough memory";
+        answer.why = "内存不足";
         note("PWGOG details result=out_of_memory");
       }
       {
@@ -1221,9 +1221,9 @@ void GogGameScreen(Shell& shell, const Game& game) {
     shown = actions;
     view.focus = focus;
     view.hints = {{bp::kCross, "", actions.empty() ? "" : actions[static_cast<std::size_t>(focus)]},
-                  {bp::kNoButton, bp::kLeftRight, "ACTIONS"}};
+                  {bp::kNoButton, bp::kLeftRight, "操作"}};
     if (view.state == bp::kInstalled) view.hints.push_back({bp::kNoButton, "OPTIONS", "卸载"});
-    view.hints.push_back({bp::kCircle, "", "BACK"});
+    view.hints.push_back({bp::kCircle, "", "返回"});
     Present([&](bp::Painter& p) { bp::DrawGame(p, view); });
     const int count = static_cast<int>(actions.size());
     const unsigned keys = STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_OPTIONS;

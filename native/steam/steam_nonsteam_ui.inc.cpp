@@ -337,11 +337,11 @@ std::string BrowseFor(const std::string& label, const std::vector<std::string>& 
   std::vector<Place> places;
   if (!start.empty() && orbisdesk::PathExists(start)) places.push_back({"游戏目录", start});
   places.push_back({"C: Windows", roots.drive_c});
-  places.push_back({"Z: Internal", roots.z});
+  places.push_back({"Z: 内置", roots.z});
   for (std::size_t i = 0; i < roots.usb.size(); ++i)
     if (orbisdesk::PathExists(roots.usb[i]))
       places.push_back({std::string(1, static_cast<char>('D' + i)) + ": USB " + std::to_string(i), roots.usb[i]});
-  places.push_back({"Desktop", roots.drive_c + "/users/orbis/Desktop"});
+  places.push_back({"桌面", roots.drive_c + "/users/orbis/Desktop"});
   const bool exes = std::find(extensions.begin(), extensions.end(), ".exe") != extensions.end();
   int place = 0;
   std::string dir = places[0].unix_path;

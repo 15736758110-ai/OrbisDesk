@@ -435,7 +435,7 @@ std::vector<int> FilterStores(Shell& shell) {
   if (has[kStoreLocal]) stores.push_back(kStoreLocal);
   return stores;
 }
-const char* FilterName(int store) { return store < 0 ? "ALL" : kStoreRows[store].filter; }
+const char* FilterName(int store) { return store < 0 ? "全部" : kStoreRows[store].filter; }
 LibraryViews Views(Shell& shell) {
   LibraryViews views;
   views.names = {"全部游戏", "已安装"};
@@ -793,7 +793,7 @@ void StartValveClientDownload(Context& context) {
   d->steam_client = true;
   d->name = kValveClientName;
   d->root = kValveClientFolder;
-  d->drive = "INTERNAL";
+  d->drive = "Z: 内置";
   const std::string ca = context.ca;
   d->work = [d, ca] {
     // its own HTTP client: one thread owns each (http_client.h), and the screens keep theirs
