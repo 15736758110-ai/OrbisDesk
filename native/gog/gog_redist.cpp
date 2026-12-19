@@ -234,11 +234,11 @@ std::string RedistSummary(const std::vector<RedistStep>& steps, const std::optio
     if (!text.empty()) text += "  \xc2\xb7  ";
     text += std::to_string(count) + " " + what;
   };
-  part(installed, "installed");
-  part(failed, "failed");
-  part(waiting, "at the next start");
-  part(not_needed, "not needed");
-  part(not_run, "not run");
+  part(installed, "已安装");
+  part(failed, "失败");
+  part(waiting, "下次启动时");
+  part(not_needed, "无需安装");
+  part(not_run, "未运行");
   return text;
 }
 

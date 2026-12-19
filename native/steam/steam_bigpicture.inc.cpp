@@ -1962,7 +1962,7 @@ bool ServeOnlineRequest(Shell& shell) {
     if (listed.app != request.app || !(listed.epic || listed.gog)) continue;
     const Game store_game = listed;  // Play may refresh the library
     if (shell.running_app)
-      return fail(store_game.name + "\nANOTHER GAME STARTED FROM STEAM IS STILL RUNNING. CLOSE IT FIRST.");
+      return fail(store_game.name + "\n另有从 Steam 启动的游戏仍在运行，请先关闭它。");
     note("PWSTEAM store request app=%u store=%s opened_client=%d", request.app, store_game.epic ? "epic" : "gog", opened);
     shell.online_token = request.token;
     shell.online_opened = opened;
@@ -2022,7 +2022,7 @@ bool ServeOnlineRequest(Shell& shell) {
       WaitForGame(shell);
       return false;
     }
-    return fail(game->name + "\nANOTHER GAME STARTED FROM STEAM IS STILL RUNNING. CLOSE IT FIRST.");
+    return fail(game->name + "\n另有从 Steam 启动的游戏仍在运行，请先关闭它。");
   }
   bool allow_post_play_sync = false;
   if (!SyncCloudGame(shell, *game, true, false, true, &allow_post_play_sync)) {
@@ -2117,7 +2117,7 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     }
     const auto seed_route = PrepareNonSteamRegistrySeed(game, &entry);
     if (seed_route == NonSteamSeedRoute::kError) {
-      StorageMessage("PLAY\n" + game.name + "\nTHE TITLE REGISTRY SEED COULD NOT BE PREPARED.");
+      StorageMessage("PLAY\n" + game.name + "\n无法准备标题注册表种子。");
       return false;
     }
     return LaunchAndWait(shell, game, entry).ended;
@@ -2272,7 +2272,7 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
   outcome.state = state;
   outcome.value = value;
   if (state == 0) {
-    StorageMessage("PLAY\n" + game.name + "\nTHE DESKTOP DID NOT ANSWER THE START REQUEST. TRY AGAIN IN A MOMENT.");
+    StorageMessage("PLAY\n" + game.name + "\n桌面未响应启动请求，请稍后重试。");
     return outcome;
   }
   if (state < 0) {

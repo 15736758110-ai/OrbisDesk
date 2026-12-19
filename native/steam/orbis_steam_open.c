@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* C:\orbis\steam-open.exe: "Open Steam Client" in OrbisDesk's Start menu and on its Desktop. A 64-bit
+/* C:\orbis\steam-open.exe: "Steam 客户端" in OrbisDesk's Start menu and on its Desktop. A 64-bit
  * guest that asks the title's native side to open the Steam client (native/steam/steam_client.cpp,
  * pw_hw_steam_open), through the same channel kernelbase's overlay closer uses (tools/build-guest-hw.py
  * ps4_overlay_call, W239): xinput1_3's Unix library, call 3 (unix_pad_profile), whose 1024-byte profile buffer
@@ -321,7 +321,7 @@ static int apply_registry_seed(const WCHAR *seed_path, const WCHAR *state_path, 
 {
     HANDLE state_file = CreateFileW(state_path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
                                     FILE_ATTRIBUTE_NORMAL, NULL);
-    if (state_file == INVALID_HANDLE_VALUE) { lstrcpynA(failure, "THE TITLE SEED STATE COULD NOT BE READ.", (int)failure_size); return 0; }
+    if (state_file == INVALID_HANDLE_VALUE) { lstrcpynA(failure, "无法读取标题种子状态。", (int)failure_size); return 0; }
     char state[32] = {0}; DWORD got = 0;
     ReadFile(state_file, state, sizeof(state) - 1, &got, NULL); CloseHandle(state_file);
     if (seed_state_done(state)) {
@@ -331,7 +331,7 @@ static int apply_registry_seed(const WCHAR *seed_path, const WCHAR *state_path, 
     /* a failed seed is read again on every Play, so fixing the file is enough to retry it; one applied to another
      * prefix is applied again */
     if (strcmp(state, "pending\n") && strcmp(state, "failed\n") && strncmp(state, "applied", 7)) {
-        lstrcpynA(failure, "THE TITLE SEED STATE IS NOT VALID.", (int)failure_size);
+        lstrcpynA(failure, "标题种子状态无效。", (int)failure_size);
         return 0;
     }
     /* static, not on the stack: 64 values of about 5.6 KB (steam-open applies one seed per process) */
@@ -614,7 +614,7 @@ static int register_steam(const char *args)
 static void show_utf8(const char *text, UINT icon)
 {
     WCHAR wide[1024];
-    if (!MultiByteToWideChar(CP_UTF8, 0, text, -1, wide, 1024)) lstrcpyW(wide, L"The game could not be started.");
+    if (!MultiByteToWideChar(CP_UTF8, 0, text, -1, wide, 1024)) lstrcpyW(wide, L"游戏无法启动。");
     MessageBoxW(NULL, wide, L"OrbisDesk", MB_OK | icon);
 }
 
@@ -1085,7 +1085,7 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
             !apply_registry_seed(wide_seed, wide_state, failure, sizeof(failure))) {
             report_run(how, app, args, "registry-seed", 0, ERROR_INVALID_DATA);
             report_seed_failure(app, failure);
-            show_utf8(failure[0] ? failure : "THE REGISTRY SEED COULD NOT BE APPLIED.", MB_ICONERROR);
+            show_utf8(failure[0] ? failure : "注册表种子无法应用。", MB_ICONERROR);
             return 1;
         }
     }
@@ -1103,7 +1103,7 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
         swprintf(from, MAX_PATH, PLAN_DIR L"%lu.ini", app);
         if (!CopyFileW(from, COLDCLIENT_INI, FALSE)) {
             report_run(how, app, args, "ok", 0, GetLastError());
-            show_utf8("Full emulation could not be set up for this game: its loader settings could not be written.",
+            show_utf8("无法为此游戏搭建完整模拟：其加载器设置未能写入。",
                       MB_ICONERROR);
             return 1;
         }
@@ -1113,7 +1113,7 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
     if (error) {
         if (error == ERROR_INVALID_DATA) return 1;
         char text[160];
-        snprintf(text, sizeof(text), "Windows could not start the game: error %lu.", error);
+        snprintf(text, sizeof(text), "Windows 未能启动游戏：错误 %lu。", error);
         show_utf8(text, MB_ICONERROR);
         return 1;
     }
@@ -1382,13 +1382,13 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR runtime_command
         return 1;
     }
     if (rc) {
-        MessageBoxW(NULL, L"The request to open the Steam client failed.", L"Open Steam Client", MB_OK | MB_ICONERROR);
+        MessageBoxW(NULL, L"打开 Steam 客户端的请求失败。", L"Steam 客户端", MB_OK | MB_ICONERROR);
         return 1;
     }
     if (!strcmp(answer, "opened") || !strcmp(answer, "busy")) return 0;
     char text[300];
-    lstrcpynA(text, "The Steam client did not open: ", sizeof(text));
+    lstrcpynA(text, "Steam 客户端未能打开：", sizeof(text));
     lstrcatA(text, answer);
-    MessageBoxA(NULL, text, "Open Steam Client", MB_OK | MB_ICONERROR);
+    MessageBoxA(NULL, text, "Steam 客户端", MB_OK | MB_ICONERROR);
     return 1;
 }

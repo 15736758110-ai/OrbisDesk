@@ -307,7 +307,7 @@ void FetchSteamLayout(Shell& shell, std::uint32_t app, const std::string& exe_wi
     WriteText(marker, std::to_string(time(nullptr)) + "\n", 0644);
     return;
   }
-  Splash("LOOKING FOR A CONTROLLER LAYOUT");
+  Splash("正在查找手柄布局");
   const auto started = std::chrono::steady_clock::now();
   const bool saved =
       LayoutFetch(*shell.context.cm, *shell.context.http, shell.session, app, name, nullptr, kLayoutPlayBudgetMs);
