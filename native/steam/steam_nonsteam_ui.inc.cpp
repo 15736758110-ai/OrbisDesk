@@ -366,10 +366,10 @@ std::string BrowseFor(const std::string& label, const std::vector<std::string>& 
             orbisdesk::LowerAscii(e.name).compare(e.name.size() - 4, 4, ".exe") == 0) {
           ++read;
           const auto info = orbisdesk::ReadExeInfo(dir + "/" + e.name);
-          const std::string arch = info.arch == "x64" ? "64-BIT" : info.arch == "x86" ? "32-BIT" : "";
+          const std::string arch = info.arch == "x64" ? "64 位" : info.arch == "x86" ? "32 位" : "";
           detail = (info.product.empty() ? "" : info.product + " \xc2\xb7 ") + (arch.empty() ? "" : arch + " \xc2\xb7 ") + detail;
         } else if (exes && orbisdesk::LowerAscii(e.name).find(".lnk") != std::string::npos) {
-          detail = "SHORTCUT";
+          detail = "快捷方式";
         }
         entry.detail = detail;
       }

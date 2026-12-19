@@ -104,7 +104,7 @@ struct Frame {  // what every tab shows above and below its own content
 
 struct HomeView {
   Frame frame;
-  std::string first_title = "CONTINUE PLAYING", second_title = "INSTALLED ON THIS CONSOLE";
+  std::string first_title = "继续游玩", second_title = "本机已安装";
   std::vector<Cover> first, second;
   int shelf = 0, index = 0;
   std::string empty_second;  // shown when `second` is empty
@@ -283,7 +283,7 @@ struct FoundRow {
   bool shortcut = false, ticked = false;
 };
 struct FoundView {  // step 1: games found on the console, ticked to add
-  std::string label = "ADD A NON-STEAM GAME", title = "Found on this console", subtitle;
+  std::string label = "添加非 Steam 游戏", title = "本机已找到", subtitle;
   std::vector<FoundRow> rows;
   int selected = 0;
   std::string empty, note;
@@ -296,7 +296,7 @@ struct BrowseEntry {
   int kind = 0;  // 0 up one folder, 1 folder, 2 file
 };
 struct BrowseView {  // step 1b: a drive list and a folder
-  std::string label = "BROWSE FOR AN EXE";
+  std::string label = "浏览选择 exe";
   std::vector<std::string> places;
   int place = 0;
   bool places_focus = false;
@@ -309,7 +309,7 @@ struct BrowseView {  // step 1b: a drive list and a folder
 void DrawBrowse(Painter& p, const BrowseView& view);
 
 struct DetailsView {  // step 2 (and Edit): name, program, folder, options, cover
-  std::string label = "ADD A NON-STEAM GAME";
+  std::string label = "添加非 Steam 游戏";
   Cover cover;
   std::string title;
   std::vector<SettingRow> rows;
@@ -327,7 +327,7 @@ enum KeyKind { kKeyChar, kKeyShift, kKeySpace, kKeyDelete, kKeyDone };
 constexpr int kKeyRows = 5, kKeyCols = 10, kKeyLayers = 3;
 KeyKind KeyAt(int row, int col, int layer, std::string* text);
 struct KeyboardView {
-  std::string label = "ADD A NON-STEAM GAME", field, text;
+  std::string label = "添加非 Steam 游戏", field, text;
   Cover cover;
   int layer = 0;        // 0 lower case, 1 upper case, 2 symbols
   bool secret = false;  // a password: one * per character
@@ -341,7 +341,7 @@ struct CoverChoice {
   std::string label, sub;
 };
 struct CoverChoiceView {  // step 3: the cover
-  std::string label = "COVER", title;
+  std::string label = "封面", title;
   std::vector<CoverChoice> choices;
   int selected = 0;
   std::string note;
