@@ -519,7 +519,7 @@ void EpicInstall(Shell& shell, const Game& game) {
   orbisdesk::GameStorage storage;
   const bool preset = DefaultInstallStorage(&storage);
   bool make_default = false;
-  if (!preset && !ChooseStorage("INSTALL\n" + game.name, "", &storage, 0, true, &make_default)) return;
+  if (!preset && !ChooseStorage("安装\n" + game.name, "", &storage, 0, true, &make_default)) return;
   if (make_default) SaveDefaultStorageId(storage.id);
   note("PWEPIC install chosen default_used=%d external=%d", preset, storage.external);
   StartEpicInstall(shell, game, storage, EpicRootOn(storage, game.epic_id));

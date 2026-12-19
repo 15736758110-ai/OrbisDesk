@@ -155,7 +155,7 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
 void PauseDownload(Installs* installs) {
   if (!download) return;
   download->cancel = true;
-  steam_ui_show(("DOWNLOADS\n" + download->name + "\n正在暂停下载...").c_str(), nullptr);
+  steam_ui_show(("下载队列\n" + download->name + "\n正在暂停下载...").c_str(), nullptr);
   while (!download->done.load()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
   CollectDownload(installs, false, false);
 }
