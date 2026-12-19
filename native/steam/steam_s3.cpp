@@ -218,28 +218,26 @@ const char* LibraryErrorName(steam::LibraryError error) {
 // The pages. native/hw_text.h letters A-Z, 0-9 and : - . / % only: no accents, commas or question
 // marks; anything else is a blank.
 constexpr char kNoticePage[] =
-    "AVISO ANTES DE ENTRAR A STEAM\n"
-    "ESTE ES UN CLIENTE NO OFICIAL: NO ES DE VALVE NI ESTA APROBADO POR VALVE.\n"
-    "USARLO CON TU CUENTA PUEDE IR CONTRA EL ACUERDO DE SUSCRIPTOR DE STEAM. VALVE PUEDE LIMITAR O "
-    "SUSPENDER LA CUENTA. LO USAS BAJO TU RESPONSABILIDAD.\n"
-    "EL INGRESO ES CON EL CODIGO QR Y LA APP STEAM DEL TELEFONO. ESTA APP NUNCA VE TU CONTRASENA.\n"
-    "LA SESION QUEDA GUARDADA CIFRADA EN ESTA CONSOLA. QUIEN COPIE LA CARPETA /DATA/ORBISDESK/STEAM "
-    "PUEDE USARLA. TRIANGULO EN LA ULTIMA PANTALLA LA BORRA.\n"
+    "登录 Steam 前须知\n"
+    "这是一个非官方客户端：不属于 Valve，也未获 Valve 认可。\n"
+    "用它登录你的账号可能违反 Steam 订阅协议，Valve 可能限制或停用账号。风险由你自行承担。\n"
+    "登录通过手机 Steam 应用扫码完成，本程序不会看到你的密码。\n"
+    "会话在本机加密保存；复制 /DATA/ORBISDESK/STEAM 文件夹的人可使用它。在最后一页按三角键可删除。\n"
     "\n"
-    "X: ACEPTO     O: SALIR";
+    "X：接受     O：退出";
 constexpr char kQrPage[] =
-    "ENTRAR A STEAM\n"
-    "EN EL TELEFONO ABRI LA APP STEAM: STEAM GUARD - ESCANEAR UN CODIGO QR.\n"
-    "ESCANEA ESTE CODIGO Y CONFIRMA EL INGRESO EN EL TELEFONO.\n"
-    "EL CODIGO SE RENUEVA SOLO MIENTRAS ESTA PANTALLA ESTA ABIERTA.\n"
+    "登录 Steam\n"
+    "在手机上打开 Steam 应用：Steam 令牌 - 扫描二维码。\n"
+    "扫描此二维码，并在手机上确认登录。\n"
+    "验证码仅在此页面打开期间有效。\n"
     "\n"
-    "O: CANCELAR";
+    "O：取消";
 
 enum Outcome { kPass = 0, kFail = 1, kDeclined = 3 };
 
 // Shows `text` with "X: REINTENTAR  O: SALIR"; true for X.
 bool AskRetry(const std::string& text) {
-  steam_ui_show((text + "\n\nX: REINTENTAR     O: SALIR").c_str(), nullptr);
+  steam_ui_show((text + "\n\nX：重试     O：退出").c_str(), nullptr);
   return steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) == STEAM_UI_CROSS;
 }
 
@@ -294,7 +292,7 @@ std::optional<playden::StoredSession> Restore(Context& context, const orbisdesk:
   Secret(saved.refresh_token);
   Secret(saved.access_token);
   for (;;) {
-    steam_ui_show("STEAM\nRECUPERANDO LA SESION GUARDADA...", nullptr);
+    steam_ui_show("Steam\n正在恢复已保存的会话...", nullptr);
     const std::atomic<bool> cancel{false};
     auto restored = context.auth->Restore(saved, cancel);
     note("PWSTEAM session restore error=%s", AuthErrorName(restored.error));
@@ -317,8 +315,8 @@ std::optional<playden::StoredSession> Restore(Context& context, const orbisdesk:
       return std::nullopt;
     }
     // network, refusal or protocol: the saved session stays; the user retries or leaves
-    if (!AskRetry(std::string("NO SE PUDO RECUPERAR LA SESION\nERROR: ") + AuthErrorName(restored.error) +
-                  "\nLA SESION GUARDADA SIGUE EN LA CONSOLA.")) {
+    if (!AskRetry(std::string("无法恢复会话\n错误：") + AuthErrorName(restored.error) +
+                  "\n已保存的会话仍保留在本机。")) {
       steam::ZeroizeSecret(saved.refresh_token);
       steam::ZeroizeSecret(saved.access_token);
       return std::nullopt;
@@ -337,7 +335,7 @@ std::optional<playden::StoredSession> SignIn(Context& context) {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
       }
     });
-    steam_ui_show("ENTRAR A STEAM\nPIDIENDO UN CODIGO A STEAM...\n\nO: CANCELAR", nullptr);
+    steam_ui_show("登录 Steam\n正在向 Steam 请求验证码...\n\nO：取消", nullptr);
     int codes = 0;
     const auto started = NowMs();
     auto result = context.auth->AuthenticateQr(cancel, [&codes](const std::string& challenge) {
@@ -512,17 +510,17 @@ int Run() {
   note("PWSTEAM signed_in=1");
 
   // 6: the library
-  steam_ui_show("SESION INICIADA\nCARGANDO LA BIBLIOTECA...", nullptr);
+  steam_ui_show("已登录\n正在加载游戏库...", nullptr);
   const auto library = LoadLibrary(context, *session);
   std::string page;
   if (library.error == steam::LibraryError::kNone) {
-    page = "SESION INICIADA\nJUEGOS: " + std::to_string(library.games) +
-           "\nCON DEPOT DE WINDOWS: " + std::to_string(library.windows) +
-           "\nLA LISTA ESTA EN " LIBRARY_FILE "\n";
+    page = "已登录\n游戏：" + std::to_string(library.games) +
+           "\n含 Windows 版本：" + std::to_string(library.windows) +
+           "\n游戏列表保存在 " LIBRARY_FILE "\n";
   } else {
-    page = std::string("SESION INICIADA\nNO SE PUDO CARGAR LA BIBLIOTECA.\nERROR: ") + LibraryErrorName(library.error) + "\n";
+    page = std::string("已登录\n游戏库加载失败。\n错误：") + LibraryErrorName(library.error) + "\n";
   }
-  page += "\nO: SALIR     TRIANGULO: CERRAR LA SESION EN ESTA CONSOLA";
+  page += "\nO：退出     三角键：在本机退出登录";
   steam_ui_show(page.c_str(), nullptr);
 
   // 7
@@ -530,7 +528,7 @@ int Run() {
   if (answer == STEAM_UI_TRIANGLE) {
     file.Clear();
     note("PWSTEAM signed_out=1");
-    steam_ui_show("SESION CERRADA\nLA SESION GUARDADA SE BORRO DE ESTA CONSOLA.", nullptr);
+    steam_ui_show("已退出登录\n本机保存的会话已删除。", nullptr);
     sleep(2);
   }
   steam::ZeroizeSecret(session->refresh_token);
