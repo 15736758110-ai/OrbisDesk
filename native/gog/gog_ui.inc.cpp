@@ -165,17 +165,17 @@ std::string GogSubtitle() {
   const auto view = gog_account->View();
   std::string text;
   if (!gog_games.empty()) text = " \xc2\xb7 " + std::to_string(gog_games.size()) + " GOG";
-  if (view.state == og::AccountState::kSignedIn && view.loading) text += " \xc2\xb7 ASKING GOG...";
+  if (view.state == og::AccountState::kSignedIn && view.loading) text += " \xc2\xb7 正在询问 GOG...";
   return text;
 }
 
 // Settings' GOG account row: its value, and its explanation
 std::string GogSettingValue() {
-  if (!gog_account) return "NOT AVAILABLE";
+  if (!gog_account) return "不可用";
   const auto view = gog_account->View();
   switch (view.state) {
-    case og::AccountState::kStarting: return "CHECKING...";
-    case og::AccountState::kSignedOut: return "SIGN IN";
+    case og::AccountState::kStarting: return "正在检查...";
+    case og::AccountState::kSignedOut: return "登录";
     case og::AccountState::kWaiting:
     case og::AccountState::kExchanging: return "正在登录...";
     case og::AccountState::kSignedIn: return view.username.empty() ? "已登录" : view.username;
@@ -225,7 +225,7 @@ void GogAccountScreen(Shell& shell) {
           if (exchanging)
             steam_ui_show("登录 GOG\n正在用手机发来的地址登录..." PAGE_FOOTER "O: 取消", nullptr);
           else
-            steam_ui_show(("SIGN IN TO GOG\n" +
+            steam_ui_show(("登录 GOG\n" +
                            (view.message.empty() ? std::string() : std::string(WARN_LINE) + Upper(view.message) + "\n") +
                            "1. 用手机扫描此二维码，它会在本机打开一个页面：手机需与本机处于同一网络。\n"
                            "2. 在手机上打开 GOG 登录并登录 GOG。\n"
@@ -1075,7 +1075,7 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
                   : blocked ? "无法在此安装"
                             : "未安装";
     add("安装", blocked || other_download);
-    if (other_download && !blocked) add("ADD TO QUEUE");
+    if (other_download && !blocked) add("加入队列");
   }
   orbisdesk::GameStorage target;
   std::string to = "每次询问  ·  由设置更改";
