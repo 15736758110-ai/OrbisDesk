@@ -145,7 +145,7 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
     else note("PWSTEAM valve_client queued_dropped=1");
   }
   if (show && !page.empty() && !next_queued) {
-    steam_ui_show((page + PAGE_FOOTER "O: BACK").c_str(), nullptr);
+    steam_ui_show((page + PAGE_FOOTER "O: 返回").c_str(), nullptr);
     steam_ui_wait(STEAM_UI_CIRCLE);
   }
   return true;
@@ -1925,7 +1925,7 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
   note("PWSTEAM valve registration app=%u ok=%d depots=%zu reason=%s", game.app, registered, record.depots.size(),
        registered ? "none" : registration_error.c_str());
   if (!ColdClientCompatibilityProfile(*entry, false) || !WriteSteamAppIdFiles(*entry, game.app)) {
-    StorageMessage("PLAY\n" + game.name + "\n无法准备 Steam App ID 或启动配置。");
+    StorageMessage("开始游戏\n" + game.name + "\n无法准备 Steam App ID 或启动配置。");
     return false;
   }
   entry->environment = OnlineEnvironment(game.app, record);
@@ -2117,7 +2117,7 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     }
     const auto seed_route = PrepareNonSteamRegistrySeed(game, &entry);
     if (seed_route == NonSteamSeedRoute::kError) {
-      StorageMessage("PLAY\n" + game.name + "\n无法准备标题注册表种子。");
+      StorageMessage("开始游戏\n" + game.name + "\n无法准备标题注册表种子。");
       return false;
     }
     return LaunchAndWait(shell, game, entry).ended;
@@ -2272,11 +2272,11 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
   outcome.state = state;
   outcome.value = value;
   if (state == 0) {
-    StorageMessage("PLAY\n" + game.name + "\n桌面未响应启动请求，请稍后重试。");
+    StorageMessage("开始游戏\n" + game.name + "\n桌面未响应启动请求，请稍后重试。");
     return outcome;
   }
   if (state < 0) {
-    StorageMessage("PLAY\n" + game.name + "\nWindows 未能启动游戏：错误 " + std::to_string(value) + ".");
+    StorageMessage("开始游戏\n" + game.name + "\nWindows 未能启动游戏：错误 " + std::to_string(value) + ".");
     return outcome;
   }
   outcome.started = true;
@@ -3219,8 +3219,8 @@ void DrawTab(Shell& shell) {
       std::size_t non_steam = 0, epic = 0;
       for (const auto& game : shell.library.games) non_steam += game.non_steam, epic += game.epic || game.gog;
       view.subtitle = std::to_string(shell.library.games.size() - non_steam - epic) + " 含 Windows 内容的 Steam 游戏 \xc2\xb7 " +
-                      std::to_string(shell.library.owned) + " OWNED" + EpicSubtitle() + GogSubtitle() +
-                      (non_steam ? " \xc2\xb7 " + std::to_string(non_steam) + " LOCAL" : "");
+                      std::to_string(shell.library.owned) + " 已拥有" + EpicSubtitle() + GogSubtitle() +
+                      (non_steam ? " \xc2\xb7 " + std::to_string(non_steam) + " 本地" : "");
       if (shell.library_refresh_asked) view.subtitle += " \xc2\xb7 正在重新向 Steam 查询...";
       else if (!shell.library_refresh_note.empty()) view.subtitle += " \xc2\xb7 " + shell.library_refresh_note;
       view.add_tile = AddTileShown(shell, views);
@@ -3631,7 +3631,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
           SaveDefaultStorageId(drive.id == DefaultStorageId() ? "" : drive.id);
           shell.drives[static_cast<std::size_t>(shell.st_drive)].id = drive.id;
         } else {
-          StorageMessage("STORAGE\n" + error);
+          StorageMessage("存储\n" + error);
         }
       } else if (shell.st_games_focus) {
         if (button == STEAM_UI_UP && shell.st_game > 0) --shell.st_game;
@@ -3681,7 +3681,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
               std::string error;
               if (orbisdesk::PrepareGameStorage(&drive, &error)) id = drive.id;
               else {
-                StorageMessage("STORAGE\n" + error);
+                StorageMessage("存储\n" + error);
                 id.clear();
               }
             }

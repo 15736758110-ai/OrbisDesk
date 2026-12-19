@@ -734,7 +734,7 @@ bool EpicPlay(Shell& shell, const Game& game) {
     return false;
   }
   if (sign_in.ownership_failed || (!signed_in && record->ownership_token)) {
-    StorageMessage("PLAY\n" + game.name + "\n" +
+    StorageMessage("开始游戏\n" + game.name + "\n" +
                    (sign_in.status == oe::LaunchSignIn::Status::kSignedOut
                         ? std::string("已退出 Epic Games 登录。请在设置 » Epic Games 账号中登录。")
                         : std::string("Epic 未为此游戏提供所有权令牌。")) +
@@ -750,7 +750,7 @@ bool EpicPlay(Shell& shell, const Game& game) {
                                 ? "已退出 Epic Games 登录。请在设置 » Epic Games 账号中登录。"
                                 : "Epic 未响应，游戏无法登录 Epic。";
     if (!record->can_run_offline) {
-      StorageMessage("PLAY\n" + game.name + "\n" + Upper(why) + " 此游戏需 Epic 才能启动。");
+      StorageMessage("开始游戏\n" + game.name + "\n" + Upper(why) + " 此游戏需 Epic 才能启动。");
       note("PWEPIC play canceled sign_in=%s can_run_offline=0", oe::LaunchSignInName(sign_in.status));
       return false;
     }

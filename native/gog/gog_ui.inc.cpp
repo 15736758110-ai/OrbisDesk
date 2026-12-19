@@ -657,7 +657,7 @@ bool GogPlay(Shell& shell, const Game& game) {
   const GogProgram program = GogLaunchProgram(root, *record);
   if (program.exe.empty() || !orbisdesk::PathExists(root + "/" + program.exe)) {
     note("PWGOG play no_program record_exe=%d chosen_missing=%d", !record->launch_exe.empty(), program.chosen_missing);
-    StorageMessage("PLAY\n" + game.name +
+    StorageMessage("开始游戏\n" + game.name +
                    (record->launch_exe.empty()
                         ? "\nGOG 未为此游戏指定程序。请在其页面用可执行文件选择一个。"
                         : "\n游戏程序缺失。请卸载后重新安装。"));
