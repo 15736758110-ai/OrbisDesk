@@ -155,7 +155,7 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
 void PauseDownload(Installs* installs) {
   if (!download) return;
   download->cancel = true;
-  steam_ui_show(("DOWNLOADS\n" + download->name + "\nPAUSING THE DOWNLOAD...").c_str(), nullptr);
+  steam_ui_show(("DOWNLOADS\n" + download->name + "\n正在暂停下载...").c_str(), nullptr);
   while (!download->done.load()) std::this_thread::sleep_for(std::chrono::milliseconds(100));
   CollectDownload(installs, false, false);
 }
@@ -740,7 +740,7 @@ bool ProvideLegacySteamDll(const orbisdesk::LaunchEntry& entry, const std::strin
   if (!read || dll.empty()) {
     note("PWSTEAM online steam_dll client_read=0 errno=%d", read ? 0 : error);
     if (!present.empty()) return true;  // the game's own, or an older copy
-    StorageMessage("STEAM ONLINE\nSTEAM.DLL COULD NOT BE COPIED BESIDE THE GAME. IT MAY SAY IT CANNOT FIND STEAM.");
+    StorageMessage("Steam 在线\nsteam.dll 无法复制到游戏旁；游戏可能提示找不到 Steam。");
     return false;
   }
   std::string current;
@@ -760,7 +760,7 @@ bool ProvideLegacySteamDll(const orbisdesk::LaunchEntry& entry, const std::strin
   note("PWSTEAM online steam_dll copied=%d refreshed=%d aside=%d bytes=%zu", wrote, ours && !present.empty(), shipped,
        dll.size());
   if (!wrote && present.empty())
-    StorageMessage("STEAM ONLINE\nSTEAM.DLL COULD NOT BE COPIED BESIDE THE GAME. IT MAY SAY IT CANNOT FIND STEAM.");
+    StorageMessage("Steam 在线\nsteam.dll 无法复制到游戏旁；游戏可能提示找不到 Steam。");
   return wrote || !present.empty();
 }
 
@@ -870,7 +870,7 @@ bool ReuseSteamHostLocked(Shell& shell, const Game& game);
 
 bool StartSteamHost(Shell& shell, const Game& game) {
   if (shell.session.steam_id == 0 || shell.session.account_name.empty() || shell.session.refresh_token.empty()) {
-    StorageMessage("STEAM ONLINE\nSIGN IN TO STEAM AGAIN BEFORE STARTING THIS GAME.");
+    StorageMessage("Steam 在线\n开始此游戏前请先重新登录 Steam。");
     return false;
   }
   // the client installed and whole, checked on the console only: Play never downloads it
@@ -886,7 +886,7 @@ bool StartSteamHost(Shell& shell, const Game& game) {
     // one game at a time on the account's host
     if (steam_host.in_use) {
       note("PWSTEAM valve_host reuse=0 in_use=1 app=%u", game.app);
-      StorageMessage("STEAM ONLINE\nANOTHER GAME IS STILL USING STEAM ONLINE. CLOSE IT FIRST.");
+      StorageMessage("Steam 在线\n另有游戏仍在使用 Steam 在线，请先关闭它。");
       return false;
     }
     if (ReuseSteamHostLocked(shell, game)) return true;
@@ -898,7 +898,7 @@ bool StartSteamHost(Shell& shell, const Game& game) {
   }
   note("PWSTEAM valve_client ready=1 version=%s", client.version.c_str());
   if (!orbisdesk::steamhost::PrepareStateDir(kSteamHostStateDir)) {
-    StorageMessage("STEAM ONLINE\nTHE PRIVATE STEAM SESSION FOLDER COULD NOT BE PREPARED.");
+    StorageMessage("Steam 在线\n无法准备 Steam 私有会话目录。");
     return false;
   }
   // the bar fills with the time the host may take to sign in: WaitForReady's 150 s, longer than the host's own 120 s
@@ -916,26 +916,26 @@ bool StartSteamHost(Shell& shell, const Game& game) {
   splash();
   if (!orbisdesk::steamclient::ClearValveClientSignIn(kValveClientFolder)) {
     note("PWSTEAM valve_client saved_sign_in_remove=0");
-    StorageMessage("STEAM ONLINE\nTHE PREVIOUS STEAM CLIENT SIGN-IN COULD NOT BE CLEARED.");
+    StorageMessage("Steam 在线\n无法清除上一次 Steam 客户端登录。");
     return false;
   }
   const std::string no_sign_in = std::string(kValveClientFolder) + "/steam-host.no-sign-in";
   if (unlink(no_sign_in.c_str()) && errno != ENOENT) {
     note("PWSTEAM valve_client no_sign_in_switch_remove=0 errno=%d", errno);
-    StorageMessage("STEAM ONLINE\nTHE STEAM HOST TEST SWITCH COULD NOT BE CLEARED.");
+    StorageMessage("Steam 在线\n无法清除 Steam 宿主测试开关。");
     return false;
   }
   orbisdesk::steamhost::ClearFiles(kSteamHostStateDir);
   if (!orbisdesk::steamhost::WriteSessionHandoff(kSteamHostStateDir, game.app, shell.session.steam_id,
                                                  shell.session.account_name, shell.session.refresh_token,
                                                  client.client_sha256)) {
-    StorageMessage("STEAM ONLINE\nTHE PRIVATE SESSION HANDOFF COULD NOT BE WRITTEN.");
+    StorageMessage("Steam 在线\n无法写入私有会话交接数据。");
     return false;
   }
   if (!PrepareSteamHostProfile()) {
     orbisdesk::steamhost::ClearFiles(kSteamHostStateDir);
     note("PWSTEAM valve_host profile=separate failed=1");
-    StorageMessage("STEAM ONLINE\nTHE HEADLESS STEAM HOST COULD NOT BE PREPARED.");
+    StorageMessage("Steam 在线\n无法准备无头 Steam 宿主。");
     return false;
   }
   orbisdesk::LaunchEntry host;
@@ -946,7 +946,7 @@ bool StartSteamHost(Shell& shell, const Game& game) {
   if (!LaunchThroughExplorer(host, &token)) {
     orbisdesk::steamhost::ClearFiles(kSteamHostStateDir);
     note("PWSTEAM valve_host request_write=0 errno=%d", errno);
-    StorageMessage("STEAM ONLINE\nTHE HEADLESS STEAM HOST COULD NOT BE STARTED.");
+    StorageMessage("Steam 在线\n无法启动无头 Steam 宿主。");
     return false;
   }
   int exit_state = 0;
@@ -966,19 +966,19 @@ bool StartSteamHost(Shell& shell, const Game& game) {
     case orbisdesk::steamhost::Ready::kFailed:
       note("PWSTEAM valve_host ready=0 result=failed");
       orbisdesk::steamhost::ClearFiles(kSteamHostStateDir);
-      StorageMessage("STEAM ONLINE\n" + failure);
+      StorageMessage("Steam 在线\n" + failure);
       return false;
     case orbisdesk::steamhost::Ready::kExited:
       note("PWSTEAM valve_host exited_before_ready=1 state=%d", exit_state);
       orbisdesk::steamhost::ClearFiles(kSteamHostStateDir);
-      StorageMessage("STEAM ONLINE\nTHE HEADLESS STEAM HOST EXITED BEFORE SIGN-IN.");
+      StorageMessage("Steam 在线\n无头 Steam 宿主在登录前退出。");
       return false;
     case orbisdesk::steamhost::Ready::kTimeout:
       break;
   }
   note("PWSTEAM valve_host ready=0 timeout=1");
   orbisdesk::steamhost::Stop(kSteamHostStateDir, 10'000);
-  StorageMessage("STEAM ONLINE\nSTEAM DID NOT SIGN IN IN TIME. CHECK THE STEAM HOST LOG.");
+  StorageMessage("Steam 在线\nSteam 未能在时限内登录，请查看 Steam 宿主日志。");
   return false;
 }
 
@@ -1402,7 +1402,7 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
   const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, full_emulation);
   plan.chosen = entry.chosen;
   if (!entry.ok) {
-    plan.message = "There is no Windows executable to start (" + entry.skipped + ").";
+    plan.message = "没有可启动的 Windows 可执行文件（"" + entry.skipped + ").";
     return plan;
   }
   if (!ColdClientCompatibilityProfile(entry, full_emulation && cold.compatibility)) {
@@ -1551,7 +1551,7 @@ void CreateAllShortcuts(Shell& shell) {
   }
   note("PWSTEAM shortcuts_all games=%d made=%d launchers=%d none=%d failed=%d prefix=%d", games, made, launchers, none,
        failed, prefix);
-  std::string page = "CREATE SHORTCUTS\n";
+  std::string page = "创建快捷方式\n";
   if (!prefix) page += "OrbisDesk 未安装在本机：未创建任何快捷方式。";
   else if (!games) page += "本机及其已连接磁盘上未安装任何 Steam、Epic 或 GOG 游戏。";
   else {
@@ -1925,7 +1925,7 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
   note("PWSTEAM valve registration app=%u ok=%d depots=%zu reason=%s", game.app, registered, record.depots.size(),
        registered ? "none" : registration_error.c_str());
   if (!ColdClientCompatibilityProfile(*entry, false) || !WriteSteamAppIdFiles(*entry, game.app)) {
-    StorageMessage("PLAY\n" + game.name + "\nTHE STEAM APP ID OR STARTUP PROFILE COULD NOT BE PREPARED.");
+    StorageMessage("PLAY\n" + game.name + "\n无法准备 Steam App ID 或启动配置。");
     return false;
   }
   entry->environment = OnlineEnvironment(game.app, record);
@@ -1952,7 +1952,7 @@ bool ServeOnlineRequest(Shell& shell) {
   note("PWSTEAM online request app=%u opened_client=%d running=%u args=%d", request.app, opened, shell.running_app,
        !args.empty());
   const auto fail = [&](const std::string& why) {
-    if (!why.empty()) StorageMessage("STEAM ONLINE\n" + why);
+    if (!why.empty()) StorageMessage("Steam 在线\n" + why);
     OnlineReply(request.token, "failed");
     return close_after && !DownloadRunning();
   };
@@ -2216,7 +2216,7 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
   }
   if (!full_emulation) {
     if (!ColdClientCompatibilityProfile(entry, false)) {
-      StorageMessage("PLAY\nTHE PREVIOUS STARTUP COMPATIBILITY PROFILE COULD NOT BE REMOVED.");
+      StorageMessage("开始游戏\n无法移除上一次启动兼容配置。");
       return false;
     }
     const auto outcome = LaunchAndWait(shell, game, with_arguments(entry));
@@ -2276,7 +2276,7 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
     return outcome;
   }
   if (state < 0) {
-    StorageMessage("PLAY\n" + game.name + "\nWINDOWS COULD NOT START THE GAME: ERROR " + std::to_string(value) + ".");
+    StorageMessage("PLAY\n" + game.name + "\nWindows 未能启动游戏：错误 " + std::to_string(value) + ".");
     return outcome;
   }
   outcome.started = true;
@@ -2381,7 +2381,7 @@ bool HomeTileRemove(const Game& game, bool ask) {
   Splash("正在移除磁贴");
   const int rc = pw_home_link_remove(game.app, message, sizeof(message));
   note("PWSTEAM home_tile remove app=%u non_steam=%d rc=%d", game.app, game.non_steam, rc);
-  if (ask || rc) StorageMessage(std::string("PS4 HOME\n") + (rc ? WARN_LINE : "") + message);
+  if (ask || rc) StorageMessage(std::string("PS4 主屏幕\n") + (rc ? WARN_LINE : "") + message);
   return !rc;
 }
 
@@ -2457,7 +2457,7 @@ void ToggleEmulator(const Game& game, const std::string& root, const orbisdesk::
   const bool ok = emulator ? orbisdesk::RestoreEmulator(root, note, &failure)
                            : orbisdesk::EnableEmulator(root, game.app, record.steam_api_paths, record.language, note, &failure);
   note("PWSTEAM emu %s ok=%d", emulator ? "restore" : "enable", ok);
-  if (!ok) StorageMessage("STEAM API EMULATOR\n" + game.name + "\n" + failure);
+  if (!ok) StorageMessage("Steam API 模拟器\n" + game.name + "\n" + failure);
 }
 
 // What each mode does, under the menu.
@@ -2792,8 +2792,8 @@ void RunQueuedInstall(Shell& shell, const Game& game) {
   if (!started) {
     finished_downloads.insert(finished_downloads.begin(),
                               {app, game.name, !has_options
-                                                   ? "NOT QUEUED WITH INSTALL CHOICES - ADD IT AGAIN"
-                                                   : "SKIPPED - THE INSTALL PLAN OR SAVED DESTINATION IS NO LONGER VALID",
+                                                   ? "未带安装选择加入队列，请重新添加"
+                                                   : "已跳过：安装计划或已保存的目标位置已失效",
                                false});
     note("PWSTEAM install_queue not_started app=%u skipped=%d", app, skipped);
   }
@@ -3079,7 +3079,7 @@ enum ShellExit { kStay, kLeave, kSignOut };
 // Restarts the title into `mode` ("desktop" or "bigpicture"); returns only when that failed.
 void RestartInto(Shell& shell, const char* mode) {
   if (!pw_hw_restart_mode) {
-    StorageMessage("RESTART\nTHIS ORBISDESK CANNOT SWITCH MODES. UPDATE IT.");
+    StorageMessage("重启\n此 OrbisDesk 无法切换模式，请更新。");
     return;
   }
   if (DownloadRunning()) PauseDownload(shell.installs);
@@ -3089,7 +3089,7 @@ void RestartInto(Shell& shell, const char* mode) {
   note("PWSTEAM bigpicture restart to=%s", mode);
   const char* reply = pw_hw_restart_mode(mode);
   note("PWSTEAM bigpicture restart failed reply=%s", reply ? reply : "(none)");
-  StorageMessage(std::string("RESTART\nORBISDESK COULD NOT RESTART.\n") + (reply ? reply : ""));
+  StorageMessage(std::string("重启\nOrbisDesk 无法重启。\n") + (reply ? reply : ""));
 }
 
 // A game still in front: close it with the switch, go back to it, or stay. 0 cancel, 1 go on, 2 back to the game.
@@ -3218,10 +3218,10 @@ void DrawTab(Shell& shell) {
       view.frame = FrameFor(shell, bp::kLibrary);
       std::size_t non_steam = 0, epic = 0;
       for (const auto& game : shell.library.games) non_steam += game.non_steam, epic += game.epic || game.gog;
-      view.subtitle = std::to_string(shell.library.games.size() - non_steam - epic) + " STEAM GAMES WITH WINDOWS CONTENT \xc2\xb7 " +
+      view.subtitle = std::to_string(shell.library.games.size() - non_steam - epic) + " 含 Windows 内容的 Steam 游戏 \xc2\xb7 " +
                       std::to_string(shell.library.owned) + " OWNED" + EpicSubtitle() + GogSubtitle() +
                       (non_steam ? " \xc2\xb7 " + std::to_string(non_steam) + " LOCAL" : "");
-      if (shell.library_refresh_asked) view.subtitle += " \xc2\xb7 ASKING STEAM AGAIN...";
+      if (shell.library_refresh_asked) view.subtitle += " \xc2\xb7 正在重新向 Steam 查询...";
       else if (!shell.library_refresh_note.empty()) view.subtitle += " \xc2\xb7 " + shell.library_refresh_note;
       view.add_tile = AddTileShown(shell, views);
       for (std::size_t i = 0; i < views.names.size(); ++i)
@@ -3663,7 +3663,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       else if (button == STEAM_UI_DOWN && row + 1 < n) ++row;
       else if (button == STEAM_UI_CIRCLE) return Back(shell);
       else if (kind == 0 && (button & (STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_CROSS))) {
-        if (!SaveStartupMode(!StartupBigPicture())) StorageMessage("SETTINGS\nTHE STARTUP MODE COULD NOT BE SAVED.");
+        if (!SaveStartupMode(!StartupBigPicture())) StorageMessage("设置\n启动模式保存失败。");
       } else if (kind == 1 && (button & (STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_CROSS))) {
         std::vector<std::string> ids = {""};
         for (const auto& drive : shell.drives) ids.push_back(drive.id.empty() ? "?" + drive.library : drive.id);
@@ -3745,7 +3745,7 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       } else if (kind == 13 && button == STEAM_UI_CROSS) {
         GogAccountScreen(shell);
       } else if (kind == 4 && button == STEAM_UI_CROSS) {
-        if (DownloadRunning()) StorageMessage("SIGN OUT\nPAUSE THE DOWNLOAD FIRST.");
+        if (DownloadRunning()) StorageMessage("退出登录\n请先暂停下载。");
         else if (ConfirmSignOut()) return kSignOut;
       }
       (void)directions;
@@ -3789,9 +3789,9 @@ void TakeLibraryRefresh(Shell& shell) {
   }
   if (shell.library_refresh_asked) {
     shell.library_refresh_asked = false;
-    shell.library_refresh_note = !complete ? "STEAM DID NOT ANSWER: THE LIST STAYS"
+    shell.library_refresh_note = !complete ? "Steam 未响应：列表保持不变"
                                  : added   ? "UPDATED: " + std::to_string(added) + " NEW"
-                                           : "UPDATED: NOTHING NEW";
+                                           : "已更新：没有新内容";
     note("PWSTEAM library refresh asked complete=%d games=%zu new=%zu", complete, shell.library.games.size(), added);
   }
   library_refresh.reset();
@@ -3807,7 +3807,7 @@ void AskLibraryRefresh(Shell& shell) {
   StartLibraryRefresh(shell.context, shell.session);
   note("PWSTEAM library refresh asked threaded=%d", library_refresh->threaded);
   if (!library_refresh->threaded) {  // no thread: in front of the user
-    steam_ui_show("LIBRARY\nASKING STEAM FOR YOUR GAMES AGAIN...\n", nullptr);
+    steam_ui_show("库\n正在重新向 Steam 获取你的游戏...\n", nullptr);
     JoinLibraryRefresh(false);
   }
 }
