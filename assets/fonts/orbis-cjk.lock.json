@@ -1,9 +1,9 @@
 {
-  "sha256": "9f956bac1505248e57d1256c493187645477b4520410180937679d5a4d6a1f14",
-  "bytes": 151844,
-  "shards": 17,
+  "sha256": "2489ddb29b9f501ac57b362195e93c241e813cbbebe188640ecf09d85165e1cc",
+  "bytes": 165372,
+  "shards": 19,
   "shard_chars": 12000,
-  "b64_chars": 202460,
+  "b64_chars": 220496,
   "font_name": "orbis-cjk.ttf",
   "source": "Noto Sans SC (gstatic v41) subset to first-batch UI strings, SIL OFL 1.1"
 }
