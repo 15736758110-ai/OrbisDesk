@@ -24,8 +24,8 @@ const char* GameDetailsName(GameDetails::Status status) {
 }
 
 namespace {
-constexpr char kNoWindows[] = "Epic has no Windows version of this game to install.";
-constexpr char kPartnerLauncher[] = "This game uses a separate launcher and can't be installed here.";
+constexpr char kNoWindows[] = "Epic 没有此游戏可安装的 Windows 版本。";
+constexpr char kPartnerLauncher[] = "此游戏使用独立启动器，无法在此安装。";
 
 // The owned DLC an install of `game` takes, as the installer chooses them (epic/installer.cpp): the Windows assets its
 // catalog lists, and the owned items in its namespace whose own catalog item names it as their main game; each one's

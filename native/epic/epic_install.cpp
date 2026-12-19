@@ -270,19 +270,19 @@ const char* InstallErrorName(Error error) {
 std::string InstallErrorText(Error error) {
   switch (error) {
     case Error::kNone: return "";
-    case Error::kCanceled: return "The install was stopped. What was downloaded is kept for the next try.";
-    case Error::kSignedOut: return "You're signed out of Epic Games. Sign in under Settings, then install again.";
-    case Error::kNetwork: return "Epic can't be reached. What was downloaded is kept: install again to go on.";
-    case Error::kCorrupt: return "A game file was still damaged after it was downloaded again. Install again to download it once more.";
-    case Error::kNoSpace: return "There isn't enough free space on this drive. Choose another drive or free some space.";
-    case Error::kStorage: return "The game's files couldn't be written to this drive.";
-    case Error::kProtocol: return "Epic answered in a way OrbisDesk doesn't understand yet.";
-    case Error::kNoBuild: return "Epic has no Windows version of this game to download.";
-    case Error::kNotOwned: return "This Epic account doesn't own this game.";
+    case Error::kCanceled: return "安装已停止。已下载内容保留，下次安装将续传。";
+    case Error::kSignedOut: return "已退出 Epic Games 登录。请在设置中登录后重新安装。";
+    case Error::kNetwork: return "Epic 无法连接。已下载内容保留：重新安装即可继续。";
+    case Error::kCorrupt: return "游戏文件重复下载后仍已损坏。请重新安装再次下载。";
+    case Error::kNoSpace: return "此磁盘可用空间不足。请选择其他磁盘或释放空间。";
+    case Error::kStorage: return "游戏文件无法写入此磁盘。";
+    case Error::kProtocol: return "Epic 返回了 OrbisDesk 暂无法理解的响应。";
+    case Error::kNoBuild: return "Epic 没有此游戏可下载的 Windows 版本。";
+    case Error::kNotOwned: return "此 Epic 账号未拥有此游戏。";
     case Error::kPartnerLauncher:
-      return "This game is installed through another publisher's launcher (EA, Ubisoft), which OrbisDesk can't run.";
-    case Error::kChunkUnavailable: return "Part of the game is missing from Epic's servers. Try again later.";
-    case Error::kDlcUnavailable: return "A DLC of this game has no download for this account.";
+      return "此游戏通过其他发行商启动器（EA、Ubisoft）安装，OrbisDesk 无法运行。";
+    case Error::kChunkUnavailable: return "游戏部分内容在 Epic 服务器上缺失。请稍后重试。";
+    case Error::kDlcUnavailable: return "此游戏的某个 DLC 对该账号无可下载内容。";
   }
   return "";
 }

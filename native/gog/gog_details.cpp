@@ -98,11 +98,11 @@ GameDetails FetchGameDetails(Account& account, std::uint64_t product_id, const s
     case E::kNetwork: details.status = GameDetails::Status::kNetwork; break;
     case E::kNoBuild:
       details.status = GameDetails::Status::kNotInstallable;
-      details.why = "GOG has no Windows version of this game to download.";
+      details.why = "GOG 没有此游戏可下载的 Windows 版本。";
       break;
     case E::kNotOwned:
       details.status = GameDetails::Status::kNotInstallable;
-      details.why = "This GOG account doesn't own this game.";
+      details.why = "此 GOG 账号未拥有此游戏。";
       break;
     default: details.status = GameDetails::Status::kFailed; break;
   }

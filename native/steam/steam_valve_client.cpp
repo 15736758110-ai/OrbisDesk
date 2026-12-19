@@ -73,7 +73,7 @@ ValveClientResult InstalledValveClient(const std::string& client_folder, const s
   ValveClientResult current;
   const auto host_hash = playden::runtime::HashArtifactFile(host_exe);
   if (!host_hash) {
-    current.error = "OrbisDesk's Steam host is missing or unreadable";
+    current.error = "OrbisDesk 的 Steam 宿主缺失或无法读取";
     return current;
   }
   if (!playden::runtime::SteamClientInstalled(client_folder, *host_hash)) TakeNewHost(client_folder, host_exe, *host_hash);
@@ -86,7 +86,7 @@ ValveClientResult InstalledValveClient(const std::string& client_folder, const s
       return current;
     }
   }
-  current.error = "Valve's Steam client is not downloaded yet";
+  current.error = "Valve Steam 客户端尚未下载";
   return current;
 }
 
@@ -96,7 +96,7 @@ ValveClientResult EnsureValveClient(playden::steam::HttpClient& http, const std:
   ValveClientResult result;
   const auto host_hash = playden::runtime::HashArtifactFile(host_exe);
   if (!host_hash) {
-    result.error = "OrbisDesk's Steam host is missing or unreadable";
+    result.error = "OrbisDesk 的 Steam 宿主缺失或无法读取";
     return result;
   }
   if (progress.phase) progress.phase->store(0);
@@ -110,14 +110,14 @@ ValveClientResult EnsureValveClient(playden::steam::HttpClient& http, const std:
   const auto manifest_response = http.Perform(manifest_request, cancel);
   if (!manifest_response.ok() || manifest_response.status_code != 200) {
     if (current.ok) return current;
-    result.error = "Valve's Steam client manifest could not be downloaded";
+    result.error = "无法下载 Valve Steam 客户端清单";
     return result;
   }
   const std::string manifest_text(manifest_response.body.begin(), manifest_response.body.end());
   const auto manifest = playden::runtime::ParseSteamClientManifest(manifest_text);
   if (!manifest) {
     if (current.ok) return current;
-    result.error = "Valve's Steam client manifest could not be read";
+    result.error = "无法读取 Valve Steam 客户端清单";
     return result;
   }
   if (current.ok && current.version == manifest->version) return current;
@@ -127,11 +127,11 @@ ValveClientResult EnsureValveClient(playden::steam::HttpClient& http, const std:
   playden::runtime::RangeFetch fetch = [&](const std::string& url, std::uint64_t offset, std::uint64_t length,
                                            std::string* error) -> std::optional<std::string> {
     if (cancel.load(std::memory_order_relaxed)) {
-      *error = "download canceled";
+      *error = "下载已取消";
       return std::nullopt;
     }
     if (!length || length > 8 * 1024 * 1024) {
-      *error = "invalid Valve client download range";
+      *error = "Valve 客户端下载范围无效";
       return std::nullopt;
     }
     playden::steam::HttpRequest request;
@@ -143,7 +143,7 @@ ValveClientResult EnsureValveClient(playden::steam::HttpClient& http, const std:
                                               std::to_string(offset + length - 1));
     const auto response = http.Perform(request, cancel);
     if (!response.ok() || response.status_code != 206 || response.body.size() != length) {
-      *error = response.ok() ? "Valve's client CDN returned an incomplete range" : playden::steam::HttpFailureName(response);
+      *error = response.ok() ? "Valve 客户端 CDN 返回的分片不完整" : playden::steam::HttpFailureName(response);
       return std::nullopt;
     }
     // ranges come in order from where the kept part ends: what is in place is the end of this one
@@ -157,7 +157,7 @@ ValveClientResult EnsureValveClient(playden::steam::HttpClient& http, const std:
   const auto installed = playden::runtime::InstallSteamClient(client_folder, host_exe, fetch, *manifest,
                                                                /*replace=*/false, *host_hash);
   if (installed.result != "installed" && installed.result != "already") {
-    result.error = installed.detail.empty() ? "Valve's Steam client could not be installed" : installed.detail;
+    result.error = installed.detail.empty() ? "Valve Steam 客户端无法安装" : installed.detail;
     return result;
   }
   result.ok = true;
@@ -170,7 +170,7 @@ ValveClientResult EnsureValveClient(playden::steam::HttpClient& http, const std:
   }
   if (result.client_sha256.empty()) {
     result.ok = false;
-    result.error = "Valve's Steam client has no readable 64-bit client DLL";
+    result.error = "Valve Steam 客户端缺少可读的 64 位客户端 DLL";
   }
   return result;
 }

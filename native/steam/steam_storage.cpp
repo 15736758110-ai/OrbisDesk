@@ -313,15 +313,15 @@ bool GameStorageAvailable(const GameStorage& s){
   return Mounted(s.mount,&dev)&&dev==s.device&&Read(s.library+"/.orbisdesk-library-id",&id)&&id==s.id&&!id.empty();
 }
 bool PrepareGameStorage(GameStorage* s,std::string* error){
-  if(s->external){std::uint64_t dev;if(!Mounted(s->mount,&dev)||dev!=s->device){*error="USB DRIVE DISCONNECTED OR CHANGED.";return false;}}
-  if(!Parents(s->library+"/")||!Directory(s->library)){*error="COULD NOT CREATE THE GAME LIBRARY.";return false;}
+  if(s->external){std::uint64_t dev;if(!Mounted(s->mount,&dev)||dev!=s->device){*error="USB 驱动器已断开或发生变化。";return false;}}
+  if(!Parents(s->library+"/")||!Directory(s->library)){*error="无法创建游戏库。";return false;}
   if(s->external){
     auto path=s->library+"/.orbisdesk-library-id";std::string id;
     if(!Read(path,&id)){auto token=Nonce();int fd=open(path.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0644);
-      if(fd>=0){bool ok=All(fd,token.data(),token.size())&&!fsync(fd);close(fd);if(!ok){*error="COULD NOT WRITE THE USB LIBRARY ID.";return false;}}
-      if(!Read(path,&id)){*error="USB LIBRARY IS NOT WRITABLE.";return false;}}
-    if(id.empty()||id.size()>128||id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")!=std::string::npos){*error="INVALID USB LIBRARY ID.";return false;}
-    if(!s->id.empty()&&s->id!=id){*error="USB DRIVE CHANGED. REFRESH THE DRIVE LIST.";return false;}s->id=id;
+      if(fd>=0){bool ok=All(fd,token.data(),token.size())&&!fsync(fd);close(fd);if(!ok){*error="无法写入 USB 库标识。";return false;}}
+      if(!Read(path,&id)){*error="USB 库不可写。";return false;}}
+    if(id.empty()||id.size()>128||id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")!=std::string::npos){*error="USB 库标识无效。";return false;}
+    if(!s->id.empty()&&s->id!=id){*error="USB 驱动器已变化。请刷新磁盘列表。";return false;}s->id=id;
   }
   return true;
 }
@@ -335,32 +335,32 @@ bool RegisterValveSteamGame(const std::string& root,const std::string& client_ro
   auto fail=[&](const char* reason){if(note&&pw_trace_on())note("PWSTEAM registration failed reason=%s",reason);if(error)*error=reason;return false;};
   trace("record");
   InstalledRecord record;
-  if(!ReadInstallRecord(root,&record)||!record.app||record.install_dir.empty())return fail("INSTALL RECORD IS MISSING ITS STEAM APP OR INSTALL DIRECTORY");
+  if(!ReadInstallRecord(root,&record)||!record.app||record.install_dir.empty())return fail("安装记录缺少 Steam 应用或安装目录");
   if(note&&pw_trace_on())note("PWSTEAM registration record app=%u depots=%zu",record.app,record.depots.size());
   GameStorage storage;
   trace("storage");
   if(!Allowed(root,record.app)||!StorageForGame(root,&storage)||!Directory(root)||!PathExists(root+"/"+record_name))
-    return fail("INSTALLED GAME ROOT OR STORAGE DRIVE IS NOT AVAILABLE");
+    return fail("已安装游戏根目录或存储磁盘不可用");
   if(note&&pw_trace_on())note("PWSTEAM registration storage external=%d",storage.external);
-  if(!SafeInstallDir(record.install_dir))return fail("STEAM INSTALL DIRECTORY IS NOT A SAFE SINGLE FOLDER NAME");
+  if(!SafeInstallDir(record.install_dir))return fail("Steam 安装目录不是安全的单层文件夹名");
   const std::string common=storage.library+"/steamapps/common";
   trace("common");
   trace("common-parents-begin");
   const bool parents_ok=Parents(common+"/"+record.install_dir);
   if(note&&pw_trace_on())note("PWSTEAM registration common parents=%d errno=%d",parents_ok,errno);
-  if(!parents_ok)return fail("COULD NOT PREPARE VALVE STEAM COMMON FOLDER");
+  if(!parents_ok)return fail("无法准备 Valve Steam common 文件夹");
   trace("common-client-root");
   const bool client_root_ok=Directory(client_root);
   if(note&&pw_trace_on())note("PWSTEAM registration common client_root=%d errno=%d",client_root_ok,errno);
-  if(!client_root_ok)return fail("VALVE STEAM CLIENT FOLDER IS NOT AVAILABLE");
+  if(!client_root_ok)return fail("Valve Steam 客户端文件夹不可用");
   trace("common-client-steamapps");
   const bool client_steamapps_ok=Directory(client_root+"/steamapps");
   if(note&&pw_trace_on())note("PWSTEAM registration common client_steamapps=%d errno=%d",client_steamapps_ok,errno);
-  if(!client_steamapps_ok)return fail("VALVE STEAM CLIENT STEAMAPPS FOLDER IS NOT AVAILABLE");
+  if(!client_steamapps_ok)return fail("Valve Steam 客户端 steamapps 文件夹不可用");
   trace("common-library");
   const bool common_ok=Directory(common);
   if(note&&pw_trace_on())note("PWSTEAM registration common library=%d errno=%d",common_ok,errno);
-  if(!common_ok)return fail("VALVE STEAM COMMON FOLDER IS NOT AVAILABLE");
+  if(!common_ok)return fail("Valve Steam common 文件夹不可用");
   trace("common-ready");
   const std::string alias=common+"/"+record.install_dir;
   std::string target;
@@ -372,16 +372,16 @@ bool RegisterValveSteamGame(const std::string& root,const std::string& client_ro
       GameStorage prior;InstalledRecord old;
       if(!Allowed(target,record.app)||!StorageForGame(target,&prior)||
          (PathExists(target)&&(!ReadInstallRecord(target,&old)||old.app!=record.app)))
-        return fail("STEAM COMMON FOLDER ALREADY POINTS TO A DIFFERENT INSTALL");
+        return fail("Steam common 文件夹已指向另一个安装");
       replace_link=true;
     }
   }else{
     const int alias_errno=errno;
     if(note&&pw_trace_on())note("PWSTEAM registration alias=not-link errno=%d",alias_errno);
 #ifdef STEAM_HOST
-    if(alias_errno!=ENOENT)return fail("STEAM COMMON FOLDER EXISTS AND IS NOT AN ORBISDESK LINK");
+    if(alias_errno!=ENOENT)return fail("Steam common 文件夹存在，但不是 OrbisDesk 链接");
 #else
-    if(alias_errno!=ENOENT&&!EmptyDirectory(alias))return fail("STEAM COMMON FOLDER EXISTS AND IS NOT EMPTY");
+    if(alias_errno!=ENOENT&&!EmptyDirectory(alias))return fail("Steam common 文件夹存在且非空");
     alias_exists=alias_errno!=ENOENT;
 #endif
   }
@@ -390,29 +390,29 @@ bool RegisterValveSteamGame(const std::string& root,const std::string& client_ro
   if(Read(manifest,&prior_manifest)){
     if(note&&pw_trace_on())note("PWSTEAM registration manifest=existing bytes=%zu",prior_manifest.size());
     if(prior_manifest.find(VdfLine(1,"appid",std::to_string(record.app)))==std::string::npos){
-      return fail("STEAM APP INSTALL METADATA BELONGS TO A DIFFERENT APP");
+      return fail("Steam 应用安装元数据属于另一个应用");
     }
     const auto install_marker=VdfLine(1,"installdir",record.install_dir);
     if(prior_manifest.find(install_marker)==std::string::npos){
-      return fail("STEAM APP INSTALL METADATA POINTS TO A DIFFERENT INSTALL DIRECTORY");
+      return fail("Steam 应用安装元数据指向另一个安装目录");
     }
   }else if(errno!=ENOENT){
     if(note&&pw_trace_on())note("PWSTEAM registration manifest=read-error errno=%d",errno);
-    return fail("STEAM APP INSTALL METADATA IS NOT A REGULAR FILE");
+    return fail("Steam 应用安装元数据不是普通文件");
   }
   trace("manifest-missing");
   const std::string library_windows=StorageWindowsPath(storage.library,"");
   trace("library-list");
   if(library_windows.empty()||!EnsureValveLibraryListed(client_root,client_windows_root,library_windows,record,note)){
-    return fail("COULD NOT ADD THE GAME STORAGE TO VALVE STEAM'S LIBRARY LIST");
+    return fail("无法将游戏存储添加到 Valve Steam 的库列表");
   }
   trace("library-listed");
   if(!alias_exists||replace_link){
 #ifdef STEAM_HOST
-    if(replace_link&&unlink(alias.c_str()))return fail("COULD NOT UPDATE THE STEAM COMMON FOLDER LINK");
+    if(replace_link&&unlink(alias.c_str()))return fail("无法更新 Steam common 文件夹链接");
     if(symlink(root.c_str(),alias.c_str())){
       if(replace_link)symlink(target.c_str(),alias.c_str());
-      return fail("COULD NOT LINK THE STEAM COMMON FOLDER TO THE EXISTING GAME");
+      return fail("无法将 Steam common 文件夹链接到已有游戏");
     }
 #else
     trace("alias-skipped-ps4");
@@ -422,7 +422,7 @@ bool RegisterValveSteamGame(const std::string& root,const std::string& client_ro
   if(!Write(manifest,SteamAppManifest(record))){
     if(!alias_exists)unlink(alias.c_str());
     if(replace_link){unlink(alias.c_str());symlink(target.c_str(),alias.c_str());}
-    return fail("COULD NOT WRITE STEAM APP INSTALL METADATA");
+    return fail("无法写入 Steam 应用安装元数据");
   }
   trace("manifest-written");
   if(error)error->clear();
@@ -497,24 +497,24 @@ bool PendingMoveRoute(std::uint32_t app,std::string* source,GameStorage* target)
 bool FinishGameMove(std::uint32_t app,MoveProgress* progress,std::string* error,NoteFn note){
   std::string text;auto fail=[&](const char* msg){*error=msg;return false;};
   if(!Read(Journal(app),&text))return !PathExists(Journal(app));auto f=Fields(text);
-  if(f.size()!=5||!Allowed(f[0],app)||!Allowed(f[1],app)||f[0]==f[1])return fail("MOVE JOURNAL IS INVALID; NOTHING WAS DELETED.");
+  if(f.size()!=5||!Allowed(f[0],app)||!Allowed(f[1],app)||f[0]==f[1])return fail("移动记录无效；未删除任何内容。");
   // Only committed moves may remove their old source. A pre-commit move keeps both paths for recovery.
   GameStorage source,target;
-  if(!StorageForGame(f[0],&source)||!StorageForGame(f[1],&target)||!GameStorageAvailable(target)||!RecordMatches(f[1],app))return fail("RECONNECT BOTH DRIVES TO FINISH THE MOVE.");
-  std::vector<std::string> l;if(!Location(app,&l)||l[0]!=f[1]||l[1]!=target.id)return fail("DESTINATION LOCATION DOES NOT MATCH; SOURCE WAS KEPT.");
+  if(!StorageForGame(f[0],&source)||!StorageForGame(f[1],&target)||!GameStorageAvailable(target)||!RecordMatches(f[1],app))return fail("请重新连接两个磁盘以完成移动。");
+  std::vector<std::string> l;if(!Location(app,&l)||l[0]!=f[1]||l[1]!=target.id)return fail("目标位置不匹配；已保留源文件。");
   if(f[4]!="committed"){
-    if(!Owned(f[0],f[2])||!Owned(f[1],f[2]))return fail("AN INTERRUPTED MOVE NEEDS TO BE RESUMED TO THE SAME DRIVE.");
-    if(!Write(Journal(app),f[0]+"\n"+f[1]+"\n"+f[2]+"\n"+f[3]+"\ncommitted\n"))return fail("COULD NOT RECOVER THE MOVE JOURNAL.");
+    if(!Owned(f[0],f[2])||!Owned(f[1],f[2]))return fail("中断的移动需在同一磁盘上续传。");
+    if(!Write(Journal(app),f[0]+"\n"+f[1]+"\n"+f[2]+"\n"+f[3]+"\ncommitted\n"))return fail("无法恢复移动记录。");
   }
   if(progress)progress->phase=4;
   if(PathExists(f[0])){
     // A crash between removing the token and rmdir leaves an empty reservation.
     // Without the token, only rmdir is allowed: never recurse into unowned data.
     const bool removed=Owned(f[0],f[2])?RemoveOwned(f[0],f[2]):!pw_steam_rmdir(f[0].c_str());
-    if(!removed)return fail("GAME MOVED, BUT THE OLD COPY COULD NOT BE REMOVED. RETRY CLEANUP.");
+    if(!removed)return fail("游戏已移动，但旧副本无法删除。请重试清理。");
   }
   unlink((f[1]+"/"+token_name).c_str());
-  if(unlink(Journal(app).c_str()))return fail("COULD NOT CLEAR THE MOVE JOURNAL.");
+  if(unlink(Journal(app).c_str()))return fail("无法清除移动记录。");
   if (pw_trace_on()) note("PWSTEAM storage cleanup ok=1");return true;
 }
 
@@ -523,78 +523,78 @@ MoveResult MoveInstalledGame(std::uint32_t app,const std::string& source,GameSto
                             const std::function<bool(const std::string&)>& shortcuts,NoteFn note){
   MoveResult result;auto fail=[&](const std::string& msg){result.failure=msg;result.canceled=cancel.load();return result;};
   if (pw_trace_on()) note("PWSTEAM storage move phase=worker_enter");
-  GameStorage from;if(!Allowed(source,app)||!Directory(source)||!StorageForGame(source,&from)||!RecordMatches(source,app))return fail("SOURCE GAME OR DRIVE IS UNAVAILABLE.");
-  std::vector<std::string> location;if(Location(app,&location)&&location[0]==source&&location[1]!=from.id)return fail("SOURCE USB DRIVE CHANGED.");
+  GameStorage from;if(!Allowed(source,app)||!Directory(source)||!StorageForGame(source,&from)||!RecordMatches(source,app))return fail("源游戏或磁盘不可用。");
+  std::vector<std::string> location;if(Location(app,&location)&&location[0]==source&&location[1]!=from.id)return fail("源 USB 驱动器已变化。");
   if(!PrepareGameStorage(&target,&result.failure))return result;
   const auto dest=StorageGameRoot(target,app);result.destination=dest;
-  if(dest==source||!Allowed(dest,app))return fail("CHOOSE A DIFFERENT DRIVE.");
+  if(dest==source||!Allowed(dest,app))return fail("请选择其他磁盘。");
   std::string token=Nonce(),journal;auto stage=target.library+"/.orbisdesk-move-"+std::to_string(app);
   if(Read(Journal(app),&journal)){
-    auto f=Fields(journal);if(f.size()!=5||f[0]!=source||f[1]!=dest||f[3]!=target.id)return fail("FINISH THE PREVIOUS MOVE FIRST.");
+    auto f=Fields(journal);if(f.size()!=5||f[0]!=source||f[1]!=dest||f[3]!=target.id)return fail("请先完成上一次移动。");
     token=f[2];if(f[4]=="committed"){result.ok=true;result.cleanup_pending=!FinishGameMove(app,p,&result.failure,note);return result;}
   }else{
-    if(PathExists(dest)||PathExists(stage)||PathExists(source+"/"+token_name))return fail("DESTINATION OR MOVE MARKER ALREADY EXISTS. NOTHING WAS OVERWRITTEN.");
-    if(!Write(Journal(app),source+"\n"+dest+"\n"+token+"\n"+target.id+"\ncopying\n"))return fail("COULD NOT SAVE THE MOVE JOURNAL.");
+    if(PathExists(dest)||PathExists(stage)||PathExists(source+"/"+token_name))return fail("目标或移动标记已存在；未覆盖任何内容。");
+    if(!Write(Journal(app),source+"\n"+dest+"\n"+token+"\n"+target.id+"\ncopying\n"))return fail("无法保存移动记录。");
   }
-  if(!PathExists(dest)&&PathExists(stage)&&!RemoveOwned(stage,token))return fail("COULD NOT RESET THE PREVIOUS PARTIAL COPY.");
+  if(!PathExists(dest)&&PathExists(stage)&&!RemoveOwned(stage,token))return fail("无法重置上次的未完成副本。");
   std::vector<Entry> files;std::vector<std::string> dirs;std::uint64_t total=0;
-  if(!List(source,"",&files,&dirs,cancel,&total))return fail(cancel.load()?"MOVE CANCELED; SOURCE KEPT.":"COULD NOT SCAN THE GAME. LINKS AND SPECIAL FILES ARE NOT MOVED.");
+  if(!List(source,"",&files,&dirs,cancel,&total))return fail(cancel.load()?"移动已取消；已保留源文件。":"无法扫描游戏。链接与特殊文件未移动。");
   p->total=total;p->files=files.size();target.free=MeasureFreeSpace(target.mount);
   if (pw_trace_on()) note("PWSTEAM storage move phase=scanned files=%llu bytes=%llu",static_cast<unsigned long long>(files.size()),static_cast<unsigned long long>(total));
   STORAGE_HOOK("scanned",source);
-  if(target.free.ok&&!PathExists(dest)&&(total>target.free.bytes||target.free.bytes-total<(512ull<<20)))return fail("NOT ENOUGH FREE SPACE ON THE DESTINATION.");
-  if(!target.free.ok&&!unmeasured_ok)return fail("COULD NOT MEASURE THE DESTINATION FREE SPACE.");
+  if(target.free.ok&&!PathExists(dest)&&(total>target.free.bytes||target.free.bytes-total<(512ull<<20)))return fail("目标磁盘可用空间不足。");
+  if(!target.free.ok&&!unmeasured_ok)return fail("无法测量目标磁盘可用空间。");
   const bool existing=PathExists(dest);
-  if(existing&&!Owned(dest,token))return fail("DESTINATION IS NOT THIS MOVE'S COPY.");
+  if(existing&&!Owned(dest,token))return fail("目标不是本次移动的副本。");
   if(!existing){
-    if(PathExists(stage)&&!RemoveOwned(stage,token))return fail("COULD NOT RESET THE PREVIOUS PARTIAL COPY.");
-    if(mkdir(stage.c_str(),0777))return fail("COULD NOT CREATE THE MOVE FOLDER.");
-    if(!Write(stage+"/"+token_name,token)){pw_steam_rmdir(stage.c_str());return fail("COULD NOT CREATE THE MOVE FOLDER.");}
-    for(const auto& rel:dirs)if(!GameStorageAvailable(target)||mkdir((stage+"/"+rel).c_str(),0777))return fail("DESTINATION DRIVE DISCONNECTED OR FOLDER CREATION FAILED.");
+    if(PathExists(stage)&&!RemoveOwned(stage,token))return fail("无法重置上次的未完成副本。");
+    if(mkdir(stage.c_str(),0777))return fail("无法创建移动文件夹。");
+    if(!Write(stage+"/"+token_name,token)){pw_steam_rmdir(stage.c_str());return fail("无法创建移动文件夹。");}
+    for(const auto& rel:dirs)if(!GameStorageAvailable(target)||mkdir((stage+"/"+rel).c_str(),0777))return fail("目标磁盘已断开或文件夹创建失败。");
     // Native worker stacks are smaller than host defaults. Keep bulk I/O on the heap.
     p->phase=1;std::vector<char> buffer(262144);
     if (pw_trace_on()) note("PWSTEAM storage move phase=copy");
     for(const auto& e:files){
-      if(cancel.load()||!GameStorageAvailable(from)||!GameStorageAvailable(target))return fail("MOVE STOPPED; SOURCE KEPT. RECONNECT THE DRIVES AND RESUME.");
+      if(cancel.load()||!GameStorageAvailable(from)||!GameStorageAvailable(target))return fail("移动已停止；已保留源文件。请重新连接磁盘后续传。");
       int in=open((source+"/"+e.path).c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK);Info before;
-      if(in<0||!InfoFd(in,&before)||!Same(before,e.info)){if(in>=0)close(in);return fail("SOURCE CHANGED DURING THE MOVE.");}
+      if(in<0||!InfoFd(in,&before)||!Same(before,e.info)){if(in>=0)close(in);return fail("移动过程中源文件发生变化。");}
       int out=open((stage+"/"+e.path).c_str(),O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0644);bool ok=out>=0;std::uint64_t copied=0;
       while(ok&&copied<e.info.size){if(cancel.load()||!GameStorageAvailable(from)||!GameStorageAvailable(target)){ok=false;break;}
         auto want=static_cast<std::size_t>(std::min<std::uint64_t>(buffer.size(),e.info.size-copied));ssize_t n=read(in,buffer.data(),want);
         if(n<0&&errno==EINTR)continue;if(n<=0||!All(out,buffer.data(),static_cast<std::size_t>(n))){ok=false;break;}copied+=n;p->copied.fetch_add(n);STORAGE_HOOK("copied_chunk",stage+"/"+e.path);}
       if(out>=0){if(fsync(out))ok=false;if(close(out))ok=false;}
-      Info after;if(!InfoFd(in,&after)||!Same(before,after))ok=false;close(in);if(!ok)return fail("COPY STOPPED OR SOURCE CHANGED; ORIGINAL FILES KEPT.");
+      Info after;if(!InfoFd(in,&after)||!Same(before,after))ok=false;close(in);if(!ok)return fail("复制已停止或源文件发生变化；已保留原始文件。");
     }
   }else p->copied=total;
   p->phase=2;std::vector<char> a(262144),b(262144);const auto copied_root=existing?dest:stage;
   if (pw_trace_on()) note("PWSTEAM storage move phase=verify");
   STORAGE_HOOK("verify",copied_root);
   for(const auto& e:files){
-    if(cancel.load()||!GameStorageAvailable(from)||!GameStorageAvailable(target))return fail("VERIFY STOPPED; SOURCE KEPT.");
+    if(cancel.load()||!GameStorageAvailable(from)||!GameStorageAvailable(target))return fail("校验已停止；已保留源文件。");
     int in=open((source+"/"+e.path).c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK),out=open((copied_root+"/"+e.path).c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
     Info si,di;bool ok=in>=0&&out>=0&&InfoFd(in,&si)&&Same(si,e.info)&&InfoFd(out,&di)&&di.size==e.info.size&&S_ISREG(di.mode);
     std::uint64_t done=0;
     while(ok&&done<e.info.size){auto n=static_cast<std::size_t>(std::min<std::uint64_t>(a.size(),e.info.size-done));
       if(cancel.load()||!GameStorageAvailable(from)||!GameStorageAvailable(target)){ok=false;break;}
       if(!At(in,a.data(),n,done)||!At(out,b.data(),n,done)||memcmp(a.data(),b.data(),n)){ok=false;break;}done+=n;p->verified.fetch_add(n);}
-    if(in>=0)close(in);if(out>=0)close(out);if(!ok)return fail("VERIFICATION FAILED; SOURCE KEPT.");++p->files_done;
+    if(in>=0)close(in);if(out>=0)close(out);if(!ok)return fail("校验失败；已保留源文件。");++p->files_done;
   }
   // Verify the tree did not grow or change while earlier files were copied.
   std::vector<Entry> check;std::vector<std::string> checkdirs;std::uint64_t checkbytes=0;
-  if(!List(source,"",&check,&checkdirs,cancel,&checkbytes)||check.size()!=files.size()||checkdirs!=dirs||checkbytes!=total)return fail("SOURCE CHANGED; SOURCE KEPT.");
-  for(std::size_t i=0;i<files.size();i++)if(check[i].path!=files[i].path||!Same(check[i].info,files[i].info))return fail("SOURCE CHANGED; SOURCE KEPT.");
-  if(!GameStorageAvailable(from)||!GameStorageAvailable(target)||cancel.load())return fail("MOVE STOPPED BEFORE COMMIT; SOURCE KEPT.");
+  if(!List(source,"",&check,&checkdirs,cancel,&checkbytes)||check.size()!=files.size()||checkdirs!=dirs||checkbytes!=total)return fail("源文件发生变化；已保留源文件。");
+  for(std::size_t i=0;i<files.size();i++)if(check[i].path!=files[i].path||!Same(check[i].info,files[i].info))return fail("源文件发生变化；已保留源文件。");
+  if(!GameStorageAvailable(from)||!GameStorageAvailable(target)||cancel.load())return fail("提交前移动已停止；已保留源文件。");
   p->phase=3;
   if (pw_trace_on()) note("PWSTEAM storage move phase=commit");
   if(!existing){
-    if(mkdir(dest.c_str(),0777))return fail("DESTINATION ALREADY EXISTS; SOURCE KEPT.");
-    if(rename(stage.c_str(),dest.c_str())){pw_steam_rmdir(dest.c_str());return fail("COULD NOT PUBLISH THE VERIFIED COPY; SOURCE KEPT.");}
+    if(mkdir(dest.c_str(),0777))return fail("目标已存在；已保留源文件。");
+    if(rename(stage.c_str(),dest.c_str())){pw_steam_rmdir(dest.c_str());return fail("无法发布已校验的副本；已保留源文件。");}
   }
   STORAGE_HOOK("destination_published",dest);
-  if(!RecordMatches(dest,app)||!shortcuts(dest))return fail("COULD NOT UPDATE THE GAME SHORTCUTS; SOURCE KEPT. RESUME THE MOVE.");
-  if(!Write(source+"/"+token_name,token)||!RememberGameStorage(app,target,true))return fail("COULD NOT COMMIT THE LOCATION; SOURCE KEPT.");
+  if(!RecordMatches(dest,app)||!shortcuts(dest))return fail("无法更新游戏快捷方式；已保留源文件。请续传移动。");
+  if(!Write(source+"/"+token_name,token)||!RememberGameStorage(app,target,true))return fail("无法提交位置；已保留源文件。");
   STORAGE_HOOK("location_saved",dest);
-  if(!Write(Journal(app),source+"\n"+dest+"\n"+token+"\n"+target.id+"\ncommitted\n"))return fail("LOCATION SAVED; SOURCE KEPT. MOVE JOURNAL NEEDS RECOVERY.");
+  if(!Write(Journal(app),source+"\n"+dest+"\n"+token+"\n"+target.id+"\ncommitted\n"))return fail("位置已保存；已保留源文件。移动记录需恢复。");
   result.ok=true;result.cleanup_pending=!FinishGameMove(app,p,&result.failure,note);
   note("PWSTEAM storage move ok=1 bytes=%llu cleanup_pending=%d",static_cast<unsigned long long>(total),result.cleanup_pending);
   return result;

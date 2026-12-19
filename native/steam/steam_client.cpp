@@ -318,28 +318,26 @@ const char* LibraryErrorName(steam::LibraryError error) {
 #define PAGE_FOOTER "\n\x02"
 #define WARN_LINE "\x03"
 constexpr char kNoticePage[] =
-    "BEFORE YOU SIGN IN TO STEAM\n"
-    "THIS IS AN UNOFFICIAL CLIENT. IT IS NOT MADE OR APPROVED BY VALVE.\n"
-    "USING IT WITH YOUR ACCOUNT MAY GO AGAINST THE STEAM SUBSCRIBER AGREEMENT. VALVE MAY LIMIT OR "
-    "SUSPEND THE ACCOUNT. YOU USE IT AT YOUR OWN RISK.\n"
-    "YOU SIGN IN WITH A QR CODE AND THE STEAM APP ON YOUR PHONE. OR WITH YOUR ACCOUNT NAME AND PASSWORD: "
-    "THE PASSWORD GOES TO STEAM ENCRYPTED AND IS NEVER SAVED.\n"
-    "THE SESSION IS KEPT ENCRYPTED ON THIS CONSOLE. ANYONE WHO COPIES THE FOLDER /DATA/ORBISDESK/STEAM "
-    "CAN USE IT. TRIANGLE IN THE LIBRARY SIGNS OUT AND DELETES IT."
-    PAGE_FOOTER "X: ACCEPT     O: EXIT";
+    "登录 Steam 前请注意\n"
+    "这是非官方客户端，并非由 Valve 制作或授权。\n"
+    "将其用于你的账号可能违反 Steam 订阅协议，Valve 可能限制或停用该账号。风险请自行承担。\n"
+    "登录方式：用手机 Steam 应用扫码，或输入账号名与密码；\n"
+    "密码经加密传输给 Steam，不会被保存。\n"
+    "会话在本机加密保存。复制 /DATA/ORBISDESK/STEAM 文件夹的人可使用它；在库中按三角键可退出登录并删除。"
+    PAGE_FOOTER "X: 接受     O: 退出";
 constexpr char kQrPage[] =
-    "SIGN IN TO STEAM\n"
-    "ON YOUR PHONE OPEN THE STEAM APP: STEAM GUARD - SCAN A QR CODE.\n"
-    "SCAN THIS CODE AND CONFIRM THE SIGN-IN ON THE PHONE.\n"
-    "THE CODE RENEWS ITSELF WHILE THIS SCREEN IS OPEN.\n"
-    "NO PHONE AT HAND: SQUARE SIGNS IN WITH THE ACCOUNT NAME AND PASSWORD."
-    PAGE_FOOTER "O: CANCEL     SQUARE: ACCOUNT NAME AND PASSWORD";
+    "登录 Steam\n"
+    "在手机上打开 Steam 应用：Steam 令牌 - 扫描二维码。\n"
+    "扫描此二维码并在手机上确认登录。\n"
+    "本界面打开期间二维码会自动刷新。\n"
+    "手边没有手机：按方块键用账号名和密码登录。"
+    PAGE_FOOTER "O: 取消     方块键: 账号名和密码";
 
 enum Outcome { kPass = 0, kFail = 1, kDeclined = 3 };
 
 // Shows `text` with "X: RETRY  O: EXIT"; true for X.
 bool AskRetry(const std::string& text) {
-  steam_ui_show((text + PAGE_FOOTER "X: RETRY     O: EXIT").c_str(), nullptr);
+  steam_ui_show((text + PAGE_FOOTER "X: 重试     O: 退出").c_str(), nullptr);
   return steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) == STEAM_UI_CROSS;
 }
 
@@ -395,7 +393,7 @@ std::optional<playden::StoredSession> Restore(Context& context, const orbisdesk:
   Secret(saved.access_token);
   for (;;) {
     // ORBISDESK above: the client also opens for Epic and GOG games (2026-12-17)
-    steam_ui_show("ORBISDESK\nRESTORING THE SAVED LAUNCHERS SESSIONS...", nullptr);
+    steam_ui_show("OrbisDesk\n正在恢复已保存的启动器会话...", nullptr);
     const std::atomic<bool> cancel{false};
     auto restored = context.auth->Restore(saved, cancel);
     note("PWSTEAM session restore error=%s", AuthErrorName(restored.error));
@@ -418,8 +416,8 @@ std::optional<playden::StoredSession> Restore(Context& context, const orbisdesk:
       return std::nullopt;
     }
     // network, refusal or protocol: the saved session stays; the user retries or leaves
-    if (!AskRetry(std::string("COULD NOT RESTORE THE SESSION\nERROR: ") + AuthErrorName(restored.error) +
-                  "\nTHE SAVED SESSION IS STILL ON THE CONSOLE.")) {
+    if (!AskRetry(std::string("无法恢复会话\n错误：") + AuthErrorName(restored.error) +
+                  "\n已保存的会话仍在本机上。")) {
       steam::ZeroizeSecret(saved.refresh_token);
       steam::ZeroizeSecret(saved.access_token);
       return std::nullopt;
@@ -443,36 +441,36 @@ std::string GuardPage(const steam::GuardPrompt& prompt, bool* typed) {
   using Kind = steam::GuardPromptKind;
   std::string domain = prompt.email_domain;
   for (auto& c : domain) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
-  const std::string at = domain.empty() ? "" : " AT " + domain;
+  const std::string at = domain.empty() ? "" : " @ " + domain;
   const Kind code_kind = prompt.kind == Kind::kApproval ? prompt.code_kind : prompt.kind;
   *typed = prompt.kind != Kind::kApproval || prompt.code_allowed;
-  std::string text = "STEAM GUARD\n";
-  if (prompt.code_rejected) text += WARN_LINE "STEAM DID NOT ACCEPT THAT CODE.\n";
+  std::string text = "Steam 令牌\n";
+  if (prompt.code_rejected) text += WARN_LINE "Steam 未接受该验证码。\n";
   if (prompt.kind == Kind::kApproval)
     text += domain.empty() || (prompt.code_allowed && code_kind == Kind::kEmailCode)
-                ? "APPROVE THE SIGN-IN IN THE STEAM APP ON YOUR PHONE.\n"
-                : "APPROVE THE SIGN-IN FROM THE EMAIL STEAM SENT TO YOUR ADDRESS" + at + ".\n";
+                ? "在手机 Steam 应用中批准登录。\n"
+                : "在 Steam 发送至你邮箱" + at + " 的邮件中批准登录。\n";
   if (*typed)
     text += code_kind == Kind::kEmailCode
-                ? std::string(prompt.kind == Kind::kApproval ? "OR " : "") + "TYPE THE CODE STEAM EMAILED TO YOUR ADDRESS" + at + "."
-                : std::string(prompt.kind == Kind::kApproval ? "OR " : "") + "TYPE THE CODE THE STEAM APP SHOWS UNDER STEAM GUARD.";
-  return text + PAGE_FOOTER + (*typed ? "X: TYPE THE CODE     O: CANCEL" : "O: CANCEL");
+                ? std::string(prompt.kind == Kind::kApproval ? "或 " : "") + "输入 Steam 发送至你邮箱" + at + " 的验证码。"
+                : std::string(prompt.kind == Kind::kApproval ? "或 " : "") + "输入 Steam 应用中 Steam 令牌显示的验证码。";
+  return text + PAGE_FOOTER + (*typed ? "X: 输入验证码     O: 取消" : "O: 取消");
 }
 
 // A sign-in with the account name and password (Steam Guard's approval or code after them). `account`
 // keeps the name for another try. None when the user goes back to the QR code; `retry` when they chose
 // to try the password again.
 std::optional<playden::StoredSession> PasswordSignIn(Context& context, std::string* account, bool* retry) {
-  static const char kLabel[] = "SIGN IN TO STEAM";
+  static const char kLabel[] = "登录 Steam";
   *retry = false;
   std::string password;
-  if (!Keyboard("ACCOUNT NAME", SignInCover(), account, 64, false, kLabel) || account->empty()) return std::nullopt;
+  if (!Keyboard("账号名", SignInCover(), account, 64, false, kLabel) || account->empty()) return std::nullopt;
   Secret(*account);
-  if (!Keyboard("PASSWORD", SignInCover(), &password, 128, true, kLabel) || password.empty()) {
+  if (!Keyboard("密码", SignInCover(), &password, 128, true, kLabel) || password.empty()) {
     steam::ZeroizeSecret(password);
     return std::nullopt;
   }
-  steam_ui_show("SIGN IN TO STEAM\nSIGNING IN..." PAGE_FOOTER "O: CANCEL", nullptr);
+  steam_ui_show("登录 Steam\n正在登录..." PAGE_FOOTER "O: 取消", nullptr);
   steam::Credentials credentials{*account, std::move(password)};
   steam::ZeroizeSecret(password);
   // the sign-in runs on its own thread (it waits on Steam); this one draws Steam Guard's pages and
@@ -523,10 +521,10 @@ std::optional<playden::StoredSession> PasswordSignIn(Context& context, std::stri
     const unsigned button = steam_ui_wait_for(STEAM_UI_CIRCLE | STEAM_UI_CROSS, 250);
     if (button == STEAM_UI_CIRCLE && !cancel.load()) {
       cancel.store(true);
-      steam_ui_show("SIGN IN TO STEAM\nCANCELING...", nullptr);
+      steam_ui_show("登录 Steam\n正在取消...", nullptr);
     } else if (button == STEAM_UI_CROSS && current && typed && !cancel.load()) {
       std::string entered;
-      if (Keyboard("STEAM GUARD CODE", SignInCover(), &entered, 16, false, kLabel)) {
+      if (Keyboard("Steam 令牌验证码", SignInCover(), &entered, 16, false, kLabel)) {
         std::string clean;
         for (const char c : entered)
           if (!isspace(static_cast<unsigned char>(c))) clean += static_cast<char>(toupper(static_cast<unsigned char>(c)));
@@ -548,13 +546,13 @@ std::optional<playden::StoredSession> PasswordSignIn(Context& context, std::stri
   if (result.error == steam::AuthError::kCanceled) return std::nullopt;
   std::string why;
   switch (result.error) {
-    case steam::AuthError::kInvalidPassword: why = "STEAM DID NOT ACCEPT THAT ACCOUNT NAME AND PASSWORD."; break;
-    case steam::AuthError::kRateLimited: why = "TOO MANY SIGN-IN ATTEMPTS. WAIT A WHILE BEFORE THE NEXT ONE."; break;
-    case steam::AuthError::kSignInTimedOut: why = "THE SIGN-IN WAS NOT CONFIRMED IN TIME."; break;
-    case steam::AuthError::kSignInRefused: why = "STEAM REFUSED THIS SIGN-IN. THE QR CODE MAY STILL WORK."; break;
-    default: why = std::string("STEAM DID NOT COMPLETE THE SIGN-IN.\nERROR: ") + AuthErrorName(result.error);
+    case steam::AuthError::kInvalidPassword: why = "Steam 未接受该账号名和密码。"; break;
+    case steam::AuthError::kRateLimited: why = "登录尝试次数过多。请稍后再试。"; break;
+    case steam::AuthError::kSignInTimedOut: why = "登录未在规定时间内确认。"; break;
+    case steam::AuthError::kSignInRefused: why = "Steam 拒绝了本次登录。二维码可能仍可用。"; break;
+    default: why = std::string("Steam 未完成登录。\n错误：") + AuthErrorName(result.error);
   }
-  steam_ui_show(("SIGN IN TO STEAM\n" + why + PAGE_FOOTER "X: TRY AGAIN     O: BACK TO THE QR CODE").c_str(), nullptr);
+  steam_ui_show(("登录 Steam\n" + why + PAGE_FOOTER "X: 重试     O: 返回二维码").c_str(), nullptr);
   *retry = steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) == STEAM_UI_CROSS;
   return std::nullopt;
 }
@@ -575,7 +573,7 @@ std::optional<playden::StoredSession> SignIn(Context& context) {
       }
     });
     steam_ui_started();  // network and session checked: the sign-in is the client's own screen
-    steam_ui_show("SIGN IN TO STEAM\nASKING STEAM FOR A CODE..." PAGE_FOOTER "O: CANCEL     SQUARE: ACCOUNT NAME AND PASSWORD",
+    steam_ui_show("登录 Steam\n正在向 Steam 请求验证码..." PAGE_FOOTER "O: 取消     方块键: 账号名和密码",
                   nullptr);
     int codes = 0;
     const auto started = NowMs();
@@ -598,9 +596,9 @@ std::optional<playden::StoredSession> SignIn(Context& context) {
     }
     if (result.error == steam::AuthError::kCanceled) return std::nullopt;
     const std::string why = result.error == steam::AuthError::kExpired
-                                ? "THE CODE EXPIRED BEFORE THE SIGN-IN WAS CONFIRMED."
-                                : std::string("STEAM DID NOT COMPLETE THE SIGN-IN.\nERROR: ") + AuthErrorName(result.error);
-    if (!AskRetry("SIGN IN TO STEAM\n" + why)) return std::nullopt;
+                                ? "验证码在登录确认前已过期。"
+                                : std::string("Steam 未完成登录。\n错误：") + AuthErrorName(result.error);
+    if (!AskRetry("登录 Steam\n" + why)) return std::nullopt;
   }
 }
 
@@ -985,9 +983,9 @@ std::string ChooseLanguage(const std::string& heading, const std::vector<std::st
     else first = 0;
     for (std::size_t i = first; i < languages.size() && i < first + kRows; ++i)
       page += (i == selected ? std::string(1, STEAM_UI_MARK) : std::string()) + LanguageName(languages[i]) +
-              (languages[i] == current ? " - NOW" : "") + "\n";
-    page += std::string(PAGE_FOOTER) + std::to_string(selected + 1) + " OF " + std::to_string(languages.size()) +
-            "\nUP AND DOWN: CHOOSE   X: " + action + "   O: BACK";
+              (languages[i] == current ? " - 当前" : "") + "\n";
+    page += std::string(PAGE_FOOTER) + std::to_string(selected + 1) + " / " + std::to_string(languages.size()) +
+            "\n上下键: 选择   X: " + action + "   O: 返回";
     steam_ui_show(page.c_str(), nullptr);
     const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_CROSS | STEAM_UI_CIRCLE);
     if (button == STEAM_UI_UP && selected > 0) --selected;
@@ -1027,13 +1025,13 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
          valve_registered?"none":registration_error.c_str());
     // SteamStub, found in the installed executables (the check before the download is gone, PR 295): its own page,
     // and Valve Steam (Online) as the game's mode when nobody chose one, before the shortcuts below follow the mode
-    page = std::string(result.steamstub ? "INSTALLED - STEAMSTUB DRM\n" : "INSTALLED\n") + game.name + "\n";
+    page = std::string(result.steamstub ? "已安装 - SteamStub DRM\n" : "已安装\n") + game.name + "\n";
     if (result.steamstub) page += SteamStubInstallLines(game, root);
-    page += "FILES: " + std::to_string(result.verified) + " VERIFIED - " + Size(result.bytes) + "\n";
+    page += "文件：" + std::to_string(result.verified) + " 个已校验 - " + Size(result.bytes) + "\n";
     if(!valve_registered)
-      page += WARN_LINE "VALVE STEAM COULD NOT REGISTER THIS INSTALL YET: " + Upper(registration_error) + ".\n";
+      page += WARN_LINE "Valve Steam 暂未能注册此安装：" + Upper(registration_error) + "。\n";
     if (orbisdesk::RegistrySeedState(root) == "pending")
-      page += "TITLE REGISTRY SEED: IT WILL BE APPLIED ON THIS GAME'S FIRST START.\n";
+      page += "标题注册表种子：将在游戏首次启动时应用。\n";
     // the program Play starts: the chosen one when there is one (EXECUTABLE, or a known game's, written by this install:
     // Skyrim SE's SkyrimSE.exe over Steam's SkyrimSELauncher.exe), with Steam's entry beside it
     const auto chosen = orbisdesk::ReadLaunchOverride(root);
@@ -1046,15 +1044,15 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
         }, &check);
         close(fd);
       }
-      page += "EXECUTABLE: " + chosen.program + " - " + (check.pe && !check.arch.empty() ? check.arch : "NOT READ") +
-              (plan.executable.empty() ? std::string() : " (STEAM'S ENTRY: " + plan.executable + ")") + "\n";
+      page += "可执行文件：" + chosen.program + " - " + (check.pe && !check.arch.empty() ? check.arch : "未读取") +
+              (plan.executable.empty() ? std::string() : "（Steam 条目：" + plan.executable + "）") + "\n";
     } else if (!plan.executable.empty()) {
-      page += "EXECUTABLE: " + plan.executable + " - " + (result.arch.empty() ? "NOT READ" : result.arch) + "\n";
+      page += "可执行文件：" + plan.executable + " - " + (result.arch.empty() ? "未读取" : result.arch) + "\n";
     } else {
-      page += "STEAM GIVES NO WINDOWS EXECUTABLE.\n";
+      page += "Steam 未提供 Windows 可执行文件。\n";
     }
-    page += std::string("USES STEAM API: ") + (result.steam_api ? "YES" : "NO") + "\n";
-    if (plan.languages.size() > 1) page += "LANGUAGE: " + LanguageName(plan.language) + "\n";
+    page += std::string("使用 Steam API：") + (result.steam_api ? "是" : "否") + "\n";
+    if (plan.languages.size() > 1) page += "语言：" + LanguageName(plan.language) + "\n";
     // S5: a launcher in OrbisDesk's Explorer (Desktop and Start menu - Programs - Steam)
     const auto shortcut =
         orbisdesk::WriteGameShortcuts(game.app, game.name, result, root, plan.language, "", ShortcutThroughLauncher(game.app, root));
@@ -1063,26 +1061,25 @@ std::string FinishInstall(const Game& game, const orbisdesk::InstallPlan& plan, 
          shortcut.language_arguments.empty() ? "none" : shortcut.language_arguments.c_str());
     RefreshLaunchPlan(game.app);  // a SteamStub game's shortcut starts what its plan says
     if (!shortcut.desktop.empty() || !shortcut.start.empty())
-      page += "IN ORBISDESK: A SHORTCUT ON THE DESKTOP AND IN START - PROGRAMS - STEAM.\n";
+      page += "在 OrbisDesk 中：已在桌面和开始菜单 - 程序 - Steam 中创建快捷方式。\n";
     else if (!shortcut.prefix)
-      page += "ORBISDESK IS NOT INSTALLED ON THIS CONSOLE: NO SHORTCUT WAS MADE.\n";
+      page += "本机未安装 OrbisDesk：未创建快捷方式。\n";
     else if (shortcut.skipped == "steamstub")
-      page += WARN_LINE "NO SHORTCUT WAS MADE: STEAMSTUB NEEDS VALVE STEAM (ONLINE). CHOOSING IT IN LAUNCH MODE MAKES "
-              "THE SHORTCUTS.\n";
+      page += WARN_LINE "未创建快捷方式：SteamStub 需要 Valve Steam（在线）。在启动模式中选择它即可生成快捷方式。\n";
     else
-      page += WARN_LINE "NO SHORTCUT WAS MADE IN ORBISDESK: " + Upper(shortcut.skipped) + ".\n";
+      page += WARN_LINE "未在 OrbisDesk 中创建快捷方式：" + Upper(shortcut.skipped) + "。\n";
     if (emulator) {
       std::string failure;
       const bool on = orbisdesk::EnableEmulator(root, game.app, result.steam_api_paths, plan.language, note, &failure);
       // its configs.user.ini is written again, with the language just installed
-      page += on ? "STEAM API EMULATOR: TURNED BACK ON, IN " + LanguageName(plan.language.empty() ? "english" : plan.language) + ".\n"
-                 : "STEAM API EMULATOR: " + failure + "\n";
+      page += on ? "Steam API 模拟器：已重新启用，语言 " + LanguageName(plan.language.empty() ? "english" : plan.language) + "。\n"
+                 : "Steam API 模拟器：" + failure + "\n";
     } else if (result.steam_api && !result.steamstub) {
       // not for SteamStub: the emulator does not get past it, the page above says Online
-      page += "TO PLAY WITHOUT STEAM: OPEN IT FROM THE LIST AND TURN ON THE STEAM API EMULATOR.\n";
+      page += "要在不依赖 Steam 的情况下游玩：从列表打开并启用 Steam API 模拟器。\n";
     }
   } else {
-    page = std::string(result.canceled ? "PAUSED\n" : "NOT INSTALLED\n") + game.name + "\n" + result.failure + "\n";
+    page = std::string(result.canceled ? "已暂停\n" : "未安装\n") + game.name + "\n" + result.failure + "\n";
   }
   return page;
 }
@@ -1098,53 +1095,53 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
     orbisdesk::GameStorage storage;
     std::string root = GameRoot(game.app);
     if (orbisdesk::PendingGameMove(game.app)) {
-      StorageMessage("DOWNLOAD QUEUE\n" + game.name + " HAS A MOVE TO FINISH. OPEN IT AFTER THE DOWNLOAD ENDS.");
+      StorageMessage("下载队列\n" + game.name + " 有待完成的移动。下载结束后再打开它。");
       return;
     }
     if (orbisdesk::KnownInstalledGame(game.app) || orbisdesk::PathExists(root + "/" + kLanguageFile)) {
       // installed or paused: it resumes in its own folder
       if (!orbisdesk::GameLocationAvailable(game.app) || !orbisdesk::StorageForGame(root, &storage)) {
-        StorageMessage("STORAGE UNAVAILABLE\nRECONNECT THE DRIVE THAT HOLDS THIS GAME.");
+        StorageMessage("存储不可用\n请重新连接存放此游戏的磁盘。");
         return;
       }
     } else {
       bool make_default = false;
       if (!DefaultInstallStorage(&storage) &&
-          !ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, game.windows_bytes, true, &make_default))
+          !ChooseStorage("加入队列\n" + game.name, "", &storage, game.windows_bytes, true, &make_default))
         return;
       if (make_default) SaveDefaultStorageId(storage.id);
       root = orbisdesk::StorageGameRoot(storage, game.app);
     }
     const auto space = orbisdesk::MeasureFreeSpace(root);
-    steam_ui_show(("ADD TO DOWNLOAD QUEUE\n" + game.name + "\nINSTALL SIZE: " + Size(game.windows_bytes) +
-                   "\nFREE ON SELECTED STORAGE: " + (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) +
-                   "\nFOLDER: " + root + "\nITS DEPOTS ARE CHOSEN WHEN ITS TURN COMES, AFTER " + download->name + "." +
-                   (space.ok ? PAGE_FOOTER "X: ADD TO QUEUE     O: BACK" : PAGE_FOOTER "X: QUEUE ANYWAY     O: BACK"))
+    steam_ui_show(("加入下载队列\n" + game.name + "\n安装大小：" + Size(game.windows_bytes) +
+                   "\n所选存储可用空间：" + (space.ok ? Size(space.bytes) : std::string("无法测量")) +
+                   "\n文件夹：" + root + "\n轮到它时再选择仓库，排在 " + download->name + " 之后。" +
+                   (space.ok ? PAGE_FOOTER "X: 加入队列     O: 返回" : PAGE_FOOTER "X: 仍要加入     O: 返回"))
                       .c_str(),
                   nullptr);
     if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) return;
     // an empty language: the installed, paused or Steam language when it starts (InstallGame's own order).
     if (!QueueInstall(game.app, {storage.id, language, !space.ok})) {
-      StorageMessage("DOWNLOAD QUEUE\nTHIS GAME IS ALREADY DOWNLOADING OR QUEUED, OR THE QUEUE IS FULL.");
+      StorageMessage("下载队列\n此游戏正在下载或已在队列中，或队列已满。");
       return;
     }
-    StorageMessage("DOWNLOAD QUEUE\n" + game.name + " ADDED. IT STARTS AFTER THE GAMES BEFORE IT.");
+    StorageMessage("下载队列\n" + game.name + " 已加入。将在其前面的游戏之后开始。");
     return;
   }
   if (DownloadRunning() && !queue_add) {
     // one install at a time: the running one shares the CM connection this one would plan with
-    StorageMessage("ONE DOWNLOAD AT A TIME\n" + download->name +
-                   " IS DOWNLOADING. PAUSE IT IN DOWNLOADS OR WAIT UNTIL IT ENDS.");
+    StorageMessage("一次仅一个下载\n" + download->name +
+                   " 正在下载。可在下载页暂停，或等待其结束。");
     return;
   }
   if (library_refresh && !library_refresh->joined) {
-    steam_ui_show(("INSTALL\n" + game.name + "\nUPDATING THE LIBRARY...").c_str(), nullptr);
+    steam_ui_show(("安装\n" + game.name + "\n正在更新游戏库...").c_str(), nullptr);
     JoinLibraryRefresh(false);
   }
   const steam::AcquisitionResult& licenses = CurrentLicenses(library);
   // the reload's app info when it has the game: a cached one can name a build Steam has replaced since
   const steam::AppInfo& current = CurrentInfo(game);
-  steam_ui_show(("INSTALL\n" + game.name + "\nCHOOSING THE DEPOTS...").c_str(), nullptr);
+  steam_ui_show(("安装\n" + game.name + "\n正在选择仓库...").c_str(), nullptr);
   std::vector<steam::AppInfo> dlc_apps;
   {
     std::vector<std::uint32_t> wanted = current.dlc_app_ids;
@@ -1192,13 +1189,13 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   } else if (queue_add && !has_folder) {
     // Resolve the Windows depot plan before asking where to put the game.
   } else if(has_folder){
-    if(!orbisdesk::GameLocationAvailable(game.app)||!orbisdesk::StorageForGame(root,&storage)){StorageMessage("STORAGE UNAVAILABLE\nRECONNECT THE DRIVE THAT HOLDS THIS GAME.");return;}
+    if(!orbisdesk::GameLocationAvailable(game.app)||!orbisdesk::StorageForGame(root,&storage)){StorageMessage("存储不可用\n请重新连接存放此游戏的磁盘。");return;}
   }else{
     // Big Picture: the default drive when one is set and present, else the picker
     const bool preset = DefaultInstallStorage(&storage);
     trace_note("PWSTEAM storage install default_used=%d", preset);
     bool make_default=false;
-    if(!preset&&!ChooseStorage("INSTALL\n"+game.name,"",&storage,game.windows_bytes,true,&make_default))return;
+    if(!preset&&!ChooseStorage("安装\n"+game.name,"",&storage,game.windows_bytes,true,&make_default))return;
     if(make_default)SaveDefaultStorageId(storage.id);root=orbisdesk::StorageGameRoot(storage,game.app);
   }
   orbisdesk::InstalledRecord record;
@@ -1230,12 +1227,12 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
       if (skipped) *skipped = queued != nullptr;
       note("PWSTEAM install_queue skipped app=%u reason=no-plan failure=%s", game.app, plan.failure.c_str());
       if (queue_add) {
-        steam_ui_show(("CANNOT QUEUE\n" + game.name + "\n" + plan.failure + PAGE_FOOTER "O: BACK").c_str(), nullptr);
+        steam_ui_show(("无法加入队列\n" + game.name + "\n" + plan.failure + PAGE_FOOTER "O: 返回").c_str(), nullptr);
         steam_ui_wait(STEAM_UI_CIRCLE);
       }
       return;
     }
-    steam_ui_show(("CANNOT INSTALL\n" + game.name + "\n" + plan.failure + PAGE_FOOTER "O: BACK").c_str(), nullptr);
+    steam_ui_show(("无法安装\n" + game.name + "\n" + plan.failure + PAGE_FOOTER "O: 返回").c_str(), nullptr);
     steam_ui_wait(STEAM_UI_CIRCLE);
     return;
   }
@@ -1246,30 +1243,28 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   if (choose_language) {
     note("PWSTEAM language page carried=%zu installed=%s", plan.languages.size(), installed_language.c_str());
     if (plan.languages.size() < 2) {
-      steam_ui_show(("LANGUAGE\n" + game.name +
-                     "\nSTEAM HAS NO LANGUAGE PACKS FOR THIS GAME: ITS FILES ARE THE SAME IN EVERY LANGUAGE. "
-                     "IF IT HAS OTHER LANGUAGES THEY ARE CHOSEN INSIDE THE GAME." PAGE_FOOTER "O: BACK")
+      steam_ui_show(("语言\n" + game.name +
+                     "\nSteam 没有此游戏的语言包：各语言下文件相同。若有其他语言，请在游戏内选择。" PAGE_FOOTER "O: 返回")
                         .c_str(),
                     nullptr);
       steam_ui_wait(STEAM_UI_CIRCLE);
       return;
     }
     const std::string chosen =
-        ChooseLanguage("LANGUAGE\n" + game.name + "\nINSTALLED NOW: " + LanguageName(installed_language) + "\n", plan.languages,
-                       installed_language, "INSTALL THIS LANGUAGE");
+        ChooseLanguage("语言\n" + game.name + "\n当前安装：" + LanguageName(installed_language) + "\n", plan.languages,
+                       installed_language, "安装此语言");
     if (chosen.empty()) return;
     note("PWSTEAM language chosen=%s installed=%s", chosen.c_str(), installed_language.c_str());
-    steam_ui_show(("LANGUAGE\n" + game.name + "\nCHOOSING THE DEPOTS FOR " + LanguageName(chosen) + "...").c_str(), nullptr);
+    steam_ui_show(("语言\n" + game.name + "\n正在选择 " + LanguageName(chosen) + " 的仓库...").c_str(), nullptr);
     plan = orbisdesk::InstallPlan();
     if (!orbisdesk::PlanInstall(info, dlc_apps, licenses, chosen, note, &plan, adopted)) {
-      steam_ui_show(("CANNOT CHANGE THE LANGUAGE\n" + game.name + "\n" + plan.failure + PAGE_FOOTER "O: BACK").c_str(), nullptr);
+      steam_ui_show(("无法更改语言\n" + game.name + "\n" + plan.failure + PAGE_FOOTER "O: 返回").c_str(), nullptr);
       steam_ui_wait(STEAM_UI_CIRCLE);
       return;
     }
     if (plan.language != chosen) {
       note("PWSTEAM language unavailable chosen=%s got=%s", chosen.c_str(), plan.language.c_str());
-      steam_ui_show(("CANNOT CHANGE THE LANGUAGE\n" + game.name + "\nSTEAM HAS NO " + LanguageName(chosen) +
-                     " CONTENT FOR THIS GAME ON THIS ACCOUNT." PAGE_FOOTER "O: BACK")
+      steam_ui_show(("无法更改语言\n" + game.name + "\n此账号没有此游戏的 " + LanguageName(chosen) + " 内容。" PAGE_FOOTER "O: 返回")
                         .c_str(),
                     nullptr);
       steam_ui_wait(STEAM_UI_CIRCLE);
@@ -1278,7 +1273,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   }
   if (queue_add && !has_folder) {
     bool make_default = false;
-    if (!ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, plan.install_bytes, true, &make_default)) return;
+    if (!ChooseStorage("加入队列\n" + game.name, "", &storage, plan.install_bytes, true, &make_default)) return;
     if (make_default) SaveDefaultStorageId(storage.id);
     root = orbisdesk::StorageGameRoot(storage, game.app);
   }
@@ -1297,30 +1292,28 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
     from = bar == std::string::npos ? space.detail.size() : bar + 3;
   }
   // appinfo may leave a depot's download size out (0): unknown, not nothing to download
-  std::string page = (queue_add ? "ADD TO DOWNLOAD QUEUE\n" : "INSTALL\n") + game.name +
-                     "\nINSTALLED SIZE: " + Size(plan.install_bytes) + "\nDOWNLOAD: " +
-                     (plan.download_bytes ? "UP TO " + Size(plan.download_bytes) : std::string("NOT GIVEN BY STEAM")) +
-                     "\nFREE ON SELECTED STORAGE: " +
-                     (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) + "\nFOLDER: " + root + "\n";
+  std::string page = (queue_add ? "加入下载队列\n" : "安装\n") + game.name +
+                     "\n安装大小：" + Size(plan.install_bytes) + "\n下载：" +
+                     (plan.download_bytes ? "最多 " + Size(plan.download_bytes) : std::string("Steam 未提供")) +
+                     "\n所选存储可用空间：" +
+                     (space.ok ? Size(space.bytes) : std::string("无法测量")) + "\n文件夹：" + root + "\n";
   if (!space.ok)
-    page += WARN_LINE "CHECK THE FREE SPACE IN SETTINGS - STORAGE. IF THE CONSOLE FILLS UP THE INSTALL STOPS "
-            "WITH A MESSAGE AND WHAT WAS DOWNLOADED STAYS.\n";
+    page += WARN_LINE "请在设置 - 存储中检查可用空间。若主机空间已满，安装会提示停止，已下载内容保留。\n";
   if (plan.languages.size() > 1 || !installed_language.empty() || asked != plan.language) {
-    page += "LANGUAGE: " + LanguageName(plan.language);
+    page += "语言：" + LanguageName(plan.language);
     if (!installed_language.empty() && installed_language != plan.language)
-      page += " (INSTALLED NOW: " + LanguageName(installed_language) + ")";
+      page += "（当前安装：" + LanguageName(installed_language) + "）";
     else if (asked != plan.language)
-      page += " (" + LanguageName(asked) + " IS NOT OFFERED FOR THIS GAME)";
-    if (installed_language.empty() && plan.languages.size() > 1) page += " - SQUARE ON THE INSTALLED GAME CHANGES IT";
+      page += "（此游戏不提供 " + LanguageName(asked) + "）";
+    if (installed_language.empty() && plan.languages.size() > 1) page += " - 在已安装游戏上按方块键可更改";
     page += "\n";
   }
   if (again && installed_language != plan.language)
-    page += "ALREADY INSTALLED: X DOWNLOADS THE FILES OF THE NEW LANGUAGE AND VERIFIES THE REST. "
-            "FILES ONLY THE OLD LANGUAGE USED STAY IN THE FOLDER.\n";
-  else if (again) page += "ALREADY INSTALLED: X VERIFIES IT AND DOWNLOADS ONLY WHAT IS MISSING OR CHANGED.\n";
-  if (queue_add) page += space.ok ? PAGE_FOOTER "X: ADD TO QUEUE     O: BACK"
-                                  : PAGE_FOOTER "X: QUEUE ANYWAY     O: BACK";
-  else if (!queued) page += space.ok ? PAGE_FOOTER "X: INSTALL     O: BACK" : PAGE_FOOTER "X: INSTALL ANYWAY     O: BACK";
+    page += "已安装：X 将下载新语言文件并校验其余部分。仅旧语言使用的文件保留在文件夹中。\n";
+  else if (again) page += "已安装：X 将校验并仅下载缺失或变更的内容。\n";
+  if (queue_add) page += space.ok ? PAGE_FOOTER "X: 加入队列     O: 返回"
+                                  : PAGE_FOOTER "X: 仍要加入     O: 返回";
+  else if (!queued) page += space.ok ? PAGE_FOOTER "X: 安装     O: 返回" : PAGE_FOOTER "X: 仍要安装     O: 返回";
   if (!queued) {
     steam_ui_show(page.c_str(), nullptr);
     if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) return;
@@ -1330,11 +1323,11 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   if (queue_add) {
     QueuedInstallOptions options{storage.id, plan.language, unmeasured_ok};
     if (!QueueInstall(game.app, options)) {
-      StorageMessage("DOWNLOAD QUEUE\nTHIS GAME IS ALREADY DOWNLOADING OR QUEUED, OR THE QUEUE IS FULL.");
+      StorageMessage("下载队列\n此游戏正在下载或已在队列中，或队列已满。");
       return;
     }
     if (!DownloadRunning()) queued_install_auto_start = true;
-    StorageMessage("DOWNLOAD QUEUE\n" + game.name + " ADDED. ITS INSTALL CHOICES ARE SAVED.");
+    StorageMessage("下载队列\n" + game.name + " 已加入。安装选项已保存。");
     return;
   }
   if (!orbisdesk::GameStorageAvailable(storage) || !orbisdesk::RememberGameStorage(game.app, storage, false)) {
@@ -1343,7 +1336,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
       note("PWSTEAM install_queue skipped app=%u reason=storage-record-failed", game.app);
       return;
     }
-    StorageMessage("STORAGE UNAVAILABLE\nCOULD NOT SAVE THE INSTALL LOCATION.");
+    StorageMessage("存储不可用\n无法保存安装位置。");
     return;
   }
   note("PWSTEAM install start again=%d unmeasured_ok=%d language=%s installed_language=%s", again, unmeasured_ok,
@@ -1364,7 +1357,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
           if (skipped) *skipped = true;
           return;
         }
-        steam_ui_show(("CANNOT VERIFY\n" + game.name + "\n" + failure + PAGE_FOOTER "O: BACK").c_str(), nullptr);
+        steam_ui_show(("无法校验\n" + game.name + "\n" + failure + PAGE_FOOTER "O: 返回").c_str(), nullptr);
         steam_ui_wait(STEAM_UI_CIRCLE);
         return;
       }
@@ -1405,21 +1398,21 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
       window_fetched = fetched;
       window_start = now;
     }
-    std::string text = "INSTALLING\n" + game.name + "\n";
-    if (cancel.load()) text += "PAUSING...\n";
-    else if (progress.phase.load() == 0) text += "PREPARING...\n";
-    else if (progress.phase.load() == 2) text += "CHECKING THE EXECUTABLE...\n";
+    std::string text = "正在安装\n" + game.name + "\n";
+    if (cancel.load()) text += "正在暂停...\n";
+    else if (progress.phase.load() == 0) text += "正在准备...\n";
+    else if (progress.phase.load() == 2) text += "正在检查可执行文件...\n";
     else {
-      text += fetching ? "DOWNLOADING FROM STEAM\n" : "VERIFYING WHAT IS ALREADY ON THE CONSOLE\n";
-      text += "PROGRESS: " + Size(placed) + " OF " + Size(total) + " - " + std::to_string(total ? placed * 100 / total : 0) +
+      text += fetching ? "正在从 Steam 下载\n" : "正在校验本机已有内容\n";
+      text += "进度：" + Size(placed) + " / " + Size(total) + " - " + std::to_string(total ? placed * 100 / total : 0) +
               "%\n";
-      text += "ALREADY THERE AND CORRECT: " + Size(reused) + "\n";
-      text += "DOWNLOADED NOW: " + Size(fetched) + "\n";
-      text += "FILES DONE: " + std::to_string(progress.files_done.load()) + " OF " +
+      text += "已存在且正确：" + Size(reused) + "\n";
+      text += "本次下载：" + Size(fetched) + "\n";
+      text += "已完成文件：" + std::to_string(progress.files_done.load()) + " / " +
               std::to_string(progress.files_total.load()) + "\n";
-      if (fetching) text += "SPEED: " + Size(static_cast<std::uint64_t>(rate)) + "/S\n";
+      if (fetching) text += "速度：" + Size(static_cast<std::uint64_t>(rate)) + "/秒\n";
     }
-    text += PAGE_FOOTER "O: PAUSE. WHAT WAS DOWNLOADED STAYS AND THE NEXT INSTALL RESUMES IT.";
+    text += PAGE_FOOTER "O: 暂停。已下载内容保留，下次安装将续传。";
     steam_ui_show(text.c_str(), nullptr);
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
   }
@@ -1428,7 +1421,7 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
   if (result.ok) ++installs->ok;
   else if (result.canceled) ++installs->paused;
   else ++installs->failed;
-  page += PAGE_FOOTER "O: BACK TO THE LIBRARY";
+  page += PAGE_FOOTER "O: 返回游戏库";
   steam_ui_show(page.c_str(), nullptr);
   steam_ui_wait(STEAM_UI_CIRCLE);
 }
@@ -1437,10 +1430,9 @@ void InstallGame(Context& context, const playden::StoredSession& session, const 
 // drop the saved session at once. Only X goes on; O keeps the session.
 bool ConfirmSignOut() {
   note("PWSTEAM sign_out page");
-  steam_ui_show("SIGN OUT\n" WARN_LINE "THIS DELETES THE SAVED STEAM SESSION FROM THIS CONSOLE. TO USE THE CLIENT AGAIN "
-                "YOU HAVE TO SIGN IN AGAIN WITH THE STEAM APP.\n"
-                "INSTALLED GAMES AND THEIR SHORTCUTS STAY."
-                PAGE_FOOTER "X: SIGN OUT     O: STAY SIGNED IN",
+  steam_ui_show("退出登录\n" WARN_LINE "将删除本机保存的 Steam 会话。再次使用客户端需通过 Steam 应用重新登录。\n"
+                "已安装的游戏及其快捷方式保留。"
+                PAGE_FOOTER "X: 退出登录     O: 保持登录",
                 nullptr);
   const bool confirmed = steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) == STEAM_UI_CROSS;
   note("PWSTEAM sign_out %s", confirmed ? "confirmed" : "canceled");
@@ -1450,7 +1442,7 @@ bool ConfirmSignOut() {
 // The removal's progress page (RemoveGameFolder calls it every few hundred files).
 std::string uninstall_name;
 void UninstallProgress(std::uint64_t files) {
-  steam_ui_show(("UNINSTALLING\n" + uninstall_name + "\nFILES DELETED: " + std::to_string(files) + "\n").c_str(), nullptr);
+  steam_ui_show(("正在卸载\n" + uninstall_name + "\n已删除文件：" + std::to_string(files) + "\n").c_str(), nullptr);
 }
 
 // OPTIONS on an installed game's page: after the user confirms, its folder (with the install record)
@@ -1458,12 +1450,10 @@ void UninstallProgress(std::uint64_t files) {
 bool UninstallGame(const Game& game, const orbisdesk::InstalledRecord& record) {
   const std::string root = GameRoot(game.app);
   note("PWSTEAM uninstall page app=%u", game.app);
-  steam_ui_show(("UNINSTALL\n" + game.name + "\nSIZE: " + Size(record.bytes) + "\nFOLDER: " + root +
-                 "\n" WARN_LINE "THIS DELETES THE WHOLE FOLDER AND THE SHORTCUTS OF THE GAME ON THE DESKTOP AND IN START. "
-                 "IT CANNOT BE UNDONE: TO PLAY IT AGAIN IT HAS TO BE DOWNLOADED AGAIN.\n"
-                 "SAVES THE GAME KEEPS IN ITS OWN FOLDER ARE DELETED TOO. SAVES IN THE DOCUMENTS OR APPDATA OF THE "
-                 "ORBISDESK USER STAY."
-                 PAGE_FOOTER "X: UNINSTALL     O: KEEP IT")
+  steam_ui_show(("卸载\n" + game.name + "\n大小：" + Size(record.bytes) + "\n文件夹：" + root +
+                 "\n" WARN_LINE "将删除整个文件夹以及游戏在桌面和开始菜单中的快捷方式。此操作不可撤销：再次游玩需重新下载。\n"
+                 "游戏在自身文件夹中保存的存档也会被删除；保存在 OrbisDesk 用户文档或 AppData 中的存档保留。"
+                 PAGE_FOOTER "X: 卸载     O: 保留")
                     .c_str(),
                 nullptr);
   if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) {
@@ -1493,24 +1483,24 @@ bool UninstallGame(const Game& game, const orbisdesk::InstalledRecord& record) {
   if(removed.ok)note("PWSTEAM uninstall valve_library_removed=%d",valve_library_removed);
   std::string page;
   if (removed.ok) {
-    page = "UNINSTALLED\n" + game.name + "\nDELETED: " + std::to_string(removed.files) + " FILES IN " +
-           std::to_string(removed.folders + 1) + " FOLDERS.\n";
-    if(!valve_library_removed)page+="\n" WARN_LINE "THE STEAM CLIENT'S INSTALLED-GAME ENTRY COULD NOT BE REMOVED.\n";
+    page = "已卸载\n" + game.name + "\n已删除：" + std::to_string(removed.files) + " 个文件，" +
+           std::to_string(removed.folders + 1) + " 个文件夹。\n";
+    if(!valve_library_removed)page+="\n" WARN_LINE "Steam 客户端的已安装游戏条目未能删除。\n";
     const auto said = [](const std::string& where, const std::string& state) {
-      if (state == "removed") return where + ": SHORTCUT DELETED.\n";
-      if (state == "absent") return where + ": NO SHORTCUT.\n";
-      if (state == "not_ours") return where + ": A SHORTCUT WITH THIS NAME POINTS ELSEWHERE AND WAS KEPT.\n";
-      return std::string(WARN_LINE) + where + ": THE SHORTCUT COULD NOT BE DELETED.\n";
+      if (state == "removed") return where + "：快捷方式已删除。\n";
+      if (state == "absent") return where + "：无快捷方式。\n";
+      if (state == "not_ours") return where + "：同名快捷方式指向别处，已保留。\n";
+      return std::string(WARN_LINE) + where + "：快捷方式删除失败。\n";
     };
-    if (links.prefix) page += said("DESKTOP", links.desktop) + said("START - PROGRAMS - STEAM", links.start);
+    if (links.prefix) page += said("桌面", links.desktop) + said("开始菜单 - 程序 - Steam", links.start);
   } else {
-    page = "NOT UNINSTALLED\n" + game.name + "\n" WARN_LINE + std::to_string(removed.failures) +
-           (removed.failures == 1 ? " ITEM" : " ITEMS") + " COULD NOT BE DELETED. FIRST: " +
-           (removed.first_failure.empty() ? std::string(".") : removed.first_failure) + " - ERROR " +
-           std::to_string(removed.first_errno) + ".\n" + "DELETED BEFORE IT STOPPED: " + std::to_string(removed.files) +
-           " FILES. THE GAME STAYS IN THE LIST AS INSTALLED AND ITS SHORTCUTS STAY: OPTIONS ON ITS PAGE TRIES AGAIN.\n";
+    page = "未能卸载\n" + game.name + "\n" WARN_LINE + std::to_string(removed.failures) +
+           (removed.failures == 1 ? " 个项目" : " 个项目") + " 未能删除。首个：" +
+           (removed.first_failure.empty() ? std::string(".") : removed.first_failure) + " - 错误 " +
+           std::to_string(removed.first_errno) + ".\n" + "停止前已删除：" + std::to_string(removed.files) +
+           " 个文件。游戏仍在列表中显示为已安装，快捷方式保留：可在其页面按选项键重试。\n";
   }
-  steam_ui_show((page + PAGE_FOOTER "O: BACK TO THE LIBRARY").c_str(), nullptr);
+  steam_ui_show((page + PAGE_FOOTER "O: 返回游戏库").c_str(), nullptr);
   steam_ui_wait(STEAM_UI_CIRCLE);
   return removed.ok;
 }
@@ -1521,7 +1511,7 @@ bool UninstallGame(const Game& game, const orbisdesk::InstalledRecord& record) {
 // vanish back to the desktop without a word.
 int StartFailed(const std::string& why) {
   steam_ui_started();  // a page of its own: the start ended, it didn't crash
-  steam_ui_show(("STEAM COULD NOT START\n" + why + PAGE_FOOTER "O: EXIT").c_str(), nullptr);
+  steam_ui_show(("Steam 无法启动\n" + why + PAGE_FOOTER "O: 退出").c_str(), nullptr);
   steam_ui_wait(STEAM_UI_CIRCLE);
   // a Big Picture start has no desktop behind the client: the desktop's start instead
   if (BigPictureBoot() && pw_hw_restart_mode) {
@@ -1615,14 +1605,14 @@ bool GuardedNetworkStart(int* signal_caught) {
 int Run() {
   // the screen first, so every later step can say what it is doing
   if (steam_ui_open(note)) return kFail;
-  steam_ui_show("ORBISDESK\nSTARTING...", nullptr);  // it also opens for Epic and GOG games and shortcuts
-  if (!ClockCheck()) return StartFailed("THE CONSOLE CLOCK DOES NOT RUN AS EXPECTED.");
+  steam_ui_show("OrbisDesk\n正在启动...", nullptr);  // it also opens for Epic and GOG games and shortcuts
+  if (!ClockCheck()) return StartFailed("主机时钟运行异常。");
   Context context;
   context.data = DATA_DIR;
   int error = 0;
   if (!ReadAll(CA_BUNDLE, &context.ca, &error) || context.ca.empty()) {
     note("PWSTEAM ca bundle=%s read failed errno=%d", CA_BUNDLE, error);
-    return StartFailed("THE CERTIFICATE BUNDLE IS MISSING: " CA_BUNDLE);
+    return StartFailed("证书包缺失：" CA_BUNDLE);
   }
   {
     mbedtls_x509_crt roots;
@@ -1633,17 +1623,17 @@ int Run() {
     for (const mbedtls_x509_crt* c = &roots; c && c->raw.len; c = c->next) ++count;
     mbedtls_x509_crt_free(&roots);
     note("PWSTEAM ca bytes=%zu roots=%d parse_rc=%d", context.ca.size(), count, parsed);
-    if (count == 0) return StartFailed("THE CERTIFICATE BUNDLE HAS NO USABLE ROOTS.");
+    if (count == 0) return StartFailed("证书包中没有可用的根证书。");
   }
   int net_signal = 0;
   const bool net = GuardedNetworkStart(&net_signal);
   if (net_signal) {
     note("PWSTEAM net start_failed signal=%d step=%s value=%d", net_signal, net_step, net_step_value);
-    return StartFailed("THE CONSOLE NETWORK FAILED WHILE STARTING (SIGNAL " + std::to_string(net_signal) + " AT " +
-                       Upper(net_step) + "). STEAM STAYS CLOSED; ORBISDESK KEEPS RUNNING.");
+    return StartFailed("主机网络在启动时失败（信号 " + std::to_string(net_signal) + "，位置 " +
+                       Upper(net_step) + "）。Steam 保持关闭；OrbisDesk 继续运行。");
   }
   note("PWSTEAM net init=%d", net);
-  if (!net) return StartFailed("THE CONSOLE NETWORK COULD NOT BE USED.");
+  if (!net) return StartFailed("无法使用主机网络。");
 
   // access() against open() on the data folder, which exists: S4 01.09 found access() failing for
   // every path, so existence is tested by opening (orbisdesk::PathExists)
@@ -1711,8 +1701,7 @@ int Run() {
     // opened for an Online game's shortcut, tile or steam://run: no QR sign-in in its place, a page that says why
     note("PWSTEAM online request signed_in=0");
     steam_ui_started();
-    steam_ui_show("STEAM ONLINE\nSTEAM IS NOT SIGNED IN ON THIS CONSOLE. OPEN STEAM IN ORBISDESK, SIGN IN, THEN START "
-                  "THE GAME AGAIN." PAGE_FOOTER "O: BACK",
+    steam_ui_show("Steam 在线\n本机未登录 Steam。请在 OrbisDesk 中打开 Steam 登录，然后重新启动游戏。" PAGE_FOOTER "O: 返回",
                   nullptr);
     steam_ui_wait(STEAM_UI_CIRCLE);
     FailOnlineRequest("");
@@ -1748,7 +1737,7 @@ int Run() {
     StartLibraryRefresh(context, *session);
   } else {
     trace_note("PWSTEAM library cache none account=%d", session->steam_id != 0);
-    steam_ui_show("SIGNED IN\nLOADING THE LIBRARY...", nullptr);
+    steam_ui_show("已登录\n正在加载游戏库...", nullptr);
     LibraryCache raw;
     bool complete = false;
     const std::atomic<bool> no_cancel{false};
@@ -1768,8 +1757,8 @@ int Run() {
     library_refresh.reset();
   } else {
     steam_ui_started();
-    steam_ui_show((std::string("COULD NOT LOAD THE LIBRARY\nERROR: ") + LibraryErrorName(library.error) +
-                   PAGE_FOOTER "O: EXIT     TRIANGLE: SIGN OUT ON THIS CONSOLE").c_str(),
+    steam_ui_show((std::string("无法加载游戏库\n错误：") + LibraryErrorName(library.error) +
+                   PAGE_FOOTER "O: 退出     三角键: 在本机退出登录").c_str(),
                   nullptr);
     sign_out = steam_ui_wait(STEAM_UI_CIRCLE | STEAM_UI_TRIANGLE) == STEAM_UI_TRIANGLE && ConfirmSignOut();
   }
@@ -1779,7 +1768,7 @@ int Run() {
     file.Clear();
     DeleteLibraryCache(LIBRARY_CACHE);
     note("PWSTEAM signed_out=1");
-    steam_ui_show("SIGNED OUT\nTHE SAVED SESSION WAS DELETED FROM THIS CONSOLE.", nullptr);
+    steam_ui_show("已退出登录\n已从本机删除保存的会话。", nullptr);
     sleep(2);
   }
   steam::ZeroizeSecret(session->refresh_token);
@@ -1812,7 +1801,7 @@ int ClientRun() {
       PauseDownload(&paused);
     }
     JoinLibraryRefresh(true);
-    Splash("OPENING THE DESKTOP");
+    Splash("正在打开桌面");
     note("PWSTEAM bigpicture restart to=desktop after=client_end");
     const char* reply = pw_hw_restart_mode("desktop");
     note("PWSTEAM bigpicture restart failed reply=%s", reply ? reply : "(none)");
@@ -1843,7 +1832,7 @@ void* ClientThread(void*) {
   online_opened_client = false;
   if (online_pending.token) {
     note("PWSTEAM online request app=%u dropped=1", online_pending.app);
-    OnlineReply(online_pending.token, "failed Steam closed before the game could start.");
+    OnlineReply(online_pending.token, "failed：游戏启动前 Steam 已关闭。");
     online_pending = {};
   }
   // one taken and not answered (the client ended during its game): a tile's steam-open must not wait for ever

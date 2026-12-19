@@ -92,7 +92,7 @@ std::optional<OrbisDeskReleaseAsset> ParseOrbisDeskReleases(const std::string& b
   limits.max_values = 262144;
   limits.max_string_bytes = 2 << 20;
   const auto json = steam::json::Parse(body, limits);
-  if (!json || !json->is_array()) { *error = "GitHub release list could not be read"; return std::nullopt; }
+  if (!json || !json->is_array()) { *error = "无法读取 GitHub 发布列表"; return std::nullopt; }
   constexpr char tag_prefix[] = "orbisdesk-";
   // GitHub orders releases by their commit's date, not by version, and one bad entry must not hide
   // the others; every valid published release is considered and the highest version wins.
@@ -108,17 +108,17 @@ std::optional<OrbisDeskReleaseAsset> ParseOrbisDeskReleases(const std::string& b
     OrbisDeskReleaseAsset release;
     release.tag = tag->text();
     if (release.tag.size() != sizeof(tag_prefix) - 1 + 5 + 1 + 12 || release.tag[15] != '-') {
-      *error = "The newest published OrbisDesk release has an invalid tag";
+      *error = "最新发布的 OrbisDesk 版本标签无效";
       continue;
     }
     release.version = release.tag.substr(sizeof(tag_prefix) - 1, 5);
-    if (!ValidOrbisVersion(release.version)) { *error = "The published OrbisDesk version is invalid"; continue; }
+    if (!ValidOrbisVersion(release.version)) { *error = "发布的 OrbisDesk 版本号无效"; continue; }
     bool tag_ok = true;
     for (std::size_t i = 16; i < release.tag.size(); ++i)
       if (!isxdigit(static_cast<unsigned char>(release.tag[i]))) tag_ok = false;
-    if (!tag_ok) { *error = "The published OrbisDesk release tag is invalid"; continue; }
+    if (!tag_ok) { *error = "发布的 OrbisDesk 版本标签无效"; continue; }
     const auto* assets = entry.Find("assets");
-    if (!assets || !assets->is_array()) { *error = "The published OrbisDesk release has no package assets"; continue; }
+    if (!assets || !assets->is_array()) { *error = "发布的 OrbisDesk 版本没有安装包资产"; continue; }
     bool found = false;
     for (const auto& asset : assets->array()) {
       if (!asset.is_object()) continue;
@@ -134,7 +134,7 @@ std::optional<OrbisDeskReleaseAsset> ParseOrbisDeskReleases(const std::string& b
       const std::string expected = "https://github.com/jl-casella/OrbisDesk/releases/download/" + release.tag + "/OrbisDesk.pkg";
       if (!release.size || release.size > (8ull << 30) || release.sha256.size() != 64 || release.url != expected ||
           !AllowedReleaseHost(release.url)) {
-        *error = "The published OrbisDesk package is missing its size, checksum, or expected download URL";
+        *error = "发布的 OrbisDesk 安装包缺少大小、校验值或预期下载地址";
         break;
       }
       bool sum_ok = true;
@@ -142,18 +142,18 @@ std::optional<OrbisDeskReleaseAsset> ParseOrbisDeskReleases(const std::string& b
         if (!isxdigit(static_cast<unsigned char>(c))) sum_ok = false;
         c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
       }
-      if (!sum_ok) { *error = "The published OrbisDesk package checksum is invalid"; break; }
+      if (!sum_ok) { *error = "发布的 OrbisDesk 安装包校验值无效"; break; }
       found = true;
       break;
     }
     if (!found) {
-      if (error->empty()) *error = "The newest published OrbisDesk release has no OrbisDesk.pkg asset";
+      if (error->empty()) *error = "最新发布的 OrbisDesk 版本没有 OrbisDesk.pkg 资产";
       continue;
     }
     if (!best || release.version > best->version) best = release;
   }
   if (best) { error->clear(); return best; }
-  if (error->empty()) *error = "No published OrbisDesk release was found";
+  if (error->empty()) *error = "未找到已发布的 OrbisDesk 版本";
   return std::nullopt;
 }
 
@@ -173,23 +173,23 @@ std::optional<std::string> ResolveReleaseAssetUrl(steam::HttpClient& http, const
                                                   std::string* error) {
   std::string url = release.url;
   for (int redirects = 0; redirects <= 5; ++redirects) {
-    if (!AllowedReleaseHost(url)) { *error = "GitHub redirected the package to an untrusted host"; return std::nullopt; }
+    if (!AllowedReleaseHost(url)) { *error = "GitHub 将安装包重定向到了不受信任的主机"; return std::nullopt; }
     const auto response = ReleaseGet(http, url, "0-0", 1024);
     if (response.status_code == 301 || response.status_code == 302 || response.status_code == 303 ||
         response.status_code == 307 || response.status_code == 308) {
       url = ReleaseHeader(response, "location");
-      if (url.empty()) { *error = "GitHub package redirect had no destination"; return std::nullopt; }
+      if (url.empty()) { *error = "GitHub 安装包重定向无目标地址"; return std::nullopt; }
       continue;
     }
     const std::string content_range = ReleaseHeader(response, "content-range");
     if (!response.ok() || response.status_code != 206 || response.body.size() != 1 ||
         content_range != "bytes 0-0/" + std::to_string(release.size)) {
-      *error = "GitHub package download does not support verified range requests";
+      *error = "GitHub 安装包下载不支持校验分段请求";
       return std::nullopt;
     }
     return url;
   }
-  *error = "GitHub package has too many redirects";
+  *error = "GitHub 安装包重定向次数过多";
   return std::nullopt;
 }
 

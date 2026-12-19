@@ -224,7 +224,7 @@ bool RestoreEmulator(const std::string& root, EmuNoteFn note, std::string* failu
   Marker marker;
   if (!ReadFile(root + "/" + kMarker, &text) || !marker.Parse(text)) {
     note("PWSTEAM emu restore marker=unreadable");
-    *failure = "THE EMULATOR RECORD WAS NOT FOUND.";
+    *failure = "未找到模拟器记录。";
     return false;
   }
   int restored = 0, already = 0, removed = 0, problems = 0;
@@ -273,12 +273,12 @@ bool RestoreEmulator(const std::string& root, EmuNoteFn note, std::string* failu
        problems, first_step, first_errno);
   if (problems) {
     if (first_errno == EROFS)
-      *failure = "THE DRIVE IS READ-ONLY NOW: NO FILE OF THE GAME CAN BE CHANGED. CONNECT IT AGAIN OR CHECK IT ON A PC.";
+      *failure = "磁盘当前为只读：游戏文件无法修改。请重新连接或在电脑上检查。";
     else if (first_errno == EBUSY || first_errno == ETXTBSY)
-      *failure = "A FILE OF THE GAME IS IN USE. CLOSE THE GAME AND ITS LAUNCHER, THEN TRY AGAIN.";
+      *failure = "游戏文件正被占用。请关闭游戏及其启动器后重试。";
     else
-      *failure = "NOT EVERYTHING COULD BE RESTORED (" + std::string(first_step) + ", ERROR " + std::to_string(first_errno) +
-                 "). VERIFY REPLACES THE GAME'S STEAM FILES WITH STEAM'S.";
+      *failure = "未能全部还原（" + std::string(first_step) + ", ERROR " + std::to_string(first_errno) +
+                 "）。验证会用 Steam 官方文件替换游戏的 Steam 文件。";
     return false;
   }
   unlink((root + "/" + kMarker).c_str());
@@ -296,7 +296,7 @@ bool EnableEmulator(const std::string& root, std::uint32_t app, const std::vecto
     return true;
   }
   if (steam_api_paths.empty()) {
-    *failure = "THE GAME HAS NO STEAM API: THE EMULATOR IS NOT NEEDED.";
+    *failure = "此游戏不含 Steam API：无需模拟器。";
     return false;
   }
   // each step is logged with the milliseconds since the switch was pressed; paths stay out of the

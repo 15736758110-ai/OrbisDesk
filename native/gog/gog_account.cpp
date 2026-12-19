@@ -363,7 +363,7 @@ bool Account::Rotate() {
   Log(std::string("refresh result=") + TokenName(result.kind) + " status=" + std::to_string(result.status));
   if (result.kind == pg::TokenResult::Kind::kRejected) {
     result.tokens.Wipe();
-    Forget("Your GOG sign-in has expired. Sign in again.");
+    Forget("你的 GOG 登录已过期。请重新登录。");
     return false;
   }
   if (result.kind != pg::TokenResult::Kind::kOk) {
@@ -388,13 +388,13 @@ bool Account::AccessToken(std::string* token) {
       if (!refresh_token_.empty())
         Publish([](AccountView& view) {
           view.offline = true;
-          view.message = "GOG can't be reached. Your saved games are shown.";
+          view.message = "GOG 无法连接，将显示你已保存的游戏。";
         });
       return false;
     }
     Publish([&](AccountView& view) {
       view.offline = false;
-      if (view.message.rfind("GOG can't be reached", 0) == 0) view.message.clear();
+      if (view.message.rfind("GOG", 0) == 0) view.message.clear();
     });
   }
   *token = access_token_;
@@ -456,9 +456,9 @@ void Account::Exchange() {
   if (result.kind != pg::TokenResult::Kind::kOk) {
     result.tokens.Wipe();
     return finish(result.kind == pg::TokenResult::Kind::kRejected
-                      ? "GOG refused that sign-in. Its address works once and for a few minutes: sign in on the phone again."
-                  : result.kind == pg::TokenResult::Kind::kNetwork ? "GOG can't be reached. Try again."
-                                                                   : "GOG's answer wasn't understood. Try again.");
+                      ? "GOG 拒绝了此次登录。该地址仅单次有效且有效期几分钟：请在手机上重新登录。"
+                  : result.kind == pg::TokenResult::Kind::kNetwork ? "GOG 无法连接。请重试。"
+                                                                   : "GOG 的响应无法理解。请重试。");
   }
   auto user = pg::FetchUser(transport_, result.tokens.access_token, cancel_);
   Log(std::string("user result=") + std::to_string(static_cast<int>(user.kind)) + " status=" + std::to_string(user.status));
@@ -489,7 +489,7 @@ void Account::Exchange() {
     if (!stop_) cancel_ = false;
     view.state = AccountState::kSignedIn;
     view.username = username_;
-    view.message = stored == SessionFileError::kNone ? "" : "Signed in, but the sign-in couldn't be saved on the console.";
+    view.message = stored == SessionFileError::kNone ? "" : "已登录，但登录信息未能保存到本机。";
     view.games.clear();
     view.loading = true;
   });
@@ -520,9 +520,9 @@ void Account::LoadLibrary() {
       " count=" + std::to_string(owned.ids.size()));
   if (owned.kind == pg::OwnedResult::Kind::kRejected) {
     ZeroizeSecret(access_token_);  // the next call refreshes
-    return done("GOG refused the library request. Refresh to try again.");
+    return done("GOG 拒绝了游戏列表请求。刷新以重试。");
   }
-  if (owned.kind != pg::OwnedResult::Kind::kOk) return done("GOG can't be reached. Your saved games are shown.");
+  if (owned.kind != pg::OwnedResult::Kind::kOk) return done("GOG 无法连接，将显示你已保存的游戏。");
   std::map<std::uint64_t, LibraryGame> before;
   for (auto& game : known_) before[game.product_id] = game;
   std::vector<LibraryGame> items;
@@ -602,8 +602,8 @@ void Account::LoadLibrary() {
   Publish([&](AccountView& view) {
     view.games = std::move(shown);
     view.loading = false;
-    if (failed) view.message = "Some games' details couldn't be read. Refresh to try again.";
-    else if (view.message.rfind("Some games", 0) == 0 || view.message.rfind("GOG", 0) == 0) view.message.clear();
+    if (failed) view.message = "部分游戏详情读取失败。刷新以重试。";
+    else if (view.message.rfind("部分游戏", 0) == 0 || view.message.rfind("GOG", 0) == 0) view.message.clear();
   });
 }
 

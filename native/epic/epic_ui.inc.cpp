@@ -162,38 +162,36 @@ std::string EpicSubtitle() {
   if (!epic_account) return "";
   const auto view = epic_account->View();
   std::string text;
-  if (!epic_games.empty()) text = " \xc2\xb7 " + std::to_string(epic_games.size()) + " EPIC";
-  if (view.state == oe::AccountState::kSignedIn && view.loading) text += " \xc2\xb7 ASKING EPIC...";
+  if (!epic_games.empty()) text = " \xc2\xb7 " + std::to_string(epic_games.size()) + " 个 Epic";
+  if (view.state == oe::AccountState::kSignedIn && view.loading) text += " \xc2\xb7 正在询问 Epic...";
   return text;
 }
 
 // Settings' Epic Games account row: its value, and its explanation
 std::string EpicSettingValue() {
-  if (!epic_account) return "NOT AVAILABLE";
+  if (!epic_account) return "不可用";
   const auto view = epic_account->View();
   switch (view.state) {
-    case oe::AccountState::kStarting: return "CHECKING...";
-    case oe::AccountState::kSignedOut: return "SIGN IN";
+    case oe::AccountState::kStarting: return "正在检查...";
+    case oe::AccountState::kSignedOut: return "登录";
     case oe::AccountState::kAsking:
-    case oe::AccountState::kCode: return "SIGNING IN...";
-    case oe::AccountState::kSignedIn: return view.display_name.empty() ? "SIGNED IN" : view.display_name;
+    case oe::AccountState::kCode: return "正在登录...";
+    case oe::AccountState::kSignedIn: return view.display_name.empty() ? "已登录" : view.display_name;
   }
   return "";
 }
 
 void EpicSettingText(bp::SettingsView* view) {
-  view->lead = "Your Epic Games library, next to your Steam games.";
-  view->detail = "Sign in with a code: scan it with your phone, or open epicgames.com/activate in the console's "
-                 "browser and enter it. Your Epic games show under Library \xe2\x80\xba Epic Games. Install one from its "
-                 "page, then play it from there.";
-  view->saved = "The sign-in is kept encrypted on the console in /data/orbisdesk/epic.";
+  view->lead = "你的 Epic Games 游戏库，与 Steam 游戏并列展示。";
+  view->detail = "通过验证码登录：用手机扫码，或在本机浏览器打开 epicgames.com/activate 并输入验证码。Epic 游戏显示在库 » Epic Games 下，从其页面安装后即可在那里游玩。";
+  view->saved = "登录信息加密保存在本机 /data/orbisdesk/epic。";
 }
 
 std::string EpicCodePage(const oe::AccountView& view) {
-  return "SIGN IN TO EPIC GAMES\n"
-         "SCAN THIS CODE WITH YOUR PHONE, OR OPEN EPICGAMES.COM/ACTIVATE IN A BROWSER AND ENTER THE CODE:\n"
+  return "登录 Epic Games\n"
+         "用手机扫描此二维码，或在浏览器打开 epicgames.com/activate 输入验证码：\n"
          "\x04" + view.user_code + "\n"
-         "THEN SIGN IN TO EPIC AND ALLOW THE SIGN-IN. THIS SCREEN MOVES ON BY ITSELF." PAGE_FOOTER "O: CANCEL";
+         "然后在 Epic 登录并批准本次登录。本界面会自动继续。" PAGE_FOOTER "O: 取消";
 }
 
 // Settings > Epic Games account: sign in, or refresh and sign out
@@ -206,12 +204,12 @@ void EpicAccountScreen(Shell& shell) {
     unsigned button = 0;
     switch (view.state) {
       case oe::AccountState::kStarting:
-        Splash("EPIC GAMES: CHECKING THE SAVED SIGN-IN");
+        Splash("Epic Games：正在检查已保存的登录");
         button = steam_ui_wait_for(STEAM_UI_CIRCLE, 500);
         if (button == STEAM_UI_CIRCLE) return;
         continue;
       case oe::AccountState::kAsking:
-        steam_ui_show("SIGN IN TO EPIC GAMES\nASKING EPIC FOR A CODE..." PAGE_FOOTER "O: CANCEL", nullptr);
+        steam_ui_show("登录 Epic Games\n正在向 Epic 请求验证码..." PAGE_FOOTER "O: 取消", nullptr);
         button = steam_ui_wait_for(STEAM_UI_CIRCLE, 500);
         if (button == STEAM_UI_CIRCLE) epic_account->CancelSignIn();
         continue;
@@ -231,9 +229,9 @@ void EpicAccountScreen(Shell& shell) {
       case oe::AccountState::kSignedOut: {
         if (!view.fix_url.empty()) {
           // Epic approved the code but wants something accepted first (its terms, the privacy policy): its page
-          const std::string text = "EPIC GAMES: ONE MORE STEP\n" + Upper(view.message) +
-                                   "\nTHE CODE OPENS EPIC'S PAGE FOR IT. SIGN IN THERE WITH THE SAME ACCOUNT." PAGE_FOOTER
-                                   "X: SIGN IN AGAIN   O: BACK";
+          const std::string text = "Epic Games：还需一步\n" + Upper(view.message) +
+                                   "\n验证码会打开 Epic 对应页面，请在那里用同一账号登录。" PAGE_FOOTER
+                                   "X: 重新登录   O: 返回";
           if (shown_code != view.fix_url) {  // once: the page is redrawn only when it changes
             steam_ui_show(text.c_str(), view.fix_url.c_str());
             shown_code = view.fix_url;
@@ -246,17 +244,15 @@ void EpicAccountScreen(Shell& shell) {
         }
         shown_code.clear();
         bp::MessageView page;
-        page.label = "EPIC GAMES";
-        page.title = "Sign in to Epic Games";
+        page.label = "Epic Games";
+        page.title = "登录 Epic Games";
         page.text = (view.message.empty() ? std::string() : view.message + "\n\n") +
-                    "Your Epic games join the library under Epic Games. You sign in with a code on your phone or in "
-                    "the console's browser: OrbisDesk never sees your password. The sign-in is kept encrypted on "
-                    "this console.";
+                    "你的 Epic 游戏归入 Epic Games 库。通过手机或本机浏览器验证码登录：OrbisDesk 不会看到你的密码。登录信息在本机加密保存。";
         page.warn = !view.message.empty();
-        page.buttons = {"SIGN IN", "BACK"};
+        page.buttons = {"登录", "返回"};
         page.focus = focus;
-        page.hints = {{bp::kCross, "", focus == 0 ? "SIGN IN" : "BACK"}, {bp::kNoButton, bp::kLeftRight, "CHOOSE"},
-                      {bp::kCircle, "", "BACK"}};
+        page.hints = {{bp::kCross, "", focus == 0 ? "登录" : "返回"}, {bp::kNoButton, bp::kLeftRight, "左右选择"},
+                      {bp::kCircle, "", "返回"}};
         Present([&](bp::Painter& p) { bp::DrawMessage(p, page); });
         button = steam_ui_wait_for(STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT, 1000);
         if (button == STEAM_UI_LEFT || button == STEAM_UI_RIGHT) focus = 1 - focus;
@@ -266,18 +262,18 @@ void EpicAccountScreen(Shell& shell) {
       }
       case oe::AccountState::kSignedIn: {
         bp::MessageView page;
-        page.label = "EPIC GAMES";
-        page.title = view.display_name.empty() ? "Signed in" : "Signed in as " + view.display_name;
-        page.text = std::to_string(view.games.size()) + (view.games.size() == 1 ? " game" : " games") +
-                    " under Library \xe2\x80\xba Epic Games." +
-                    (view.loading ? " Asking Epic for your games..." : "") +
+        page.label = "Epic Games";
+        page.title = view.display_name.empty() ? "已登录" : "已登录：" + view.display_name;
+        page.text = std::to_string(view.games.size()) + (view.games.size() == 1 ? " 个游戏" : " 个游戏") +
+                    "，位于库 » Epic Games。" +
+                    (view.loading ? " 正在向 Epic 获取游戏..." : "") +
                     (view.message.empty() ? "" : "\n\n" + view.message);
         page.warn = !view.message.empty();
-        page.buttons = {"REFRESH", "SIGN OUT", "BACK"};
+        page.buttons = {"刷新", "退出登录", "返回"};
         if (focus > 2) focus = 0;
         page.focus = focus;
         page.hints = {{bp::kCross, "", page.buttons[static_cast<std::size_t>(focus)]},
-                      {bp::kNoButton, bp::kLeftRight, "CHOOSE"}, {bp::kCircle, "", "BACK"}};
+                      {bp::kNoButton, bp::kLeftRight, "左右选择"}, {bp::kCircle, "", "返回"}};
         Present([&](bp::Painter& p) { bp::DrawMessage(p, page); });
         button = steam_ui_wait_for(STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT, 1000);
         if (button == STEAM_UI_LEFT) focus = (focus + 2) % 3;
@@ -285,12 +281,12 @@ void EpicAccountScreen(Shell& shell) {
         else if (button == STEAM_UI_CIRCLE || (button == STEAM_UI_CROSS && focus == 2)) return;
         else if (button == STEAM_UI_CROSS && focus == 0) epic_account->Refresh();
         else if (button == STEAM_UI_CROSS && focus == 1 &&
-                 Confirm("EPIC GAMES", "Sign out of Epic Games?",
-                         "The saved Epic sign-in and the list of your Epic games are deleted from this console.",
-                         "SIGN OUT", "CANCEL", true, 1)) {
+                 Confirm("Epic Games", "退出 Epic Games 登录？",
+                         "将从本机删除已保存的 Epic 登录及 Epic 游戏列表。",
+                         "退出登录", "取消", true, 1)) {
           epic_account->SignOut();
           focus = 0;
-          Splash("EPIC GAMES: SIGNING OUT");
+          Splash("Epic Games：正在退出登录");
           for (int i = 0; i < 100 && epic_account->View().state == oe::AccountState::kSignedIn; ++i)
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
@@ -394,10 +390,10 @@ void StartEpicInstall(Shell& shell, const Game& game, const orbisdesk::GameStora
     d->result.canceled = outcome.error == E::kCanceled;
     d->result.failure = oe::InstallErrorText(outcome.error);
     if (d->result.ok)
-      d->page = "INSTALLED\n" + Upper(job.title) + "\nTHE GAME IS ON " + d->drive + " (" + Size(outcome.record.install_bytes) +
-                ").\nPLAY IT FROM ITS PAGE.";
+      d->page = "已安装\n" + Upper(job.title) + "\n游戏位于 " + d->drive + "（" + Size(outcome.record.install_bytes) +
+                "）。\n从其页面开始游玩。";
     else if (!d->result.canceled)
-      d->page = "NOT INSTALLED\n" + Upper(job.title) + "\n" + Upper(d->result.failure);
+      d->page = "未安装\n" + Upper(job.title) + "\n" + Upper(d->result.failure);
     d->done = true;
     steam_ui_poke();
   };
@@ -408,7 +404,7 @@ void StartEpicInstall(Shell& shell, const Game& game, const orbisdesk::GameStora
   pthread_attr_destroy(&attributes);
   note("PWEPIC install queued threaded=%d external=%d", d->threaded, storage.external);
   if (!d->threaded) {
-    d->result.failure = "the download thread could not be started";
+    d->result.failure = "下载线程无法启动";
     d->done = true;
   }
 }
@@ -417,8 +413,8 @@ void StartEpicInstall(Shell& shell, const Game& game, const orbisdesk::GameStora
 bool EpicCanDownload(const Game& game) {
   if (!epic_account) return false;
   if (!DownloadRunning()) return true;
-  StorageMessage("DOWNLOADS\n" + game.name + "\n" + Upper(download->name) +
-                 " IS DOWNLOADING NOW. ADD THIS GAME TO THE QUEUE, OR INSTALL IT ONCE THAT ONE HAS FINISHED.");
+  StorageMessage("下载\n" + game.name + "\n" + Upper(download->name) +
+                 " 正在下载中。可将此游戏加入队列，或等其完成后再安装。");
   return false;
 }
 
@@ -431,7 +427,7 @@ bool EpicDetailsFor(Shell& shell, const Game& game, bool again, oe::GameDetails*
 void EpicQueue(Shell& shell, const Game& game) {
   if (!epic_account) return;
   if (IsInstallQueued(game.app) || DownloadingApp(game.app)) {
-    StorageMessage("DOWNLOAD QUEUE\n" + game.name + " IS ALREADY DOWNLOADING OR QUEUED.");
+    StorageMessage("下载队列\n" + game.name + " 正在下载或已在队列中。");
     return;
   }
   orbisdesk::GameStorage storage;
@@ -440,7 +436,7 @@ void EpicQueue(Shell& shell, const Game& game) {
   if (!stopped) {
     bool make_default = false;
     if (!DefaultInstallStorage(&storage) &&
-        !ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, 0, true, &make_default))
+        !ChooseStorage("加入队列\n" + game.name, "", &storage, 0, true, &make_default))
       return;
     if (make_default) SaveDefaultStorageId(storage.id);
     root = EpicRootOn(storage, game.epic_id);
@@ -451,26 +447,26 @@ void EpicQueue(Shell& shell, const Game& game) {
   const auto space = orbisdesk::MeasureFreeSpace(root);
   const bool short_of_space = space.ok && sized && space.bytes < details.install_bytes;
   const bool anyway = !space.ok || short_of_space;
-  steam_ui_show(("ADD TO DOWNLOAD QUEUE\n" + game.name +
-                 "\nDOWNLOAD SIZE: " + (sized ? Size(details.download_bytes) : std::string("NOT KNOWN YET")) +
-                 "\nINSTALL SIZE: " + (sized ? Size(details.install_bytes) : std::string("NOT KNOWN YET")) +
-                 "\nFREE ON SELECTED STORAGE: " + (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) +
-                 (short_of_space ? "\n" WARN_LINE "NOT ENOUGH SPACE FOR THE GAME ON THIS DRIVE." : "") +
-                 "\nFOLDER: " + orbisdesk::StorageWindowsPath(root, "") +
-                 (stopped ? "\nTHE STOPPED DOWNLOAD GOES ON THERE, DOWNLOADING ONLY WHAT IS MISSING." : "") +
-                 "\nIT STARTS AFTER " + (DownloadRunning() ? Upper(download->name) : std::string("THE GAMES BEFORE IT")) +
-                 ", WITHOUT ASKING ANYTHING." +
-                 (anyway ? PAGE_FOOTER "X: QUEUE ANYWAY     O: BACK" : PAGE_FOOTER "X: ADD TO QUEUE     O: BACK"))
+  steam_ui_show(("加入下载队列\n" + game.name +
+                 "\n下载大小：" + (sized ? Size(details.download_bytes) : std::string("暂未知")) +
+                 "\n安装大小：" + (sized ? Size(details.install_bytes) : std::string("暂未知")) +
+                 "\n所选存储可用空间：" + (space.ok ? Size(space.bytes) : std::string("无法测量")) +
+                 (short_of_space ? "\n" WARN_LINE "此磁盘空间不足，无法安装此游戏。" : "") +
+                 "\n文件夹：" + orbisdesk::StorageWindowsPath(root, "") +
+                 (stopped ? "\n已暂停的下载将在该处继续，仅下载缺失内容。" : "") +
+                 "\n排在 " + (DownloadRunning() ? Upper(download->name) : std::string("其前面的游戏")) + " 之后开始" +
+                 "，不再询问。" +
+                 (anyway ? PAGE_FOOTER "X: 仍要加入     O: 返回" : PAGE_FOOTER "X: 加入队列     O: 返回"))
                     .c_str(),
                 nullptr);
   if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) return;
   if (!QueueInstall(game.app, {storage.id, "", anyway})) {
-    StorageMessage("DOWNLOAD QUEUE\nTHIS GAME IS ALREADY DOWNLOADING OR QUEUED, OR THE QUEUE IS FULL.");
+    StorageMessage("下载队列\n此游戏正在下载或已在队列中，或队列已满。");
     return;
   }
   note("PWEPIC queue added stopped=%d external=%d sized=%d anyway=%d", stopped, storage.external, sized, anyway);
   if (!DownloadRunning()) queued_install_auto_start = true;
-  StorageMessage("DOWNLOAD QUEUE\n" + game.name + " ADDED. IT STARTS AFTER THE GAMES BEFORE IT.");
+  StorageMessage("下载队列\n" + game.name + " 已加入。将在其前面的游戏之后开始。");
 }
 
 // A queued Epic game's turn (RunQueuedInstall): its stopped download's folder, or the drive it was queued with;
@@ -547,8 +543,8 @@ std::atomic<std::uint32_t> epic_playing_app{0};
 void StartEpicUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage, const std::string& root) {
   if (!epic_account) return;
   if (DownloadRunning()) {  // not EpicCanDownload: its text is about installing
-    StorageMessage("DOWNLOADS\n" + game.name + "\n" + Upper(download->name) +
-                   " IS DOWNLOADING NOW. UPDATE THIS GAME ONCE IT HAS FINISHED.");
+    StorageMessage("下载\n" + game.name + "\n" + Upper(download->name) +
+                   " 正在下载中。等其完成后再更新此游戏。");
     return;
   }
   download = std::make_unique<Download>();
@@ -586,16 +582,14 @@ void StartEpicUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorag
     d->result.canceled = outcome.error == E::kCanceled && !outcome.waiting_for_game;
     d->result.failure = outcome.waiting_for_game ? "the game is running" : oe::InstallErrorText(outcome.error);
     if (d->result.ok)
-      d->page = "UPDATED\n" + Upper(title) + "\nTHE GAME IS NOW AT BUILD " + Upper(outcome.record.build_version) + " (" +
-                std::to_string(outcome.staged_files) + " FILES DOWNLOADED, " + std::to_string(outcome.deleted) +
-                " REMOVED).";
+      d->page = "已更新\n" + Upper(title) + "\n游戏当前版本 " + Upper(outcome.record.build_version) + "（下载文件 " +
+                std::to_string(outcome.staged_files) + " 个，删除 " + std::to_string(outcome.deleted) + " 个）。";
     else if (outcome.waiting_for_game)
-      d->page = "UPDATE READY\n" + Upper(title) +
-                "\nTHE GAME WAS RUNNING. GO ON UPDATING (OR FINISH UPDATE) ON ITS PAGE PUTS THE NEW FILES IN PLACE, WITHOUT "
-                "DOWNLOADING AGAIN.";
+      d->page = "更新就绪\n" + Upper(title) +
+                "\n游戏正在运行。在其页面继续更新（或完成更新）即可装入新文件，无需再次下载。";
     else if (!d->result.canceled)
-      d->page = "NOT UPDATED\n" + Upper(title) + "\n" + Upper(d->result.failure) +
-                " THE GAME STAYS AS IT WAS; UPDATE GOES ON FROM WHAT WAS DOWNLOADED.";
+      d->page = "未更新\n" + Upper(title) + "\n" + Upper(d->result.failure) +
+                " 游戏保持原状；更新将从已下载内容继续。";
     d->done = true;
     steam_ui_poke();
   };
@@ -606,30 +600,29 @@ void StartEpicUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorag
   pthread_attr_destroy(&attributes);
   note("PWEPIC update queued threaded=%d step=%s", d->threaded, oe::UpdateStepName(oe::PendingUpdate(root)));
   if (!d->threaded) {
-    d->result.failure = "the download thread could not be started";
+    d->result.failure = "下载线程无法启动";
     d->done = true;
   }
 }
 
 // Deletes the game's folder (or a stopped install's), after asking.
 void EpicDelete(Shell& shell, const Game& game, const std::string& root, bool installed) {
-  if (!Confirm("EPIC GAMES", installed ? "Uninstall " + game.name + "?" : "Delete the download of " + game.name + "?",
-               installed ? "The game's files are deleted from this drive. It stays in your Epic library, so you can "
-                           "install it again."
-                         : "What was downloaded so far is deleted. Installing the game later starts from the beginning.",
-               installed ? "UNINSTALL" : "DELETE", "KEEP IT", true, 1))
+  if (!Confirm("Epic Games", installed ? "卸载 " + game.name + "？" : "删除 " + game.name + " 的下载？",
+               installed ? "将从此磁盘删除游戏文件。它仍保留在你的 Epic 库中，可重新安装。"
+                         : "已下载的内容将被删除。以后安装此游戏需从头开始。",
+               installed ? "卸载" : "删除", "保留", true, 1))
     return;
   if (installed) {  // its shortcuts and PS4 tile go with it, as a Steam game's do
     const auto links = orbisdesk::RemoveStoreShortcuts(game.app, game.name, "Epic Games");
     note("PWEPIC uninstall shortcuts desktop=%s start=%s", links.desktop.c_str(), links.start.c_str());
     if (HomeTileMade(game.app)) HomeTileRemove(game, false);
   }
-  Splash(installed ? "EPIC GAMES: UNINSTALLING" : "EPIC GAMES: DELETING THE DOWNLOAD");
+  Splash(installed ? "Epic Games：正在卸载" : "Epic Games：正在删除下载");
   const auto removed = orbisdesk::RemoveGameFolder(root, note, nullptr);
   note("PWEPIC uninstall installed=%d ok=%d files=%llu failures=%llu", installed, removed.ok,
        static_cast<unsigned long long>(removed.files), static_cast<unsigned long long>(removed.failures));
   if (!removed.ok)
-    StorageMessage("EPIC GAMES\n" + game.name + "\nSOME FILES COULD NOT BE DELETED. TRY AGAIN, OR CHECK THE DRIVE.");
+    StorageMessage("Epic Games\n" + game.name + "\n部分文件未能删除。请重试或检查磁盘。");
   RefreshGame(shell, game);
 }
 
@@ -708,17 +701,17 @@ bool EpicPlay(Shell& shell, const Game& game) {
   const std::string root = EpicFindRoot(shell, game, true, &storage);
   auto record = root.empty() ? std::nullopt : oe::ReadInstallRecord(root);
   if (!record) {
-    StorageMessage("PLAY\n" + game.name + "\nTHE GAME IS NOT ON A DRIVE THAT IS CONNECTED NOW.");
+    StorageMessage("开始\n" + game.name + "\n游戏所在磁盘当前未连接。");
     return false;
   }
   if (oe::PendingUpdate(root) == oe::UpdateStep::kApplying) {  // its files are half the old build's, half the new's
-    StorageMessage("PLAY\n" + game.name + "\nAN UPDATE IS BEING PUT IN PLACE. FINISH UPDATE ON THE GAME'S PAGE FIRST.");
+    StorageMessage("开始\n" + game.name + "\n更新正在装入中。请先在游戏页面完成更新。");
     return false;
   }
   const EpicProgram program = EpicLaunchProgram(root, *record);
   if (program.exe.empty() || !orbisdesk::PathExists(root + "/" + program.exe)) {
     note("PWEPIC play no_program record_exe=%d chosen_missing=%d", !record->launch_exe.empty(), program.chosen_missing);
-    StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S PROGRAM IS MISSING. UNINSTALL IT AND INSTALL IT AGAIN.");
+    StorageMessage("开始\n" + game.name + "\n游戏程序缺失。请卸载后重新安装。");
     return false;
   }
   orbisdesk::LaunchEntry entry;
@@ -727,7 +720,7 @@ bool EpicPlay(Shell& shell, const Game& game) {
   entry.directory = orbisdesk::StorageWindowsPath(root, program.folder);
   entry.arguments = program.arguments;  // Epic's sign-in arguments follow, for the chosen program too
   entry.chosen = program.chosen;
-  Splash("SIGNING IN TO EPIC");
+  Splash("正在登录 Epic");
   const std::atomic<bool> no_cancel{false};
   const std::string ovt_file = std::string(EPIC_DIR) + "/" + kEpicOwnershipTokenFile;
   unlink(ovt_file.c_str());  // a token a previous start left (OrbisDesk closed while the game ran)
@@ -737,15 +730,15 @@ bool EpicPlay(Shell& shell, const Game& game) {
   const bool signed_in = sign_in.status == oe::LaunchSignIn::Status::kOk;
   if (signed_in && record->ownership_token && !WriteOwnershipToken(ovt_file, sign_in.ownership_token)) {
     note("PWEPIC play ownership_token write=0 errno=%d", errno);
-    StorageMessage("PLAY\n" + game.name + "\nORBISDESK COULD NOT SAVE THIS GAME'S EPIC OWNERSHIP TOKEN. TRY AGAIN.");
+    StorageMessage("开始\n" + game.name + "\nOrbisDesk 无法保存此游戏的 Epic 所有权令牌，请重试。");
     return false;
   }
   if (sign_in.ownership_failed || (!signed_in && record->ownership_token)) {
     StorageMessage("PLAY\n" + game.name + "\n" +
                    (sign_in.status == oe::LaunchSignIn::Status::kSignedOut
-                        ? std::string("YOU ARE SIGNED OUT OF EPIC GAMES. SIGN IN UNDER SETTINGS \xe2\x80\xba EPIC GAMES ACCOUNT.")
-                        : std::string("EPIC DID NOT GIVE THIS GAME ITS OWNERSHIP TOKEN.")) +
-                   " THIS GAME NEEDS EPIC ONLINE TO START.");
+                        ? std::string("已退出 Epic Games 登录。请在设置 » Epic Games 账号中登录。")
+                        : std::string("Epic 未为此游戏提供所有权令牌。")) +
+                   " 此游戏需 Epic 在线才能启动。");
     note("PWEPIC play canceled sign_in=%s ownership_token=1", oe::LaunchSignInName(sign_in.status));
     return false;
   }
@@ -754,15 +747,15 @@ bool EpicPlay(Shell& shell, const Game& game) {
     entry.arguments += (entry.arguments.empty() ? "" : " ") + sign_in.arguments;
   } else {
     const std::string why = sign_in.status == oe::LaunchSignIn::Status::kSignedOut
-                                ? "You are signed out of Epic Games. Sign in under Settings \xe2\x80\xba Epic Games account."
-                                : "Epic did not answer, so the game can't sign in to Epic.";
+                                ? "已退出 Epic Games 登录。请在设置 » Epic Games 账号中登录。"
+                                : "Epic 未响应，游戏无法登录 Epic。";
     if (!record->can_run_offline) {
-      StorageMessage("PLAY\n" + game.name + "\n" + Upper(why) + " THIS GAME NEEDS EPIC TO START.");
+      StorageMessage("PLAY\n" + game.name + "\n" + Upper(why) + " 此游戏需 Epic 才能启动。");
       note("PWEPIC play canceled sign_in=%s can_run_offline=0", oe::LaunchSignInName(sign_in.status));
       return false;
     }
-    if (!Confirm("EPIC GAMES", game.name, why + " Start it without Epic? A game that uses Epic online may close at once.",
-                 "START", "CANCEL", true, 1)) {
+    if (!Confirm("Epic Games", game.name, why + " 不通过 Epic 启动？使用 Epic 在线服务的游戏可能会立即关闭。",
+                 "启动", "取消", true, 1)) {
       note("PWEPIC play canceled sign_in=%s", oe::LaunchSignInName(sign_in.status));
       return false;
     }
@@ -773,7 +766,7 @@ bool EpicPlay(Shell& shell, const Game& game) {
     playden::platform::ZeroizeSecret(entry.arguments);
     if (record->ownership_token) unlink(ovt_file.c_str());
     note("PWEPIC play canceled command_chars=%zu", entry.image.size() + 3 + entry.arguments.size());
-    StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S COMMAND LINE IS TOO LONG FOR ORBISDESK TO START IT.");
+    StorageMessage("开始\n" + game.name + "\n游戏命令行过长，OrbisDesk 无法启动。");
     return false;
   }
   note("PWEPIC play start image=%s sign_in=%s deployment=%d can_run_offline=%d ownership_token=%d", entry.image.c_str(),
@@ -876,7 +869,7 @@ bool EpicDetailsFor(Shell& shell, const Game& game, bool again, oe::GameDetails*
       } catch (const std::bad_alloc&) {  // the page says Epic did not answer; the title goes on
         answer = oe::GameDetails{};
         answer.status = oe::GameDetails::Status::kFailed;
-        answer.why = "not enough memory";
+        answer.why = "内存不足";
         note("PWEPIC details result=out_of_memory");
       }
       {
@@ -901,7 +894,7 @@ std::string EpicDlcFact(const oe::GameDetails& details) {
   std::uint64_t bytes = 0;
   for (const auto& d : details.dlc) {
     bytes += d.install_bytes;
-    const std::string name = d.title.empty() ? "untitled" : d.title;
+    const std::string name = d.title.empty() ? "未命名" : d.title;
     if (names.size() + name.size() > 90) {
       names += names.empty() ? "" : ", \xe2\x80\xa6";
       break;
@@ -927,9 +920,9 @@ bool EpicNewer(const oe::GameDetails& details, const oe::InstallRecord& record) 
 }
 
 std::string EpicOnlineFact(bool can_run_offline, bool ownership_token) {
-  if (ownership_token) return "Needed to start  \xc2\xb7  the game checks its ownership token";
-  if (!can_run_offline) return "Needed to start";
-  return "Signs in when online  \xc2\xb7  starts offline too";
+  if (ownership_token) return "启动所需  ·  游戏校验所有权令牌";
+  if (!can_run_offline) return "启动所需";
+  return "在线时登录  ·  也可离线启动";
 }
 
 // The page as Steam's games have it (GameViewFor): the cover, a status line, the facts and a note, its buttons in
@@ -938,7 +931,7 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
   bp::GameView view;
   view.frame = FrameFor(shell, bp::kLibrary);
   view.cover = CoverFor(shell, game);
-  view.status_chip = "EPIC GAMES";
+  view.status_chip = "Epic Games";
   const auto& info = shell.info[game.app];
   actions->clear();
   auto add = [&](const std::string& label, bool disabled = false) {
@@ -950,27 +943,25 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
   const bool have = EpicDetailsFor(shell, game, asking_again, &details);
   const bool asking = EpicDetailsAsking(game);
   const bool sized = have && details.status == oe::GameDetails::Status::kOk && !details.installer_only;
-  const std::string checking = asking ? "Asking Epic\xe2\x80\xa6" : "Epic did not answer";
+  const std::string checking = asking ? "正在询问 Epic…" : "Epic 未响应";
   if (DownloadingApp(game.app)) {
     view.state = bp::kDownloading;
     download->Sample();
     const int permille = download->Permille();
     view.progress = permille;
-    view.status = download->cancel.load() ? "STOPPING..."
-                  : (download->epic_update ? "UPDATING \xc2\xb7 " : "DOWNLOADING \xc2\xb7 ") + Percent(permille);
-    add(download->epic_update ? "STOP UPDATE" : "STOP DOWNLOAD", download->cancel.load());
+    view.status = download->cancel.load() ? "正在停止..."
+                  : (download->epic_update ? "更新中 · " : "下载中 · ") + Percent(permille);
+    add(download->epic_update ? "停止更新" : "停止下载", download->cancel.load());
     if (download->epic_update) {
-      view.facts = {{"UPDATE TO", sized ? details.build_version : checking},
-                    {"LOCATION", orbisdesk::StorageWindowsPath(download->root, "")}};
-      view.note = "Only the files that changed are downloaded, beside the game; it stays playable until they go in "
-                  "place. Stopping keeps what was downloaded.";
+      view.facts = {{"更新到", sized ? details.build_version : checking},
+                    {"位置", orbisdesk::StorageWindowsPath(download->root, "")}};
+      view.note = "仅下载有变更的文件，与游戏并存；装入完成前可继续游玩。停止会保留已下载内容。";
       return view;
     }
-    view.facts = {{"DOWNLOAD SIZE", sized ? Size(details.download_bytes) : checking},
-                  {"INSTALL SIZE", sized ? Size(details.install_bytes) : checking},
-                  {"INSTALL TO", orbisdesk::StorageWindowsPath(download->root, "")}};
-    view.note = "The download goes on while you use the rest of OrbisDesk. Follow it under Downloads; stopping keeps "
-                "what was downloaded.";
+    view.facts = {{"下载大小", sized ? Size(details.download_bytes) : checking},
+                  {"安装大小", sized ? Size(details.install_bytes) : checking},
+                  {"安装到", orbisdesk::StorageWindowsPath(download->root, "")}};
+    view.note = "下载在后台继续，可同时使用 OrbisDesk 其他功能。可在下载页查看进度；停止会保留已下载内容。";
     return view;
   }
   if (info.installed) {
@@ -978,69 +969,66 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
     const std::string root = EpicFindRoot(shell, game, true, &storage);
     const auto record = root.empty() ? std::nullopt : oe::ReadInstallRecord(root);
     view.state = bp::kInstalled;
-    view.status = "INSTALLED ON " + Upper(info.drive_name.empty() ? "this console" : info.drive_name);
+    view.status = "已安装到 " + Upper(info.drive_name.empty() ? "本机" : info.drive_name);
     view.cross_hint = true;
     const auto pending = root.empty() ? oe::UpdateStep::kNone : oe::PendingUpdate(root);
     const bool newer = record && sized && EpicNewer(details, *record);
     // an update runs in the one download slot: while another game downloads its buttons wait (StartEpicUpdate)
     const bool other_download = DownloadRunning();
     if (pending == oe::UpdateStep::kApplying) {
-      view.status += "  \xc2\xb7  UPDATE HALF IN PLACE";
-      add("FINISH UPDATE", other_download);
-      add("PLAY", true);
+      view.status += "  ·  更新部分装入";
+      add("完成更新", other_download);
+      add("开始游戏", true);
     } else if (pending == oe::UpdateStep::kStaging) {
-      view.status += "  \xc2\xb7  UPDATE STOPPED";
-      add("PLAY", !record);
-      add("GO ON UPDATING", other_download);
-      add("DISCARD UPDATE");
+      view.status += "  ·  更新已停止";
+      add("开始游戏", !record);
+      add("继续更新", other_download);
+      add("放弃更新");
     } else {
-      if (newer) view.status += "  \xc2\xb7  UPDATE AVAILABLE";
-      add("PLAY", !record);
-      if (newer) add("UPDATE", other_download);
+      if (newer) view.status += "  ·  有可用更新";
+      add("开始游戏", !record);
+      if (newer) add("更新", other_download);
     }
-    if (record && pending != oe::UpdateStep::kApplying) add("EXECUTABLE");
+    if (record && pending != oe::UpdateStep::kApplying) add("可执行文件");
     // as a Steam game's page (2026-12-17): its PS4 tile here, UNINSTALL under OPTIONS, Circle goes back
     if (HomeTilesAvailable()) {
       const bool tile = HomeTileMade(game.app);
-      add(tile ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", !tile && !record);
+      add(tile ? "移除 PS4 磁贴" : "添加到 PS4 主屏幕", !tile && !record);
     }
     view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
-    view.facts.push_back({"SIZE", Size(record && record->install_bytes ? record->install_bytes : info.bytes)});
-    view.facts.push_back({"LOCATION", orbisdesk::StorageWindowsPath(root, "")});
+    view.facts.push_back({"大小", Size(record && record->install_bytes ? record->install_bytes : info.bytes)});
+    view.facts.push_back({"位置", orbisdesk::StorageWindowsPath(root, "")});
     const EpicProgram program = record ? EpicLaunchProgram(root, *record) : EpicProgram{};
     if (record) {
-      view.facts.push_back({"STARTS", program.exe + (program.chosen ? "  \xc2\xb7  CHOSEN" : "")});
-      view.facts.push_back({"VERSION", record->build_version +
+      view.facts.push_back({"启动程序", program.exe + (program.chosen ? "  ·  已选定" : "")});
+      view.facts.push_back({"版本", record->build_version +
                                            (sized && details.build_version != record->build_version
-                                                ? "  \xc2\xb7  EPIC HAS " + details.build_version
+                                                ? "  ·  Epic 版本 " + details.build_version
                                                 : std::string())});
-      view.facts.push_back({"EPIC ONLINE", EpicOnlineFact(record->can_run_offline, record->ownership_token)});
+      view.facts.push_back({"Epic 在线", EpicOnlineFact(record->can_run_offline, record->ownership_token)});
       if (!record->dlc.empty() || (sized && !details.dlc.empty()))
-        view.facts.push_back({"DLC", std::to_string(record->dlc.size()) + " installed" +
+        view.facts.push_back({"DLC", std::to_string(record->dlc.size()) + " 已安装" +
                                          (sized && details.dlc.size() > record->dlc.size()
-                                              ? "  \xc2\xb7  " + std::to_string(details.dlc.size()) + " owned"
+                                              ? "  ·  " + std::to_string(details.dlc.size()) + " 拥有"
                                               : std::string())});
       if (pending == oe::UpdateStep::kApplying) {
-        view.note = "An update was stopped while its files were going in place. Finish update completes it from what "
-                    "was downloaded, without the network; the game can't be played until then.";
+        view.note = "更新在装入文件时被停止。完成更新会基于已下载内容离线补齐；在此之前无法游玩。";
         view.note_warn = true;
       } else if (pending == oe::UpdateStep::kStaging) {
-        view.note = "An update was stopped. Go on updating downloads only what is still missing; discard update deletes "
-                    "what it downloaded. The game stays as it is meanwhile.";
+        view.note = "更新已停止。继续更新只下载仍缺失的部分；放弃更新会删除已下载内容。期间游戏保持原状。";
       } else if (newer) {
-        view.note = "Epic has a newer build. Update downloads only the files that changed, beside the game, and puts "
-                    "them in place once the game isn't running.";
+        view.note = "Epic 有更新版本。更新仅下载有变更的文件，与游戏并存；游戏关闭后再装入。";
       } else if (program.chosen_missing) {
-        view.note = "The program chosen with EXECUTABLE is not in the game's folder any more, so Play starts Epic's, " +
-                    Basename(program.exe) + ". EXECUTABLE chooses another one.";
+        view.note = "通过可执行文件选定的程序已不在游戏目录，开始游戏将启动 Epic 默认程序 " +
+                    Basename(program.exe) + "。可用可执行文件重新选择。";
         view.note_warn = true;
       } else {
-        view.note = "Play signs the game in to Epic with your account, then starts " + Basename(program.exe) +
-                    (program.chosen ? " (chosen with EXECUTABLE)" : "") +
-                    ". The game takes the screen; this page comes back when it closes.";
+        view.note = "开始游戏会用你的账号登录 Epic，然后启动 " + Basename(program.exe) +
+                    (program.chosen ? "（可执行文件选定）" : "") +
+                    "。游戏将全屏显示；关闭后返回本页。";
       }
     } else {
-      view.note = "The game's install record can't be read, so it can't be started. Uninstall it and install it again.";
+      view.note = "无法读取游戏的安装记录，因此无法启动。请卸载后重新安装。";
       view.note_warn = true;
     }
     return view;
@@ -1051,60 +1039,59 @@ bp::GameView EpicGameView(Shell& shell, const Game& game, bool asking_again, std
   // another game downloads: this one can join the queue (its questions asked now) instead
   const bool other_download = DownloadRunning();
   if (IsInstallQueued(game.app)) {
-    view.status = "QUEUED \xc2\xb7 STARTS AFTER THE ACTIVE DOWNLOAD";
-    add("REMOVE FROM QUEUE");
+    view.status = "已排队 · 在当前下载完成后开始";
+    add("移出队列");
   } else if (info.paused) {
-    view.status = "STOPPED  \xc2\xb7  GO ON DOWNLOADS ONLY WHAT IS MISSING";
-    add("GO ON", other_download);
-    if (other_download) add("ADD TO QUEUE");
-    add("DELETE DOWNLOAD");
+    view.status = "已停止  ·  继续仅下载缺失部分";
+    add("继续", other_download);
+    if (other_download) add("加入队列");
+    add("删除下载");
   } else {
-    view.status = sized ? "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(details.install_bytes)
-                  : blocked ? "CAN'T BE INSTALLED HERE"
-                            : "NOT INSTALLED";
-    add("INSTALL", blocked || other_download);
-    if (other_download && !blocked) add("ADD TO QUEUE");
+    view.status = sized ? "未安装  ·  需要 " + Size(details.install_bytes)
+                  : blocked ? "无法在此安装"
+                            : "未安装";
+    add("安装", blocked || other_download);
+    if (other_download && !blocked) add("加入队列");
   }
   orbisdesk::GameStorage target;
-  std::string to = "Asks every time  \xc2\xb7  SETTINGS CHANGES IT";
+  std::string to = "每次询问  ·  由设置更改";
   bool short_of_space = false;
   if (DefaultInstallStorage(&target)) {
     to = DriveShort(target);
     if (target.free.ok) {
-      to += "  \xc2\xb7  " + Size(target.free.bytes) + " free";
+      to += "  ·  " + Size(target.free.bytes) + " 可用";
       short_of_space = sized && target.free.bytes < details.install_bytes;
     }
   }
   if (blocked) {
-    view.facts = {{"EPIC", details.why}};
+    view.facts = {{"Epic", details.why}};
     view.note = details.why;
     view.note_warn = true;
     return view;
   }
-  view.facts = {{"DOWNLOAD SIZE", sized ? Size(details.download_bytes)
-                                        : have && details.installer_only ? "Not known: the build is the game's own "
-                                                                           "installer"
+  view.facts = {{"下载大小", sized ? Size(details.download_bytes)
+                                        : have && details.installer_only ? "未知：此版本为游戏自带安装程序"
                                                                          : checking},
-                {"INSTALL SIZE", sized ? Size(details.install_bytes) : have && details.installer_only ? "Not known" : checking},
-                {"INSTALL TO", to}, {"LANGUAGE", LanguageName(SteamLanguage()) + "  \xc2\xb7  SETTINGS CHANGES IT"}};
+                {"安装大小", sized ? Size(details.install_bytes) : have && details.installer_only ? "未知" : checking},
+                {"安装到", to}, {"语言", LanguageName(SteamLanguage()) + "  ·  由设置更改"}};
   if (have && details.status == oe::GameDetails::Status::kOk) {
-    view.facts.push_back({"VERSION", details.build_version});
-    view.facts.push_back({"STARTS", details.launch_exe});
-    view.facts.push_back({"EPIC ONLINE", EpicOnlineFact(details.can_run_offline, details.ownership_token)});
+    view.facts.push_back({"版本", details.build_version});
+    view.facts.push_back({"启动程序", details.launch_exe});
+    view.facts.push_back({"Epic 在线", EpicOnlineFact(details.can_run_offline, details.ownership_token)});
     if (!details.dlc.empty()) view.facts.push_back({"DLC", EpicDlcFact(details)});
-    if (!details.developer.empty()) view.facts.push_back({"DEVELOPER", details.developer});
+    if (!details.developer.empty()) view.facts.push_back({"开发商", details.developer});
   }
   if (short_of_space) {
-    view.note = "Not enough space on " + DriveShort(target) + ": the game takes " + Size(details.install_bytes) +
-                ". Free some space, or choose another drive under Settings.";
+    view.note = "磁盘 " + DriveShort(target) + " 空间不足：游戏需要 " + Size(details.install_bytes) +
+                "。请释放空间，或在设置中选择其他磁盘。";
     view.note_warn = true;
   } else if (have && details.status == oe::GameDetails::Status::kSignedOut) {
-    view.note = "Sign in under Settings \xe2\x80\xba Epic Games account to install this game.";
+    view.note = "请在设置 » Epic Games 账号中登录后安装此游戏。";
     view.note_warn = true;
   } else {
-    view.note = "Install downloads the game's Windows version from Epic into its own Epic Games folder on the drive" +
-                std::string(have && !details.dlc.empty() ? ", with the DLC you own (counted in the sizes)" : "") +
-                ". You can keep using OrbisDesk while it downloads.";
+    view.note = "安装将从 Epic 下载游戏的 Windows 版本，存入该磁盘独立的 Epic Games 文件夹" +
+                std::string(have && !details.dlc.empty() ? "，含你拥有的 DLC（计入大小）" : "") +
+                "。下载期间可继续使用 OrbisDesk。";
   }
   return view;
 }
@@ -1119,23 +1106,22 @@ void EpicExecutableScreen(Shell& shell, const Game& game, const std::string& roo
   auto windows = [&](const std::string& relative) {
     return relative.empty() || relative == "." ? orbisdesk::StorageWindowsPath(root, "") : orbisdesk::StorageWindowsPath(root, relative);
   };
-  const std::string epics = EpicRelative(record.launch_exe).empty() ? "EPIC'S" : "EPIC'S: " + Basename(EpicRelative(record.launch_exe));
+  const std::string epics = EpicRelative(record.launch_exe).empty() ? "Epic 默认" : "Epic 默认： " + Basename(EpicRelative(record.launch_exe));
   trace_note("PWEPIC launch_exe open chosen=%d", had);
   int selected = 0;
   for (;;) {
     bp::DetailsView view;
-    view.label = "EXECUTABLE";
+    view.label = "可执行文件";
     view.cover = CoverFor(shell, game);
     view.title = game.name;
-    view.rows = {{"Program", edited.set ? windows(edited.program) : epics, false, !edited.set},
-                 {"Start in", edited.set ? windows(edited.folder.empty() ? EpicFolderOf(edited.program) : edited.folder) : "AS EPIC SAYS", false, !edited.set},
-                 {"Launch options", edited.set ? (edited.arguments.empty() ? "NONE" : edited.arguments) : "AS EPIC SAYS", false, !edited.set}};
-    view.buttons = {"SAVE", "USE EPIC'S", "CANCEL"};
+    view.rows = {{"程序", edited.set ? windows(edited.program) : epics, false, !edited.set},
+                 {"起始目录", edited.set ? windows(edited.folder.empty() ? EpicFolderOf(edited.program) : edited.folder) : "按 Epic 默认", false, !edited.set},
+                 {"启动选项", edited.set ? (edited.arguments.empty() ? "无" : edited.arguments) : "按 Epic 默认", false, !edited.set}};
+    view.buttons = {"保存", "用 Epic 默认", "取消"};
     view.selected = selected;
-    view.note = "Play starts the program chosen here, with Epic's sign-in after its launch options. It is kept in the "
-                "game's folder: it stays after restarts and updates. Only programs in the game's folder can be chosen.";
-    view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE"}, {bp::kCross, "", selected < 3 ? "CHANGE" : "SELECT"},
-                  {bp::kNoButton, "OPTIONS", "SAVE"}, {bp::kCircle, "", "CANCEL"}};
+    view.note = "开始游戏将启动此处选定的程序，并在其启动选项之后附加 Epic 登录参数。选择保存在游戏目录：重启与更新后保留。仅可选择游戏目录内的程序。";
+    view.hints = {{bp::kNoButton, bp::kUpDown, "选择"}, {bp::kCross, "", selected < 3 ? "更改" : "选定"},
+                  {bp::kNoButton, "OPTIONS", "保存"}, {bp::kCircle, "", "取消"}};
     Present([&](bp::Painter& p) { bp::DrawDetails(p, view); });
     const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_CROSS |
                                           STEAM_UI_CIRCLE | STEAM_UI_OPTIONS);
@@ -1149,24 +1135,23 @@ void EpicExecutableScreen(Shell& shell, const Game& game, const std::string& roo
       if (!edited.set && !had) return;  // nothing to change
       const bool saved = orbisdesk::WriteLaunchOverride(root, edited);
       note("PWEPIC launch_exe set chosen=%d saved=%d", edited.set, saved);
-      if (!saved) StorageMessage("EXECUTABLE\n" + game.name + "\nTHE CHOICE COULD NOT BE SAVED IN THE GAME'S FOLDER.");
+      if (!saved) StorageMessage("可执行文件\n" + game.name + "\n选择未能保存到游戏目录。");
       return;
     } else if (button == STEAM_UI_CROSS && selected == 5) {
       return;
     } else if (button == STEAM_UI_CROSS && selected == 0) {
-      const std::string program = BrowseFor("CHOOSE THE PROGRAM", {".exe"},
-                                            "The game's folder is first. Only folders, .exe files and shortcuts are shown; "
-                                            "the name on the right is the one the exe carries.",
+      const std::string program = BrowseFor("选择程序", {".exe"},
+                                            "先显示游戏目录。仅显示文件夹、.exe 文件与快捷方式；右侧名称为 exe 自带名称。",
                                             root);
       if (program.empty()) continue;
       const std::string unix_path = orbisdesk::WindowsToUnix(program);
       std::string relative;
       if (unix_path.empty() || !InGameFolder(root, unix_path, &relative) || relative.empty()) {
-        StorageMessage("EXECUTABLE\nCHOOSE A PROGRAM IN THE GAME'S FOLDER (" + Upper(orbisdesk::StorageWindowsPath(root, "")) + ").");
+        StorageMessage("可执行文件\n请在游戏目录内选择程序（" + Upper(orbisdesk::StorageWindowsPath(root, "")) + "）。");
         continue;
       }
       if (!orbisdesk::ReadExeInfo(unix_path).pe) {
-        StorageMessage("EXECUTABLE\nTHIS FILE IS NOT A WINDOWS PROGRAM.");
+        StorageMessage("可执行文件\n此文件不是 Windows 程序。");
         continue;
       }
       edited.set = true;
@@ -1178,25 +1163,25 @@ void EpicExecutableScreen(Shell& shell, const Game& game, const std::string& roo
                              : std::string();
     } else if (button == STEAM_UI_CROSS && selected == 1) {
       if (!edited.set) {
-        StorageMessage("EXECUTABLE\nCHOOSE THE PROGRAM FIRST. UNTIL THEN THE GAME STARTS AS EPIC SAYS.");
+        StorageMessage("可执行文件\n请先选择程序。在此之前游戏将按 Epic 默认启动。");
         continue;
       }
       std::string folder = windows(edited.folder.empty() ? EpicFolderOf(edited.program) : edited.folder);
-      if (!Keyboard("START IN", view.cover, &folder, 240)) continue;
+      if (!Keyboard("起始目录", view.cover, &folder, 240)) continue;
       std::string relative;
       const std::string unix_path = orbisdesk::WindowsToUnix(folder);
       if (unix_path.empty() || !orbisdesk::PathExists(unix_path) || !InGameFolder(root, unix_path, &relative)) {
-        StorageMessage("EXECUTABLE\nTHE FOLDER HAS TO BE THE GAME'S FOLDER OR ONE INSIDE IT.");
+        StorageMessage("可执行文件\n目录必须是游戏目录或其子目录。");
         continue;
       }
       edited.folder = relative.empty() ? "." : relative;
     } else if (button == STEAM_UI_CROSS && selected == 2) {
       if (!edited.set) {
-        StorageMessage("EXECUTABLE\nCHOOSE THE PROGRAM FIRST. UNTIL THEN THE GAME STARTS AS EPIC SAYS.");
+        StorageMessage("可执行文件\n请先选择程序。在此之前游戏将按 Epic 默认启动。");
         continue;
       }
       std::string options = edited.arguments;
-      if (Keyboard("LAUNCH OPTIONS", view.cover, &options, 240)) edited.arguments = options;
+      if (Keyboard("启动选项", view.cover, &options, 240)) edited.arguments = options;
     }
   }
 }
@@ -1215,9 +1200,9 @@ void EpicGameScreen(Shell& shell, const Game& game) {
     shown = actions;
     view.focus = focus;
     view.hints = {{bp::kCross, "", actions.empty() ? "" : actions[static_cast<std::size_t>(focus)]},
-                  {bp::kNoButton, bp::kLeftRight, "ACTIONS"}};
-    if (view.state == bp::kInstalled) view.hints.push_back({bp::kNoButton, "OPTIONS", "UNINSTALL"});
-    view.hints.push_back({bp::kCircle, "", "BACK"});
+                  {bp::kNoButton, bp::kLeftRight, "操作"}};
+    if (view.state == bp::kInstalled) view.hints.push_back({bp::kNoButton, "OPTIONS", "卸载"});
+    view.hints.push_back({bp::kCircle, "", "返回"});
     Present([&](bp::Painter& p) { bp::DrawGame(p, view); });
     const int count = static_cast<int>(actions.size());
     const unsigned keys = STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_OPTIONS;
@@ -1237,42 +1222,42 @@ void EpicGameScreen(Shell& shell, const Game& game) {
     else if (button == STEAM_UI_CROSS) {
       if (view.disabled[static_cast<std::size_t>(focus)]) continue;
       const std::string& action = actions[static_cast<std::size_t>(focus)];
-      if (action == "PLAY") {
+      if (action == "开始游戏") {
         EpicPlay(shell, game);
-      } else if (action == "INSTALL") {
+      } else if (action == "安装") {
         EpicInstall(shell, game);
         if (DownloadingApp(game.app)) return;  // under Downloads now
-      } else if (action == "ADD TO QUEUE") {
+      } else if (action == "加入队列") {
         EpicQueue(shell, game);
-      } else if (action == "REMOVE FROM QUEUE") {
+      } else if (action == "移出队列") {
         RemoveQueuedInstall(game.app);
-      } else if (action == "GO ON") {
+      } else if (action == "继续") {
         EpicResume(shell, game);
         if (DownloadingApp(game.app)) return;
-      } else if (action == "UPDATE" || action == "GO ON UPDATING" || action == "FINISH UPDATE") {
+      } else if (action == "更新" || action == "继续更新" || action == "完成更新") {
         orbisdesk::GameStorage storage;
         const std::string root = EpicFindRoot(shell, game, true, &storage);
         if (!root.empty()) StartEpicUpdate(shell, game, storage, root);
         if (DownloadingApp(game.app)) return;  // under Downloads now
-      } else if (action == "DISCARD UPDATE") {
+      } else if (action == "放弃更新") {
         const std::string root = EpicFindRoot(shell, game, true, nullptr);
         std::string failure;
         if (!root.empty() &&
-            Confirm("EPIC GAMES", "Discard the update of " + game.name + "?",
-                    "What the update downloaded is deleted. The game stays at the build it has.", "DISCARD", "KEEP IT",
+            Confirm("Epic Games", "放弃 " + game.name + " 的更新？",
+                    "已下载的更新内容将被删除。游戏保持当前版本。", "放弃", "保留",
                     true, 1) &&
             !oe::DiscardUpdate(root, &failure))
-          StorageMessage("EPIC GAMES\n" + game.name + "\n" + Upper(failure));
+          StorageMessage("Epic Games\n" + game.name + "\n" + Upper(failure));
         note("PWEPIC update discard ok=%d", failure.empty());
-      } else if (action == "STOP DOWNLOAD" || action == "STOP UPDATE") {
+      } else if (action == "停止下载" || action == "停止更新") {
         if (DownloadingApp(game.app)) download->cancel = true;
         return;
-      } else if (action == "EXECUTABLE") {
+      } else if (action == "可执行文件") {
         orbisdesk::GameStorage storage;
         const std::string root = EpicFindRoot(shell, game, true, &storage);
         const auto record = root.empty() ? std::nullopt : oe::ReadInstallRecord(root);
         if (record) EpicExecutableScreen(shell, game, root, *record);
-      } else if (action == "ADD TO PS4 HOME" || action == "REMOVE PS4 TILE") {
+      } else if (action == "添加到 PS4 主屏幕" || action == "移除 PS4 磁贴") {
         // the tile starts steam-open --store <app>, as the game's shortcuts do: the game starts as PLAY starts it
         if (HomeTileMade(game.app)) {
           HomeTileRemove(game, true);
@@ -1284,11 +1269,11 @@ void EpicGameScreen(Shell& shell, const Game& game) {
           entry.directory = orbisdesk::kLauncherFolder;
           HomeTileAdd(shell, game, entry, {});
         }
-      } else if (action == "UNINSTALL") {
+      } else if (action == "卸载") {
         orbisdesk::GameStorage storage;
         const std::string root = EpicFindRoot(shell, game, true, &storage);
         if (!root.empty()) EpicDelete(shell, game, root, true);
-      } else if (action == "DELETE DOWNLOAD") {
+      } else if (action == "删除下载") {
         const std::string root = EpicFindRoot(shell, game, false, nullptr);
         if (!root.empty()) EpicDelete(shell, game, root, false);
       }

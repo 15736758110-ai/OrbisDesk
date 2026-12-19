@@ -19,7 +19,7 @@ struct CoverPick {
 };
 
 const char* ProviderLabel(const CoverPick& pick) {
-  return pick.provider == "wikipedia" ? "FROM WIKIPEDIA" : "FROM STEAM'S STORE";
+  return pick.provider == "wikipedia" ? "来自 Wikipedia" : "来自 Steam 商店";
 }
 
 long FetchUrl(steam::HttpClient& http, const std::string& url, std::vector<std::uint8_t>* body, std::size_t limit,
@@ -256,8 +256,8 @@ bool Keyboard(const std::string& field, const bp::Cover& cover, std::string* tex
   view.cover = cover;
   view.text = *text;
   view.row = 1;
-  view.hints = {{bp::kCross, "", "TYPE"}, {bp::kSquare, "", "DELETE"}, {bp::kTriangle, "", "SPACE"},
-                {bp::kNoButton, "OPTIONS", "DONE"}, {bp::kCircle, "", "CANCEL"}};
+  view.hints = {{bp::kCross, "", "输入"}, {bp::kSquare, "", "删除"}, {bp::kTriangle, "", "空格"},
+                {bp::kNoButton, "OPTIONS", "完成"}, {bp::kCircle, "", "取消"}};
   auto erase_last = [&] {
     if (view.text.empty()) return;
     std::size_t cut = view.text.size() - 1;
@@ -396,10 +396,10 @@ std::string BrowseFor(const std::string& label, const std::vector<std::string>& 
       view.path = orbisdesk::UnixToWindows(dir);
       view.entries = entries;
       view.selected = selected;
-      view.empty = orbisdesk::PathExists(dir) ? "NOTHING TO SHOW IN THIS FOLDER." : "THIS DRIVE IS NOT CONNECTED.";
+      view.empty = orbisdesk::PathExists(dir) ? "此文件夹中没有可显示内容。" : "此磁盘未连接。";
       view.note = note_text;
-      view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE"}, {bp::kCross, "", "OPEN / SELECT"}, {bp::kNoButton, bp::kLeftRight, "DRIVES"},
-                    {bp::kTriangle, "", "UP ONE FOLDER"}, {bp::kCircle, "", "CANCEL"}};
+      view.hints = {{bp::kNoButton, bp::kUpDown, "选择"}, {bp::kCross, "", "打开 / 选定"}, {bp::kNoButton, bp::kLeftRight, "磁盘"},
+                    {bp::kTriangle, "", "上一级目录"}, {bp::kCircle, "", "取消"}};
       bp::DrawBrowse(p, view);
     });
     const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_CROSS |
@@ -473,14 +473,14 @@ bool ChooseCover(Shell& shell, const orbisdesk::NonSteamGame& game, CoverPick* o
       choice.cover.name = game.name;
       choice.cover.art = &images[i];
       if (pick.provider == "local") {
-        choice.label = "IN THE GAME'S FOLDER";
-        choice.sub = "AN IMAGE NAMED COVER";
+        choice.label = "游戏目录内";
+        choice.sub = "名为 cover 的图片";
       } else if (pick.provider == "wikipedia") {
-        choice.label = "FROM WIKIPEDIA";
-        choice.sub = wiki_term.empty() ? "THE GAME'S ARTICLE" : "FOUND AS " + Upper(wiki_term);
+        choice.label = "来自 Wikipedia";
+        choice.sub = wiki_term.empty() ? "游戏词条" : "以名称 " + Upper(wiki_term);
       } else {
-        choice.label = store_seen == 0 ? "FROM STEAM'S STORE" : "OTHER MATCH \xc2\xb7 STEAM";
-        choice.sub = store_seen == 0 ? "BEST MATCH FOR THE NAME" : std::to_string(store_seen + 1) + " OF " + std::to_string(store_count);
+        choice.label = store_seen == 0 ? "来自 Steam 商店" : "其他匹配 · Steam";
+        choice.sub = store_seen == 0 ? "名称最佳匹配" : std::to_string(store_seen + 1) + " / " + std::to_string(store_count);
         ++store_seen;
       }
       view.choices.push_back(choice);
@@ -489,8 +489,8 @@ bool ChooseCover(Shell& shell, const orbisdesk::NonSteamGame& game, CoverPick* o
     bp::CoverChoice search;
     search.cover.app = game.id;
     search.cover.name = game.name;
-    search.label = "SEARCH WIKIPEDIA";
-    search.sub = wiki_found ? "BY ANOTHER NAME" : "NOTHING FOUND \xc2\xb7 TRY A NAME";
+    search.label = "搜索 Wikipedia";
+    search.sub = wiki_found ? "用其他名称" : "未找到 · 试试其他名称";
     view.choices.push_back(search);
     bp::CoverChoice file;
     file.cover.app = game.id;
@@ -499,25 +499,23 @@ bool ChooseCover(Shell& shell, const orbisdesk::NonSteamGame& game, CoverPick* o
       images.back() = {orbisdesk::Covers::kWidth, orbisdesk::Covers::kHeight, file_pick.pixels.data()};
       file.cover.art = &images.back();
     }
-    file.label = "IMAGE ON THE CONSOLE";
-    file.sub = "A .JPG OR .PNG YOU CHOOSE";
+    file.label = "本机图片";
+    file.sub = "你选择的 .jpg 或 .png";
     view.choices.push_back(file);
     bp::CoverChoice plain;
     plain.cover.app = game.id;
     plain.cover.name = game.name;
-    plain.label = "PLAIN TILE";
-    plain.sub = "COLOUR AND INITIALS";
+    plain.label = "纯色磁贴";
+    plain.sub = "颜色与首字母";
     view.choices.push_back(plain);
     const int n = static_cast<int>(view.choices.size());
     if (selected >= n) selected = n - 1;
     view.selected = selected;
     view.note = found.empty()
-                    ? "No image named cover in the game's folder, and neither Steam's store nor Wikipedia has a game by this "
-                      "name, or they could not be reached. SEARCH WIKIPEDIA looks again by a name you type."
-                    : "Covers come from the game's folder, then Steam's store and Wikipedia, found by the game's name, and are "
-                      "kept on the console. Only the picture is taken.";
-    view.hints = {{bp::kNoButton, bp::kLeftRight, "CHOOSE"}, {bp::kCross, "", selected == search_at ? "SEARCH" : "USE THIS COVER"},
-                  {bp::kCircle, "", "BACK"}};
+                    ? "游戏目录内没有名为 cover 的图片，Steam 商店与 Wikipedia 也未找到同名游戏，或无法连接。可用搜索 Wikipedia 按你输入的名称重新查找。"
+                    : "封面取自游戏目录，其次为 Steam 商店与 Wikipedia，按游戏名称查找并保存在本机。仅取用图片。";
+    view.hints = {{bp::kNoButton, bp::kLeftRight, "选择"}, {bp::kCross, "", selected == search_at ? "搜索" : "使用此封面"},
+                  {bp::kCircle, "", "返回"}};
     Present([&](bp::Painter& p) { bp::DrawCoverChoice(p, view); });
     const unsigned button = steam_ui_wait(STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_CROSS | STEAM_UI_CIRCLE);
     if (button == STEAM_UI_CIRCLE) return false;
@@ -534,13 +532,12 @@ bool ChooseCover(Shell& shell, const orbisdesk::NonSteamGame& game, CoverPick* o
         bp::Cover cover;
         cover.app = game.id;
         cover.name = game.name;
-        if (!Keyboard("SEARCH WIKIPEDIA", cover, &term, 100) || orbisdesk::CleanName(term).empty()) continue;
+        if (!Keyboard("搜索 Wikipedia", cover, &term, 100) || orbisdesk::CleanName(term).empty()) continue;
         term = orbisdesk::CleanName(term);
-        Splash("SEARCHING WIKIPEDIA");
+        Splash("正在搜索 Wikipedia");
         auto again = WikipediaCovers(shell, game.name, game.program, true, 1, term);
         if (again.empty()) {
-          StorageMessage("SEARCH WIKIPEDIA\nNO ARTICLE ABOUT A VIDEO GAME CALLED " + Upper(term) +
-                         " WITH AN IMAGE WAS FOUND, OR WIKIPEDIA COULD NOT BE REACHED.");
+          StorageMessage("搜索 Wikipedia\n未找到名为 " + Upper(term) + " 的带图游戏词条，或无法连接 Wikipedia。");
           continue;
         }
         found.erase(std::remove_if(found.begin(), found.end(), [](const CoverPick& p) { return p.provider == "wikipedia"; }),
@@ -580,7 +577,7 @@ bool DetailsScreen(Shell& shell, orbisdesk::NonSteamGame* game, bool adding, Cov
   int selected = 0;
   for (;;) {
     bp::DetailsView view;
-    view.label = adding ? "ADD A NON-STEAM GAME" : "EDIT";
+    view.label = adding ? "添加非 Steam 游戏" : "编辑";
     view.cover.app = game->id;
     view.cover.name = game->name;
     view.cover.non_steam = true;
@@ -592,19 +589,19 @@ bool DetailsScreen(Shell& shell, orbisdesk::NonSteamGame* game, bool adding, Cov
       view.cover.art = shell.covers.Get(game->id);
     }
     view.title = game->name;
-    const std::string cover_value = *cover_chosen ? (cover->kind == 0 ? ProviderLabel(*cover) : cover->kind == 1 ? "IMAGE ON THE CONSOLE" : "PLAIN TILE")
-                                    : adding     ? "FOUND BY NAME"
-                                                 : "KEEP THE CURRENT ONE";
-    view.rows = {{"Name", game->name, false, false},
-                 {"Program", game->program, false, true},
-                 {"Start in", game->folder, false, true},
-                 {"Launch options", game->options.empty() ? "NONE" : game->options, false, true},
-                 {"Cover", cover_value, false, false}};
-    view.buttons = {adding ? "ADD TO LIBRARY" : "SAVE", "CANCEL"};
+    const std::string cover_value = *cover_chosen ? (cover->kind == 0 ? ProviderLabel(*cover) : cover->kind == 1 ? "本机图片" : "纯色磁贴")
+                                    : adding     ? "按名称找到"
+                                                 : "保留当前封面";
+    view.rows = {{"名称", game->name, false, false},
+                 {"程序", game->program, false, true},
+                 {"起始目录", game->folder, false, true},
+                 {"启动选项", game->options.empty() ? "无" : game->options, false, true},
+                 {"封面", cover_value, false, false}};
+    view.buttons = {adding ? "加入库" : "保存", "取消"};
     view.selected = selected;
-    view.note = adding ? "Adding never changes the game's files or its Desktop and Start shortcuts." : "";
-    view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE"}, {bp::kCross, "", selected < 5 ? "CHANGE" : "SELECT"},
-                  {bp::kNoButton, "OPTIONS", adding ? "ADD TO LIBRARY" : "SAVE"}, {bp::kCircle, "", "CANCEL"}};
+    view.note = adding ? "添加不会改动游戏文件，也不会改动其桌面与开始菜单快捷方式。" : "";
+    view.hints = {{bp::kNoButton, bp::kUpDown, "选择"}, {bp::kCross, "", selected < 5 ? "更改" : "选定"},
+                  {bp::kNoButton, "OPTIONS", adding ? "加入库" : "保存"}, {bp::kCircle, "", "取消"}};
     Present([&](bp::Painter& p) { bp::DrawDetails(p, view); });
     const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_CROSS |
                                           STEAM_UI_CIRCLE | STEAM_UI_OPTIONS);
@@ -619,16 +616,15 @@ bool DetailsScreen(Shell& shell, orbisdesk::NonSteamGame* game, bool adding, Cov
           std::string name = game->name;
           // confirmed, changed or not, the name is the user's: the cover search looks for it from now on (a name
           // edited before 04.86 kept no mark; confirming it again sets one)
-          if (Keyboard("NAME", view.cover, &name, 100) && !name.empty()) {
+          if (Keyboard("名称", view.cover, &name, 100) && !name.empty()) {
             game->name = name;
             game->named = true;
           }
           break;
         }
         case 1: {
-          const std::string program = BrowseFor("CHOOSE THE PROGRAM", {".exe"},
-                                                "Only folders, .exe files and shortcuts are shown. The name on the right is the "
-                                                "one the exe carries.");
+          const std::string program = BrowseFor("选择程序", {".exe"},
+                                                "仅显示文件夹、.exe 文件与快捷方式；右侧名称为 exe 自带名称。");
           if (!program.empty()) {
             game->program = program;
             game->folder = orbisdesk::WindowsFolder(program);
@@ -638,12 +634,12 @@ bool DetailsScreen(Shell& shell, orbisdesk::NonSteamGame* game, bool adding, Cov
         }
         case 2: {
           std::string folder = game->folder;
-          if (Keyboard("START IN", view.cover, &folder, 240) && folder.size() >= 2 && folder[1] == ':') game->folder = folder;
+          if (Keyboard("起始目录", view.cover, &folder, 240) && folder.size() >= 2 && folder[1] == ':') game->folder = folder;
           break;
         }
         case 3: {
           std::string options = game->options;
-          if (Keyboard("LAUNCH OPTIONS", view.cover, &options, 240)) game->options = options;
+          if (Keyboard("启动选项", view.cover, &options, 240)) game->options = options;
           break;
         }
         case 4: {
@@ -687,8 +683,8 @@ bool AddGames(Shell& shell, std::vector<orbisdesk::NonSteamGame> adds, std::vect
     auto& game = adds[i];
     CoverPick pick = covers[i];
     if (!chosen[i]) {
-      Splash(adds.size() == 1 ? "LOOKING FOR A COVER"
-                              : "ADDING " + std::to_string(adds.size()) + " GAMES \xc2\xb7 COVER " + std::to_string(i + 1));
+      Splash(adds.size() == 1 ? "正在查找封面"
+                              : "正在添加 " + std::to_string(adds.size()) + " 个游戏 · 封面 " + std::to_string(i + 1));
       auto found = FindCovers(shell, game, 1);
       if (!found.empty()) pick = std::move(found[0]);
     }
@@ -703,20 +699,19 @@ bool AddGames(Shell& shell, std::vector<orbisdesk::NonSteamGame> adds, std::vect
   }
   const bool ok = StoreGames(games);
   note("PWSTEAM nonsteam added count=%zu store_covers=%d wikipedia=%d local=%d saved=%d", adds.size(), store, wikipedia, local, ok);
-  if (!ok) StorageMessage("ADD A NON-STEAM GAME\nTHE LIST OF GAMES COULD NOT BE SAVED ON THE CONSOLE.");
+  if (!ok) StorageMessage("添加非 Steam 游戏\n游戏列表无法保存到本机。");
   shell.nonsteam_dirty = true;
   return ok;
 }
 
 // One game, browsed for: its details first.
 void AddBrowsed(Shell& shell) {
-  const std::string program = BrowseFor("BROWSE FOR AN EXE", {".exe"},
-                                        "Only folders, .exe files and shortcuts are shown. The name on the right is the one "
-                                        "the exe carries.");
+  const std::string program = BrowseFor("浏览选择 exe", {".exe"},
+                                        "仅显示文件夹、.exe 文件与快捷方式；右侧名称为 exe 自带名称。");
   if (program.empty()) return;
   for (const auto& g : orbisdesk::LoadNonSteamGames(NONSTEAM_FILE))
     if (g.id == orbisdesk::NonSteamId(program)) {
-      StorageMessage("ADD A NON-STEAM GAME\nTHIS PROGRAM IS ALREADY IN THE LIBRARY AS " + Upper(g.name) + ".");
+      StorageMessage("添加非 Steam 游戏\n此程序已在库中，名称为 " + Upper(g.name) + "。");
       return;
     }
   orbisdesk::Candidate c;
@@ -753,15 +748,14 @@ void AddNonSteam(Shell& shell) {
   int selected = 0;
   for (;;) {
     bp::FoundView view;
-    view.subtitle = "FROM DESKTOP AND START SHORTCUTS, AND GAME FOLDERS ON C: AND THE USB DRIVES \xc2\xb7 STEAM GAMES LEFT OUT";
+    view.subtitle = "来自桌面与开始菜单快捷方式，以及 C: 与 USB 磁盘上的游戏文件夹 · 不含 Steam 游戏";
     for (std::size_t i = 0; i < found.size(); ++i)
       view.rows.push_back({found[i].name, found[i].program, found[i].arch, found[i].shortcut, ticked[i]});
     view.selected = selected;
-    view.empty = "NO GAMES WERE FOUND IN SHORTCUTS OR GAME FOLDERS. SQUARE BROWSES FOR AN EXE.";
-    view.note = "Setup, uninstall, update and crash-report programs are left out. A game already in the library is not listed "
-                "again. Names and covers can be changed later on the game's page.";
-    view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE"}, {bp::kCross, "", "TICK"}, {bp::kSquare, "", "BROWSE"},
-                  {bp::kNoButton, "OPTIONS", "ADD TICKED"}, {bp::kCircle, "", "CANCEL"}};
+    view.empty = "未在快捷方式或游戏文件夹中找到游戏。按方块键浏览选择 exe。";
+    view.note = "安装、卸载、更新与崩溃报告程序已排除。已在库中的游戏不再列出。名称与封面可稍后在游戏页面更改。";
+    view.hints = {{bp::kNoButton, bp::kUpDown, "选择"}, {bp::kCross, "", "勾选"}, {bp::kSquare, "", "浏览"},
+                  {bp::kNoButton, "OPTIONS", "添加已勾选"}, {bp::kCircle, "", "取消"}};
     Present([&](bp::Painter& p) { bp::DrawFound(p, view); });
     const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_SQUARE |
                                           STEAM_UI_OPTIONS);
@@ -823,47 +817,46 @@ bp::GameView NonSteamView(Shell& shell, const Game& game, std::vector<NonSteamAc
     view.disabled.push_back(disabled);
     actions->push_back(action);
   };
-  const std::string where = info.drive_name.empty() ? "THIS CONSOLE" : Upper(info.drive_name);
+  const std::string where = info.drive_name.empty() ? "本机" : Upper(info.drive_name);
   const bool running = !info.offline && NonSteamRunning(shell, game);
   if (info.offline) {
     view.state = bp::kOffline;
     view.cover.offline = true;
-    view.status = info.external ? "RECONNECT " + where + " TO PLAY THIS GAME" : "THE PROGRAM IS NOT WHERE IT WAS";
-    add("CHECK AGAIN", kNsCheck);
-    add("EDIT", kNsEdit);
-    view.note = info.external ? "The game stays in the library. Its program is on " + info.letter + ", so it starts again once the drive is back."
-                              : "The program was moved or deleted. Edit points the game at its new place.";
+    view.status = info.external ? "重新连接 " + where + " 以游玩此游戏" : "程序已不在原位置";
+    add("重新检查", kNsCheck);
+    add("编辑", kNsEdit);
+    view.note = info.external ? "游戏仍保留在库中。程序位于 " + info.letter + "，磁盘重新连接后即可再次启动。"
+                              : "程序已被移动或删除。可用编辑将游戏指向新位置。";
     view.note_warn = true;
   } else if (running) {
     view.state = bp::kRunning;
-    view.status = "RUNNING \xc2\xb7 STARTED FROM BIG PICTURE";
-    add(shell.running_app == game.app ? "RESUME GAME" : "RUNNING", kNsResume, shell.running_app != game.app);
-    add("EDIT", kNsEdit, true);
-    view.note = "Close the game before editing or removing it (OPTIONS). The overlay menu's Steam entry brings this page back over a running game.";
+    view.status = "运行中 · 由大屏幕模式启动";
+    add(shell.running_app == game.app ? "继续游戏" : "运行中", kNsResume, shell.running_app != game.app);
+    add("编辑", kNsEdit, true);
+    view.note = "编辑或移除游戏前请先关闭游戏（OPTIONS）。覆盖层菜单的 Steam 入口可在游戏运行时返回本页。";
   } else {
     view.state = bp::kInstalled;
-    view.status = "ON " + where;
+    view.status = "位于 " + where;
     view.cross_hint = InOrbisDesk();  // #217: CROSS TO <the selected button>
-    if (InOrbisDesk()) add("PLAY", kNsPlay);
-    add("CHANGE COVER", kNsCover);
-    add("EDIT", kNsEdit);
-    if (InOrbisDesk() && HomeTilesAvailable()) add(HomeTileMade(game.app) ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", kNsHomeTile);
-    view.note = "Play starts the program through the desktop, the same way Play starts a Steam game. Big Picture comes back when "
-                "the game closes. No Steam emulator is used for a non-Steam game.";
+    if (InOrbisDesk()) add("开始游戏", kNsPlay);
+    add("更换封面", kNsCover);
+    add("编辑", kNsEdit);
+    if (InOrbisDesk() && HomeTilesAvailable()) add(HomeTileMade(game.app) ? "移除 PS4 磁贴" : "添加到 PS4 主屏幕", kNsHomeTile);
+    view.note = "开始游戏会通过桌面启动程序，与启动 Steam 游戏方式相同。游戏关闭后返回大屏幕模式。非 Steam 游戏不使用 Steam 模拟器。";
   }
   const auto exe = info.offline ? orbisdesk::ExeInfo{} : orbisdesk::ReadExeInfo(orbisdesk::WindowsToUnix(game.ns.program));
-  view.facts.push_back({"PROGRAM", game.ns.program});
-  if (exe.pe) view.facts.push_back({"STARTS", orbisdesk::WindowsBasename(game.ns.program) + " \xc2\xb7 " + ArchName(exe.arch)});
-  view.facts.push_back({"START IN", game.ns.folder});
-  view.facts.push_back({"LAUNCH OPTIONS", game.ns.options.empty() ? "None" : game.ns.options});
+  view.facts.push_back({"程序", game.ns.program});
+  if (exe.pe) view.facts.push_back({"启动程序", orbisdesk::WindowsBasename(game.ns.program) + " · " + ArchName(exe.arch)});
+  view.facts.push_back({"起始目录", game.ns.folder});
+  view.facts.push_back({"启动选项", game.ns.options.empty() ? "无" : game.ns.options});
   const auto played = shell.played.find(game.app);
-  view.facts.push_back({"LAST PLAYED", played == shell.played.end() ? "Never from Big Picture" : PlayedWhen(played->second)});
-  view.hints = {{bp::kCross, "", view.buttons.empty() ? "" : view.buttons[0]}, {bp::kNoButton, bp::kLeftRight, "ACTIONS"}};
-  if (view.state == bp::kInstalled) view.hints.push_back({bp::kSquare, "", "CHANGE COVER"});
-  if (view.state != bp::kRunning) view.hints.push_back({bp::kTriangle, "", "EDIT"});
+  view.facts.push_back({"上次游玩", played == shell.played.end() ? "从未在大屏幕模式游玩" : PlayedWhen(played->second)});
+  view.hints = {{bp::kCross, "", view.buttons.empty() ? "" : view.buttons[0]}, {bp::kNoButton, bp::kLeftRight, "操作"}};
+  if (view.state == bp::kInstalled) view.hints.push_back({bp::kSquare, "", "更换封面"});
+  if (view.state != bp::kRunning) view.hints.push_back({bp::kTriangle, "", "编辑"});
   // as a Steam game's UNINSTALL (8ef7c64): OPTIONS, not a button in the row
-  if (view.state != bp::kRunning) view.hints.push_back({bp::kNoButton, "OPTIONS", "REMOVE FROM LIBRARY"});
-  view.hints.push_back({bp::kCircle, "", "BACK"});
+  if (view.state != bp::kRunning) view.hints.push_back({bp::kNoButton, "OPTIONS", "从库中移除"});
+  view.hints.push_back({bp::kCircle, "", "返回"});
   return view;
 }
 
@@ -872,17 +865,17 @@ bp::GameView NonSteamView(Shell& shell, const Game& game, std::vector<NonSteamAc
 // tile goes first; if it cannot (the installer refused), the game stays in the library and the message says why.
 bool RemoveNonSteam(Shell& shell, const Game& game) {
   const bool tile = HomeTileMade(game.app);
-  if (!Confirm("REMOVE FROM LIBRARY", game.name,
-               std::string("The game leaves Big Picture. Its files and its Desktop and Start shortcuts stay where they are.") +
-                   (tile ? " Its PS4 Home tile is removed too." : ""),
-               "REMOVE", "CANCEL", true, 1))
+  if (!Confirm("从库中移除", game.name,
+               std::string("游戏将从大屏幕模式移除。其文件与桌面、开始菜单快捷方式保留在原处。") +
+                   (tile ? " PS4 主屏幕磁贴也将一并移除。" : ""),
+               "移除", "取消", true, 1))
     return false;
   if (tile && !HomeTileRemove(game, false)) return false;
   auto games = orbisdesk::LoadNonSteamGames(NONSTEAM_FILE);
   games.erase(std::remove_if(games.begin(), games.end(), [&](const orbisdesk::NonSteamGame& g) { return g.id == game.app; }),
               games.end());
   if (!StoreGames(games)) {
-    StorageMessage("REMOVE FROM LIBRARY\nTHE LIST OF GAMES COULD NOT BE SAVED ON THE CONSOLE.");
+    StorageMessage("从库中移除\n游戏列表无法保存到本机。");
     return false;
   }
   unlink((std::string(kArtDir) + "/" + std::to_string(game.app) + ".cov").c_str());
@@ -904,14 +897,14 @@ bool EditNonSteam(Shell& shell, const Game& game) {
   // a PS4 Home tile belongs to the program's ID: another program would leave it with no page to remove it from
   const bool tile = HomeTileMade(game.app);
   if (tile && edited.id != game.app) {
-    StorageMessage("EDIT\n" WARN_LINE "THIS GAME HAS A PS4 HOME TILE. REMOVE THE TILE BEFORE CHOOSING ANOTHER PROGRAM.");
+    StorageMessage("编辑\n" WARN_LINE "此游戏已有 PS4 主屏幕磁贴。选择其他程序前请先移除磁贴。");
     return false;
   }
   auto games = orbisdesk::LoadNonSteamGames(NONSTEAM_FILE);
   if (edited.id != game.app)
     for (const auto& g : games)
       if (g.id == edited.id) {
-        StorageMessage("EDIT\nTHAT PROGRAM IS ALREADY IN THE LIBRARY AS " + Upper(g.name) + ".");
+        StorageMessage("编辑\n该程序已在库中，名称为 " + Upper(g.name) + "。");
         return false;
       }
   for (auto& g : games)
@@ -920,7 +913,7 @@ bool EditNonSteam(Shell& shell, const Game& game) {
       g = edited;
     }
   if (!StoreGames(games)) {
-    StorageMessage("EDIT\nTHE LIST OF GAMES COULD NOT BE SAVED ON THE CONSOLE.");
+    StorageMessage("编辑\n游戏列表无法保存到本机。");
     return false;
   }
   const std::string old_cover = std::string(kArtDir) + "/" + std::to_string(game.app) + ".cov";
@@ -944,8 +937,7 @@ bool EditNonSteam(Shell& shell, const Game& game) {
   for (auto& g : shell.library.games)
     if (g.app == game.app) g.name = edited.name, g.ns = edited;
   if (tile && (edited.name != game.ns.name || edited.folder != game.ns.folder || edited.options != game.ns.options))
-    StorageMessage("EDIT\nSAVED. THE PS4 HOME TILE KEEPS THE NAME, FOLDER AND OPTIONS IT WAS MADE WITH: REMOVE IT AND ADD IT "
-                   "AGAIN TO FOLLOW THESE CHANGES.");
+    StorageMessage("编辑\n已保存。PS4 主屏幕磁贴仍沿用创建时的名称、目录与选项：如需跟随这些更改，请移除后重新添加。");
   RefreshGame(shell, game);
   return false;
 }
@@ -1063,20 +1055,18 @@ void SteamExecutableScreen(Shell& shell, const Game& game, const orbisdesk::Inst
   int selected = 0;
   for (;;) {
     bp::DetailsView view;
-    view.label = "EXECUTABLE";
+    view.label = "可执行文件";
     view.cover = CoverFor(shell, game);
     view.title = game.name;
-    const std::string steams = record.executable.empty() ? "STEAM'S ENTRY" : "STEAM'S: " + Basename(record.executable);
-    view.rows = {{"Program", edited.set ? windows(edited.program) : steams, false, !edited.set},
-                 {"Start in", edited.set ? windows(edited.folder.empty() ? program_folder() : edited.folder) : "AS STEAM SAYS", false, !edited.set},
-                 {"Launch options", edited.set ? (edited.arguments.empty() ? "NONE" : edited.arguments) : "AS STEAM SAYS", false, !edited.set}};
-    view.buttons = {"SAVE", "USE STEAM'S", "CANCEL"};
+    const std::string steams = record.executable.empty() ? "Steam 默认入口" : "Steam 默认： " + Basename(record.executable);
+    view.rows = {{"程序", edited.set ? windows(edited.program) : steams, false, !edited.set},
+                 {"起始目录", edited.set ? windows(edited.folder.empty() ? program_folder() : edited.folder) : "按 Steam 默认", false, !edited.set},
+                 {"启动选项", edited.set ? (edited.arguments.empty() ? "无" : edited.arguments) : "按 Steam 默认", false, !edited.set}};
+    view.buttons = {"保存", "用 Steam 默认", "取消"};
     view.selected = selected;
-    view.note = "Play, the game's Desktop and Start shortcuts and Steam links start the program chosen here, in the launch mode "
-                "the game has. It is kept in the game's folder: it stays after restarts, Verify and moves. Only programs in "
-                "the game's folder can be chosen.";
-    view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE"}, {bp::kCross, "", selected < 3 ? "CHANGE" : "SELECT"},
-                  {bp::kNoButton, "OPTIONS", "SAVE"}, {bp::kCircle, "", "CANCEL"}};
+    view.note = "开始游戏、游戏的桌面与开始菜单快捷方式及 Steam 链接都将启动此处选定的程序，沿用游戏原有启动模式。选择保存在游戏目录：重启、校验与移动后保留。仅可选择游戏目录内的程序。";
+    view.hints = {{bp::kNoButton, bp::kUpDown, "选择"}, {bp::kCross, "", selected < 3 ? "更改" : "选定"},
+                  {bp::kNoButton, "OPTIONS", "保存"}, {bp::kCircle, "", "取消"}};
     Present([&](bp::Painter& p) { bp::DrawDetails(p, view); });
     const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_CROSS |
                                           STEAM_UI_CIRCLE | STEAM_UI_OPTIONS);
@@ -1091,7 +1081,7 @@ void SteamExecutableScreen(Shell& shell, const Game& game, const orbisdesk::Inst
       const bool saved = orbisdesk::WriteLaunchOverride(root, edited);
       note("PWSTEAM launch_exe set app=%u chosen=%d saved=%d", game.app, edited.set, saved);
       if (!saved) {
-        StorageMessage("EXECUTABLE\n" + game.name + "\nTHE CHOICE COULD NOT BE SAVED IN THE GAME'S FOLDER.");
+        StorageMessage("可执行文件\n" + game.name + "\n选择未能保存到游戏目录。");
         return;
       }
       ApplyLaunchChange(game, root, record);
@@ -1099,19 +1089,18 @@ void SteamExecutableScreen(Shell& shell, const Game& game, const orbisdesk::Inst
     } else if (button == STEAM_UI_CROSS && selected == 5) {
       return;
     } else if (button == STEAM_UI_CROSS && selected == 0) {
-      const std::string program = BrowseFor("CHOOSE THE PROGRAM", {".exe"},
-                                            "The game's folder is first. Only folders, .exe files and shortcuts are shown; "
-                                            "the name on the right is the one the exe carries.",
+      const std::string program = BrowseFor("选择程序", {".exe"},
+                                            "先显示游戏目录。仅显示文件夹、.exe 文件与快捷方式；右侧名称为 exe 自带名称。",
                                             root);
       if (program.empty()) continue;
       const std::string unix_path = orbisdesk::WindowsToUnix(program);
       std::string relative;
       if (unix_path.empty() || !InGameFolder(root, unix_path, &relative) || relative.empty()) {
-        StorageMessage("EXECUTABLE\nCHOOSE A PROGRAM IN THE GAME'S FOLDER (" + Upper(orbisdesk::StorageWindowsPath(root, "")) + ").");
+        StorageMessage("可执行文件\n请在游戏目录内选择程序（" + Upper(orbisdesk::StorageWindowsPath(root, "")) + "）。");
         continue;
       }
       if (!orbisdesk::ReadExeInfo(unix_path).pe) {
-        StorageMessage("EXECUTABLE\nTHIS FILE IS NOT A WINDOWS PROGRAM.");
+        StorageMessage("可执行文件\n此文件不是 Windows 程序。");
         continue;
       }
       edited.set = true;
@@ -1123,25 +1112,25 @@ void SteamExecutableScreen(Shell& shell, const Game& game, const orbisdesk::Inst
         if (orbisdesk::LowerAscii(launch.executable) == orbisdesk::LowerAscii(relative)) edited.arguments = launch.arguments;
     } else if (button == STEAM_UI_CROSS && selected == 1) {
       if (!edited.set) {
-        StorageMessage("EXECUTABLE\nCHOOSE THE PROGRAM FIRST. UNTIL THEN THE GAME STARTS AS STEAM SAYS.");
+        StorageMessage("可执行文件\n请先选择程序。在此之前游戏将按 Steam 默认启动。");
         continue;
       }
       std::string folder = windows(edited.folder.empty() ? program_folder() : edited.folder);
-      if (!Keyboard("START IN", view.cover, &folder, 240)) continue;
+      if (!Keyboard("起始目录", view.cover, &folder, 240)) continue;
       std::string relative;
       const std::string unix_path = orbisdesk::WindowsToUnix(folder);
       if (unix_path.empty() || !orbisdesk::PathExists(unix_path) || !InGameFolder(root, unix_path, &relative)) {
-        StorageMessage("EXECUTABLE\nTHE FOLDER HAS TO BE THE GAME'S FOLDER OR ONE INSIDE IT.");
+        StorageMessage("可执行文件\n目录必须是游戏目录或其子目录。");
         continue;
       }
       edited.folder = relative.empty() ? "." : relative;
     } else if (button == STEAM_UI_CROSS && selected == 2) {
       if (!edited.set) {
-        StorageMessage("EXECUTABLE\nCHOOSE THE PROGRAM FIRST. UNTIL THEN THE GAME STARTS AS STEAM SAYS.");
+        StorageMessage("可执行文件\n请先选择程序。在此之前游戏将按 Steam 默认启动。");
         continue;
       }
       std::string options = edited.arguments;
-      if (Keyboard("LAUNCH OPTIONS", view.cover, &options, 240)) edited.arguments = options;
+      if (Keyboard("启动选项", view.cover, &options, 240)) edited.arguments = options;
     }
   }
 }

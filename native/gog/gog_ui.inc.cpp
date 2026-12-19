@@ -177,17 +177,16 @@ std::string GogSettingValue() {
     case og::AccountState::kStarting: return "CHECKING...";
     case og::AccountState::kSignedOut: return "SIGN IN";
     case og::AccountState::kWaiting:
-    case og::AccountState::kExchanging: return "SIGNING IN...";
-    case og::AccountState::kSignedIn: return view.username.empty() ? "SIGNED IN" : view.username;
+    case og::AccountState::kExchanging: return "正在登录...";
+    case og::AccountState::kSignedIn: return view.username.empty() ? "已登录" : view.username;
   }
   return "";
 }
 
 void GogSettingText(bp::SettingsView* view) {
-  view->lead = "Your GOG library, next to your Steam games.";
-  view->detail = "Sign in on your phone: scan the code, sign in to GOG there and send back the address GOG shows. "
-                 "Your GOG games show under Library \xe2\x80\xba GOG. Install one from its page, then play it from there.";
-  view->saved = "The sign-in is kept encrypted on the console in /data/orbisdesk/gog.";
+  view->lead = "你的 GOG 游戏库，与 Steam 游戏并列展示。";
+  view->detail = "用手机扫码登录：在手机上登录 GOG，并把 GOG 显示的地址发回。GOG 游戏显示在库 » GOG 下，从其页面安装后即可在那里游玩。";
+  view->saved = "登录信息加密保存在本机 /data/orbisdesk/gog。";
 }
 
 // Settings > GOG account: sign in from the phone, or refresh and sign out
@@ -201,7 +200,7 @@ void GogAccountScreen(Shell& shell) {
     unsigned button = 0;
     switch (view.state) {
       case og::AccountState::kStarting:
-        Splash("GOG: CHECKING THE SAVED SIGN-IN");
+        Splash("GOG：正在检查已保存的登录");
         button = steam_ui_wait_for(STEAM_UI_CIRCLE, 500);
         if (button == STEAM_UI_CIRCLE) return;
         continue;
@@ -215,7 +214,7 @@ void GogAccountScreen(Shell& shell) {
           page.Close();
           gog_account->CancelSignIn();
           shown_url.clear();
-          StorageMessage("GOG\nTHE SIGN-IN CODE EXPIRED. SIGN IN AGAIN FOR A NEW ONE.");
+          StorageMessage("GOG\n验证码已过期。请重新登录以获取新验证码。");
           continue;
         }
         const std::string url = page.Url();
@@ -224,16 +223,14 @@ void GogAccountScreen(Shell& shell) {
         if (key != shown_url || view.message != shown_message) {
           // the address holds the one-time token: on the screen only, never in a log
           if (exchanging)
-            steam_ui_show("SIGN IN TO GOG\nSIGNING IN WITH THE ADDRESS FROM YOUR PHONE..." PAGE_FOOTER "O: CANCEL", nullptr);
+            steam_ui_show("登录 GOG\n正在用手机发来的地址登录..." PAGE_FOOTER "O: 取消", nullptr);
           else
             steam_ui_show(("SIGN IN TO GOG\n" +
                            (view.message.empty() ? std::string() : std::string(WARN_LINE) + Upper(view.message) + "\n") +
-                           "1. SCAN THIS CODE WITH YOUR PHONE. IT OPENS A PAGE ON THIS CONSOLE: THE PHONE HAS TO BE ON "
-                           "THE SAME NETWORK.\n"
-                           "2. OPEN GOG SIGN-IN THERE AND SIGN IN TO GOG.\n"
-                           "3. COPY THE ADDRESS OF THE PAGE GOG OPENS AFTERWARDS, PASTE IT ON THE CONSOLE'S PAGE AND "
-                           "SEND IT.\n"
-                           "THIS SCREEN MOVES ON BY ITSELF. THE CODE WORKS FOR 10 MINUTES." PAGE_FOOTER "O: CANCEL")
+                           "1. 用手机扫描此二维码，它会在本机打开一个页面：手机需与本机处于同一网络。\n"
+                           "2. 在手机上打开 GOG 登录并登录 GOG。\n"
+                           "3. 复制 GOG 随后打开页面的地址，粘贴到本机页面并发送。\n"
+                           "本界面会自动继续。验证码 10 分钟内有效。" PAGE_FOOTER "O: 取消")
                               .c_str(),
                           url.c_str());
           if (!exchanging) note("PWGOG sign-in code shown");
@@ -253,16 +250,14 @@ void GogAccountScreen(Shell& shell) {
         shown_url.clear();
         bp::MessageView message;
         message.label = "GOG";
-        message.title = "Sign in to GOG";
+        message.title = "登录 GOG";
         message.text = (view.message.empty() ? std::string() : view.message + "\n\n") +
-                       "Your GOG games join the library under GOG. You sign in to GOG on your phone, through a page "
-                       "this console serves on your network: OrbisDesk never sees your password. The sign-in is kept "
-                       "encrypted on this console.";
+                       "你的 GOG 游戏归入库中 GOG 一栏。在手机上通过本机在网络中提供的页面登录 GOG：OrbisDesk 不会看到你的密码。登录信息在本机加密保存。";
         message.warn = !view.message.empty();
-        message.buttons = {"SIGN IN", "BACK"};
+        message.buttons = {"登录", "返回"};
         message.focus = focus;
-        message.hints = {{bp::kCross, "", focus == 0 ? "SIGN IN" : "BACK"}, {bp::kNoButton, bp::kLeftRight, "CHOOSE"},
-                         {bp::kCircle, "", "BACK"}};
+        message.hints = {{bp::kCross, "", focus == 0 ? "登录" : "返回"}, {bp::kNoButton, bp::kLeftRight, "选择"},
+                         {bp::kCircle, "", "返回"}};
         Present([&](bp::Painter& p) { bp::DrawMessage(p, message); });
         button = steam_ui_wait_for(STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT, 1000);
         if (button == STEAM_UI_LEFT || button == STEAM_UI_RIGHT) focus = 1 - focus;
@@ -284,16 +279,16 @@ void GogAccountScreen(Shell& shell) {
         }
         bp::MessageView message;
         message.label = "GOG";
-        message.title = view.username.empty() ? "Signed in" : "Signed in as " + view.username;
-        message.text = std::to_string(view.games.size()) + (view.games.size() == 1 ? " game" : " games") +
-                       " under Library \xe2\x80\xba GOG." + (view.loading ? " Asking GOG for your games..." : "") +
+        message.title = view.username.empty() ? "已登录" : "已登录：" + view.username;
+        message.text = std::to_string(view.games.size()) + (view.games.size() == 1 ? " 个游戏" : " 个游戏") +
+                       "，位于库 » GOG。" + (view.loading ? "正在向 GOG 拉取游戏..." : "") +
                        (view.message.empty() ? "" : "\n\n" + view.message);
         message.warn = !view.message.empty();
-        message.buttons = {"REFRESH", "SIGN OUT", "BACK"};
+        message.buttons = {"刷新", "退出登录", "返回"};
         if (focus > 2) focus = 0;
         message.focus = focus;
         message.hints = {{bp::kCross, "", message.buttons[static_cast<std::size_t>(focus)]},
-                         {bp::kNoButton, bp::kLeftRight, "CHOOSE"}, {bp::kCircle, "", "BACK"}};
+                         {bp::kNoButton, bp::kLeftRight, "选择"}, {bp::kCircle, "", "返回"}};
         Present([&](bp::Painter& p) { bp::DrawMessage(p, message); });
         button = steam_ui_wait_for(STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT, 1000);
         if (button == STEAM_UI_LEFT) focus = (focus + 2) % 3;
@@ -301,12 +296,12 @@ void GogAccountScreen(Shell& shell) {
         else if (button == STEAM_UI_CIRCLE || (button == STEAM_UI_CROSS && focus == 2)) return;
         else if (button == STEAM_UI_CROSS && focus == 0) gog_account->Refresh();
         else if (button == STEAM_UI_CROSS && focus == 1 &&
-                 Confirm("GOG", "Sign out of GOG?",
-                         "The saved GOG sign-in and the list of your GOG games are deleted from this console.",
-                         "SIGN OUT", "CANCEL", true, 1)) {
+                 Confirm("GOG", "退出 GOG 登录？",
+                         "将从本机删除已保存的 GOG 登录及 GOG 游戏列表。",
+                         "退出登录", "取消", true, 1)) {
           gog_account->SignOut();
           focus = 0;
-          Splash("GOG: SIGNING OUT");
+          Splash("GOG：正在退出登录");
           for (int i = 0; i < 100 && gog_account->View().state == og::AccountState::kSignedIn; ++i)
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
@@ -412,10 +407,10 @@ void StartGogInstall(Shell& shell, const Game& game, const orbisdesk::GameStorag
     if (d->result.ok && outcome.record.registry_values)
       note("PWGOG install registry_seed armed=%d", orbisdesk::SetRegistrySeedState(job.root, "pending"));
     if (d->result.ok)
-      d->page = "INSTALLED\n" + Upper(job.title) + "\nTHE GAME IS ON " + d->drive + " (" + Size(outcome.record.install_bytes) +
-                ").\nPLAY IT FROM ITS PAGE.";
+      d->page = "已安装\n" + Upper(job.title) + "\n游戏位于 " + d->drive + "（" + Size(outcome.record.install_bytes) +
+                "）。\n可从其页面开始游玩。";
     else if (!d->result.canceled)
-      d->page = "NOT INSTALLED\n" + Upper(job.title) + "\n" + Upper(d->result.failure);
+      d->page = "未安装\n" + Upper(job.title) + "\n" + Upper(d->result.failure);
     d->done = true;
     steam_ui_poke();
   };
@@ -426,7 +421,7 @@ void StartGogInstall(Shell& shell, const Game& game, const orbisdesk::GameStorag
   pthread_attr_destroy(&attributes);
   note("PWGOG install queued threaded=%d external=%d", d->threaded, storage.external);
   if (!d->threaded) {
-    d->result.failure = "the download thread could not be started";
+    d->result.failure = "下载线程未能启动";
     d->done = true;
   }
 }
@@ -435,8 +430,8 @@ void StartGogInstall(Shell& shell, const Game& game, const orbisdesk::GameStorag
 bool GogCanDownload(const Game& game) {
   if (!gog_account) return false;
   if (!DownloadRunning()) return true;
-  StorageMessage("DOWNLOADS\n" + game.name + "\n" + Upper(download->name) +
-                 " IS DOWNLOADING NOW. ADD THIS GAME TO THE QUEUE, OR INSTALL IT ONCE THAT ONE HAS FINISHED.");
+  StorageMessage("下载\n" + game.name + "\n" + Upper(download->name) +
+                 " 正在下载。可将此游戏加入队列，或等该下载完成后再安装。");
   return false;
 }
 
@@ -452,7 +447,7 @@ const StoreFolder kGogFolder{og::kExternalGogGames, [](const orbisdesk::GameStor
 void GogQueue(Shell& shell, const Game& game) {
   if (!gog_account) return;
   if (IsInstallQueued(game.app) || DownloadingApp(game.app)) {
-    StorageMessage("DOWNLOAD QUEUE\n" + game.name + " IS ALREADY DOWNLOADING OR QUEUED.");
+    StorageMessage("下载队列\n" + game.name + " 已在下载或排队中。");
     return;
   }
   orbisdesk::GameStorage storage;
@@ -461,7 +456,7 @@ void GogQueue(Shell& shell, const Game& game) {
   if (!stopped) {
     bool make_default = false;
     if (!DefaultInstallStorage(&storage) &&
-        !ChooseStorage("ADD TO QUEUE\n" + game.name, "", &storage, 0, true, &make_default, &kGogFolder))
+        !ChooseStorage("加入队列\n" + game.name, "", &storage, 0, true, &make_default, &kGogFolder))
       return;
     if (make_default) SaveDefaultStorageId(storage.id);
     root = GogRootOn(storage, game.gog_id);
@@ -471,26 +466,26 @@ void GogQueue(Shell& shell, const Game& game) {
   const auto space = orbisdesk::MeasureFreeSpace(root);
   const bool short_of_space = space.ok && sized && space.bytes < details.install_bytes;
   const bool anyway = !space.ok || short_of_space;
-  steam_ui_show(("ADD TO DOWNLOAD QUEUE\n" + game.name +
-                 "\nDOWNLOAD SIZE: " + (sized ? Size(details.download_bytes) : std::string("NOT KNOWN YET")) +
-                 "\nINSTALL SIZE: " + (sized ? Size(details.install_bytes) : std::string("NOT KNOWN YET")) +
-                 "\nFREE ON SELECTED STORAGE: " + (space.ok ? Size(space.bytes) : std::string("COULD NOT BE MEASURED")) +
-                 (short_of_space ? "\n" WARN_LINE "NOT ENOUGH SPACE FOR THE GAME ON THIS DRIVE." : "") +
-                 "\nFOLDER: " + orbisdesk::StorageWindowsPath(root, "") +
-                 (stopped ? "\nTHE STOPPED DOWNLOAD GOES ON THERE, DOWNLOADING ONLY WHAT IS MISSING." : "") +
-                 "\nIT STARTS AFTER " + (DownloadRunning() ? Upper(download->name) : std::string("THE GAMES BEFORE IT")) +
-                 ", WITHOUT ASKING ANYTHING." +
-                 (anyway ? PAGE_FOOTER "X: QUEUE ANYWAY     O: BACK" : PAGE_FOOTER "X: ADD TO QUEUE     O: BACK"))
+  steam_ui_show(("加入下载队列\n" + game.name +
+                 "\n下载大小： " + (sized ? Size(details.download_bytes) : std::string("尚未得知")) +
+                 "\n安装大小： " + (sized ? Size(details.install_bytes) : std::string("尚未得知")) +
+                 "\n所选磁盘可用空间： " + (space.ok ? Size(space.bytes) : std::string("无法测量")) +
+                 (short_of_space ? "\n" WARN_LINE "此磁盘空间不足以安装此游戏。" : "") +
+                 "\n文件夹： " + orbisdesk::StorageWindowsPath(root, "") +
+                 (stopped ? "\n已停止的下载将在此续传，仅下载缺失部分。" : "") +
+                 "\n将在 " + (DownloadRunning() ? Upper(download->name) : std::string("前面排队的游戏")) +
+                 " 之后开始，不再询问。" +
+                 (anyway ? PAGE_FOOTER "X: 仍要加入     O: 返回" : PAGE_FOOTER "X: 加入队列     O: 返回"))
                     .c_str(),
                 nullptr);
   if (steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE) != STEAM_UI_CROSS) return;
   if (!QueueInstall(game.app, {storage.id, "", anyway})) {
-    StorageMessage("DOWNLOAD QUEUE\nTHIS GAME IS ALREADY DOWNLOADING OR QUEUED, OR THE QUEUE IS FULL.");
+    StorageMessage("下载队列\n此游戏已在下载或排队，或队列已满。");
     return;
   }
   note("PWGOG queue added stopped=%d external=%d sized=%d anyway=%d", stopped, storage.external, sized, anyway);
   if (!DownloadRunning()) queued_install_auto_start = true;
-  StorageMessage("DOWNLOAD QUEUE\n" + game.name + " ADDED. IT STARTS AFTER THE GAMES BEFORE IT.");
+  StorageMessage("下载队列\n" + game.name + " 已加入。将在前面排队的游戏之后开始。");
 }
 
 // A queued GOG game's turn (RunQueuedInstall): its stopped download's folder, or the drive it was queued with; nothing
@@ -534,7 +529,7 @@ void GogInstall(Shell& shell, const Game& game) {
   orbisdesk::GameStorage storage;
   const bool preset = DefaultInstallStorage(&storage);
   bool make_default = false;
-  if (!preset && !ChooseStorage("INSTALL\n" + game.name, "", &storage, 0, true, &make_default, &kGogFolder)) return;
+  if (!preset && !ChooseStorage("安装\n" + game.name, "", &storage, 0, true, &make_default, &kGogFolder)) return;
   if (make_default) SaveDefaultStorageId(storage.id);
   note("PWGOG install chosen default_used=%d external=%d", preset, storage.external);
   StartGogInstall(shell, game, storage, GogRootOn(storage, game.gog_id));
@@ -551,23 +546,22 @@ void GogResume(Shell& shell, const Game& game) {
 
 // Deletes the game's folder (or a stopped install's), after asking.
 void GogDelete(Shell& shell, const Game& game, const std::string& root, bool installed) {
-  if (!Confirm("GOG", installed ? "Uninstall " + game.name + "?" : "Delete the download of " + game.name + "?",
-               installed ? "The game's files are deleted from this drive. It stays in your GOG library, so you can "
-                           "install it again."
-                         : "What was downloaded so far is deleted. Installing the game later starts from the beginning.",
-               installed ? "UNINSTALL" : "DELETE", "KEEP IT", true, 1))
+  if (!Confirm("GOG", installed ? "卸载 " + game.name + "？" : "删除 " + game.name + " 的下载？",
+               installed ? "将从此磁盘删除游戏文件。它仍保留在你的 GOG 库中，可重新安装。"
+                         : "已下载的内容将被删除。以后安装此游戏需从头开始。",
+               installed ? "卸载" : "删除", "保留", true, 1))
     return;
   if (installed) {  // its shortcuts and PS4 tile go with it, as a Steam game's do
     const auto links = orbisdesk::RemoveStoreShortcuts(game.app, game.name, "GOG");
     note("PWGOG uninstall shortcuts desktop=%s start=%s", links.desktop.c_str(), links.start.c_str());
     if (HomeTileMade(game.app)) HomeTileRemove(game, false);
   }
-  Splash(installed ? "GOG: UNINSTALLING" : "GOG: DELETING THE DOWNLOAD");
+  Splash(installed ? "GOG：正在卸载" : "GOG：正在删除下载");
   const auto removed = orbisdesk::RemoveGameFolder(root, note, nullptr);
   note("PWGOG uninstall installed=%d ok=%d files=%llu failures=%llu", installed, removed.ok,
        static_cast<unsigned long long>(removed.files), static_cast<unsigned long long>(removed.failures));
   if (!removed.ok)
-    StorageMessage("GOG\n" + game.name + "\nSOME FILES COULD NOT BE DELETED. TRY AGAIN, OR CHECK THE DRIVE.");
+    StorageMessage("GOG\n" + game.name + "\n部分文件未能删除。请重试或检查磁盘。");
   RefreshGame(shell, game);
 }
 
@@ -653,11 +647,11 @@ bool GogPlay(Shell& shell, const Game& game) {
   const std::string root = GogFindRoot(shell, game, true, &storage);
   auto record = root.empty() ? std::nullopt : og::ReadInstallRecord(root);
   if (!record) {
-    StorageMessage("PLAY\n" + game.name + "\nTHE GAME IS NOT ON A DRIVE THAT IS CONNECTED NOW.");
+    StorageMessage("开始\n" + game.name + "\n游戏所在磁盘当前未连接。");
     return false;
   }
   if (og::PendingUpdate(root) == og::UpdateStep::kApplying) {  // its files are half the old build's, half the new's
-    StorageMessage("PLAY\n" + game.name + "\nAN UPDATE IS BEING PUT IN PLACE. FINISH UPDATE ON THE GAME'S PAGE FIRST.");
+    StorageMessage("开始\n" + game.name + "\n更新正在装入中。请先在游戏页面完成更新。");
     return false;
   }
   const GogProgram program = GogLaunchProgram(root, *record);
@@ -665,8 +659,8 @@ bool GogPlay(Shell& shell, const Game& game) {
     note("PWGOG play no_program record_exe=%d chosen_missing=%d", !record->launch_exe.empty(), program.chosen_missing);
     StorageMessage("PLAY\n" + game.name +
                    (record->launch_exe.empty()
-                        ? "\nGOG NAMES NO PROGRAM FOR THIS GAME. CHOOSE ONE WITH EXECUTABLE ON ITS PAGE."
-                        : "\nTHE GAME'S PROGRAM IS MISSING. UNINSTALL IT AND INSTALL IT AGAIN."));
+                        ? "\nGOG 未为此游戏指定程序。请在其页面用可执行文件选择一个。"
+                        : "\n游戏程序缺失。请卸载后重新安装。"));
     return false;
   }
   orbisdesk::LaunchEntry entry;
@@ -720,7 +714,7 @@ bool GogPlay(Shell& shell, const Game& game) {
     }
     if (!written || (mkdir(kLaunchPlanDir, 0777) && errno != EEXIST) || !WriteText(plan_base + ".plan", plan, 0644)) {
       if (seed) {
-        StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S REGISTRY VALUES COULD NOT BE PREPARED.");
+        StorageMessage("开始\n" + game.name + "\n无法准备此游戏的注册表项。");
         return false;
       }
       // only redistributables: the game starts without them, and the next Play tries again
@@ -764,8 +758,8 @@ bool GogPlay(Shell& shell, const Game& game) {
 void StartGogUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage& storage, const std::string& root) {
   if (!gog_account) return;
   if (DownloadRunning()) {  // not GogCanDownload: its text is about installing, and an update can't be queued
-    StorageMessage("DOWNLOADS\n" + game.name + "\n" +Upper(download->name) +
-                   " IS DOWNLOADING NOW. UPDATE THIS GAME ONCE IT HAS FINISHED.");
+    StorageMessage("下载\n" + game.name + "\n" +Upper(download->name) +
+                   " 正在下载。请等该下载完成后再更新此游戏。");
     return;
   }
   download = std::make_unique<Download>();
@@ -808,15 +802,14 @@ void StartGogUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage
     if (d->result.ok && outcome.record.registry_values)
       note("PWGOG update registry_seed armed=%d", orbisdesk::SetRegistrySeedState(root, "pending"));
     if (d->result.ok)
-      d->page = "UPDATED\n" + Upper(title) + "\nTHE GAME IS NOW AT BUILD " + outcome.record.build_id + " (" +
-                std::to_string(outcome.staged_files) + " FILES DOWNLOADED, " + std::to_string(outcome.deleted) +
-                " REMOVED).";
+      d->page = "已更新\n" + Upper(title) + "\n游戏当前为版本 " + outcome.record.build_id + "（下载 " +
+                std::to_string(outcome.staged_files) + " 个文件，移除 " + std::to_string(outcome.deleted) + " 个）。";
     else if (outcome.waiting_for_game)
-      d->page = "UPDATE READY\n" + Upper(title) +
-                "\nTHE GAME WAS RUNNING. FINISH UPDATE ON ITS PAGE PUTS THE NEW FILES IN PLACE, WITHOUT DOWNLOADING AGAIN.";
+      d->page = "更新就绪\n" + Upper(title) +
+                "\n游戏当时正在运行。在其页面完成更新即可装入新文件，无需再次下载。";
     else if (!d->result.canceled)
-      d->page = "NOT UPDATED\n" + Upper(title) + "\n" + Upper(d->result.failure) +
-                " THE GAME STAYS AS IT WAS; UPDATE GOES ON FROM WHAT WAS DOWNLOADED.";
+      d->page = "未更新\n" + Upper(title) + "\n" + Upper(d->result.failure) +
+                " 游戏保持原状；更新将基于已下载内容继续。";
     d->done = true;
     steam_ui_poke();
   };
@@ -827,7 +820,7 @@ void StartGogUpdate(Shell& shell, const Game& game, const orbisdesk::GameStorage
   pthread_attr_destroy(&attributes);
   note("PWGOG update queued threaded=%d step=%s", d->threaded, og::UpdateStepName(og::PendingUpdate(root)));
   if (!d->threaded) {
-    d->result.failure = "the download thread could not be started";
+    d->result.failure = "下载线程未能启动";
     d->done = true;
   }
 }
@@ -954,27 +947,25 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
   const bool have = GogDetailsFor(shell, game, asking_again, &details);
   const bool asking = GogDetailsAsking(game);
   const bool sized = have && details.status == og::GameDetails::Status::kOk;
-  const std::string checking = asking ? "Asking GOG\xe2\x80\xa6" : "GOG did not answer";
+  const std::string checking = asking ? "正在询问 GOG…" : "GOG 未响应";
   if (DownloadingApp(game.app)) {
     view.state = bp::kDownloading;
     download->Sample();
     const int permille = download->Permille();
     view.progress = permille;
-    view.status = download->cancel.load() ? "STOPPING..."
-                  : (download->gog_update ? "UPDATING \xc2\xb7 " : "DOWNLOADING \xc2\xb7 ") + Percent(permille);
-    add(download->gog_update ? "STOP UPDATE" : "STOP DOWNLOAD", download->cancel.load());
+    view.status = download->cancel.load() ? "正在停止..."
+                  : (download->gog_update ? "更新中 · " : "下载中 · ") + Percent(permille);
+    add(download->gog_update ? "停止更新" : "停止下载", download->cancel.load());
     if (download->gog_update) {
-      view.facts = {{"UPDATE TO", sized ? "Build " + details.build_id : checking},
-                    {"LOCATION", orbisdesk::StorageWindowsPath(download->root, "")}};
-      view.note = "Only the files that changed are downloaded, beside the game; it stays playable until they go in "
-                  "place. Stopping keeps what was downloaded.";
+      view.facts = {{"更新到", sized ? "版本 " + details.build_id : checking},
+                    {"位置", orbisdesk::StorageWindowsPath(download->root, "")}};
+      view.note = "仅下载有变更的文件，与游戏并存；装入完成前可继续游玩。停止会保留已下载内容。";
       return view;
     }
-    view.facts = {{"DOWNLOAD SIZE", sized ? Size(details.download_bytes) : checking},
-                  {"INSTALL SIZE", sized ? Size(details.install_bytes) : checking},
-                  {"INSTALL TO", orbisdesk::StorageWindowsPath(download->root, "")}};
-    view.note = "The download goes on while you use the rest of OrbisDesk. Follow it under Downloads; stopping keeps "
-                "what was downloaded.";
+    view.facts = {{"下载大小", sized ? Size(details.download_bytes) : checking},
+                  {"安装大小", sized ? Size(details.install_bytes) : checking},
+                  {"安装到", orbisdesk::StorageWindowsPath(download->root, "")}};
+    view.note = "下载在后台继续，可同时使用 OrbisDesk 其他功能。可在下载页查看进度；停止会保留已下载内容。";
     return view;
   }
   if (info.installed) {
@@ -982,7 +973,7 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
     const std::string root = GogFindRoot(shell, game, true, &storage);
     const auto record = root.empty() ? std::nullopt : og::ReadInstallRecord(root);
     view.state = bp::kInstalled;
-    view.status = "INSTALLED ON " + Upper(info.drive_name.empty() ? "this console" : info.drive_name);
+    view.status = "已安装到 " + Upper(info.drive_name.empty() ? "本机" : info.drive_name);
     view.cross_hint = true;
     const auto pending = root.empty() ? og::UpdateStep::kNone : og::PendingUpdate(root);
     const bool newer =
@@ -990,83 +981,79 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
     // one download at a time: an update waits for the running download, as Epic's does
     const bool other_download = DownloadRunning();
     if (pending == og::UpdateStep::kApplying) {
-      view.status += "  \xc2\xb7  UPDATE HALF IN PLACE";
-      add("FINISH UPDATE", other_download);
-      add("PLAY", true);
+      view.status += "  ·  更新部分装入";
+      add("完成更新", other_download);
+      add("开始游戏", true);
     } else if (pending == og::UpdateStep::kReady) {
-      view.status += "  \xc2\xb7  UPDATE READY";
-      add("PLAY", !record);
-      add("FINISH UPDATE", other_download);
-      add("DISCARD UPDATE");
+      view.status += "  ·  更新就绪";
+      add("开始游戏", !record);
+      add("完成更新", other_download);
+      add("放弃更新");
     } else if (pending == og::UpdateStep::kStaging) {
-      view.status += "  \xc2\xb7  UPDATE STOPPED";
-      add("PLAY", !record);
-      add("GO ON UPDATING", other_download);
-      add("DISCARD UPDATE");
+      view.status += "  ·  更新已停止";
+      add("开始游戏", !record);
+      add("继续更新", other_download);
+      add("放弃更新");
     } else {
-      if (newer) view.status += "  \xc2\xb7  UPDATE AVAILABLE";
-      add("PLAY", !record);
-      if (newer) add("UPDATE", other_download);
+      if (newer) view.status += "  ·  有可用更新";
+      add("开始游戏", !record);
+      if (newer) add("更新", other_download);
     }
-    if (record && pending != og::UpdateStep::kApplying) add("EXECUTABLE");
+    if (record && pending != og::UpdateStep::kApplying) add("可执行文件");
     // as a Steam game's page (2026-12-17): its PS4 tile here, UNINSTALL under OPTIONS, Circle goes back
     if (HomeTilesAvailable()) {
       const bool tile = HomeTileMade(game.app);
-      add(tile ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", !tile && !record);
+      add(tile ? "移除 PS4 磁贴" : "添加到 PS4 主屏幕", !tile && !record);
     }
     view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
-    view.facts.push_back({"SIZE", Size(record && record->install_bytes ? record->install_bytes : info.bytes)});
-    view.facts.push_back({"LOCATION", orbisdesk::StorageWindowsPath(root, "")});
+    view.facts.push_back({"大小", Size(record && record->install_bytes ? record->install_bytes : info.bytes)});
+    view.facts.push_back({"位置", orbisdesk::StorageWindowsPath(root, "")});
     const GogProgram program = record ? GogLaunchProgram(root, *record) : GogProgram{};
     if (record) {
-      view.facts.push_back({"STARTS", program.exe.empty() ? std::string("GOG names no program")
-                                                          : program.exe + (program.chosen ? "  \xc2\xb7  CHOSEN" : "")});
-      view.facts.push_back({"VERSION", "Build " + record->build_id +
-                                           (record->generation == 1 ? "  \xc2\xb7  older GOG build" : "") +
+      view.facts.push_back({"启动程序", program.exe.empty() ? std::string("GOG 未指定程序")
+                                                          : program.exe + (program.chosen ? "  ·  已选定" : "")});
+      view.facts.push_back({"版本", "版本 " + record->build_id +
+                                           (record->generation == 1 ? "  ·  旧版 GOG 构建" : "") +
                                            (sized && details.build_id != record->build_id
-                                                ? "  \xc2\xb7  GOG HAS " + details.build_id
+                                                ? "  ·  GOG 版本 " + details.build_id
                                                 : std::string())});
       const std::size_t owned = sized && details.products ? details.products - 1 : 0;
       if (record->products.size() > 1 || owned)
-        view.facts.push_back({"DLC", std::to_string(record->products.size() - 1) + " installed" +
+        view.facts.push_back({"DLC", std::to_string(record->products.size() - 1) + " 已安装" +
                                          (sized && owned != record->products.size() - 1
-                                              ? "  \xc2\xb7  " + std::to_string(owned) + " owned"
+                                              ? "  ·  " + std::to_string(owned) + " 拥有"
                                               : std::string())});
       if (record->registry_values)
-        view.facts.push_back({"REGISTRY", std::to_string(record->registry_values) + " values  \xc2\xb7  " +
-                                              (RegistrySeedArmed(root) ? "set at the next start" : "set")});
+        view.facts.push_back({"注册表", std::to_string(record->registry_values) + " 项  ·  " +
+                                              (RegistrySeedArmed(root) ? "将在下次启动时写入" : "已写入")});
       // GOG's redistributables: run once on the first start, or not needed in OrbisDesk's Wine (og::ChooseRedist)
       const std::string redist = og::RedistSummary(og::PlanRedists(*record), og::ReadRedistDone(root),
                                                    orbisdesk::RegistrySeedPrefixId());
-      if (!redist.empty()) view.facts.push_back({"REDISTRIBUTABLES", redist});
+      if (!redist.empty()) view.facts.push_back({"运行库", redist});
       if (pending == og::UpdateStep::kApplying) {
-        view.note = "An update was stopped while its files were going in place. Finish update completes it from what "
-                    "was downloaded, without the network; the game can't be played until then.";
+        view.note = "更新在装入文件时被停止。完成更新会基于已下载内容离线补齐；在此之前无法游玩。";
         view.note_warn = true;
       } else if (pending == og::UpdateStep::kReady) {
-        view.note = "The update is downloaded. Finish update puts its files in place, without downloading again; "
-                    "discard update deletes it. The game stays as it is meanwhile.";
+        view.note = "更新已下载。完成更新会装入文件，无需再次下载；放弃更新会删除它。期间游戏保持原状。";
       } else if (pending == og::UpdateStep::kStaging) {
-        view.note = "An update was stopped. Go on updating downloads only what is still missing; discard update deletes "
-                    "what it downloaded. The game stays as it is meanwhile.";
+        view.note = "更新已停止。继续更新只下载仍缺失的部分；放弃更新会删除已下载内容。期间游戏保持原状。";
       } else if (newer) {
-        view.note = std::string(details.build_id != record->build_id ? "GOG has a newer build"
-                                                                     : "Your GOG DLC changed") +
-                    ". Update downloads only the files that changed, beside the game, and puts them in place once the "
-                    "game isn't running.";
+        view.note = std::string(details.build_id != record->build_id ? "GOG 有更新版本"
+                                                                     : "你的 GOG DLC 有变更") +
+                    "。更新仅下载有变更的文件，与游戏并存；游戏关闭后再装入。";
       } else if (program.chosen_missing) {
-        view.note = "The program chosen with EXECUTABLE is not in the game's folder any more, so Play starts GOG's, " +
-                    Basename(program.exe) + ". EXECUTABLE chooses another one.";
+        view.note = "通过可执行文件选定的程序已不在游戏目录，开始游戏将启动 GOG 默认程序 " +
+                    Basename(program.exe) + "。可用可执行文件重新选择。";
         view.note_warn = true;
       } else if (program.exe.empty()) {
-        view.note = "GOG names no program to start for this game. EXECUTABLE chooses one in the game's folder.";
+        view.note = "GOG 未为此游戏指定启动程序。可用可执行文件在游戏目录内选择一个。";
         view.note_warn = true;
       } else {
-        view.note = "Play starts " + Basename(program.exe) + (program.chosen ? " (chosen with EXECUTABLE)" : "") +
-                    ". The game takes the screen; this page comes back when it closes.";
+        view.note = "开始游戏将启动 " + Basename(program.exe) + (program.chosen ? "（可执行文件选定）" : "") +
+                    "。游戏将全屏显示；关闭后返回本页。";
       }
     } else {
-      view.note = "The game's install record can't be read, so it can't be started. Uninstall it and install it again.";
+      view.note = "无法读取游戏的安装记录，因此无法启动。请卸载后重新安装。";
       view.note_warn = true;
     }
     return view;
@@ -1076,22 +1063,22 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
   const bool blocked = have && details.status == og::GameDetails::Status::kNotInstallable;
   const bool other_download = DownloadRunning();
   if (IsInstallQueued(game.app)) {
-    view.status = "QUEUED \xc2\xb7 STARTS AFTER THE ACTIVE DOWNLOAD";
-    add("REMOVE FROM QUEUE");
+    view.status = "已排队 · 在当前下载完成后开始";
+    add("移出队列");
   } else if (info.paused) {
-    view.status = "STOPPED  \xc2\xb7  GO ON DOWNLOADS ONLY WHAT IS MISSING";
-    add("GO ON", other_download);
-    if (other_download) add("ADD TO QUEUE");
-    add("DELETE DOWNLOAD");
+    view.status = "已停止  ·  继续仅下载缺失部分";
+    add("继续", other_download);
+    if (other_download) add("加入队列");
+    add("删除下载");
   } else {
-    view.status = sized ? "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(details.install_bytes)
-                  : blocked ? "CAN'T BE INSTALLED HERE"
-                            : "NOT INSTALLED";
-    add("INSTALL", blocked || other_download);
+    view.status = sized ? "未安装  ·  需要 " + Size(details.install_bytes)
+                  : blocked ? "无法在此安装"
+                            : "未安装";
+    add("安装", blocked || other_download);
     if (other_download && !blocked) add("ADD TO QUEUE");
   }
   orbisdesk::GameStorage target;
-  std::string to = "Asks every time  \xc2\xb7  SETTINGS CHANGES IT";
+  std::string to = "每次询问  ·  由设置更改";
   bool short_of_space = false;
   if (DefaultInstallStorage(&target)) {
     to = DriveShort(target);
@@ -1106,26 +1093,26 @@ bp::GameView GogGameView(Shell& shell, const Game& game, bool asking_again, std:
     view.note_warn = true;
     return view;
   }
-  view.facts = {{"DOWNLOAD SIZE", sized ? Size(details.download_bytes) : checking},
-                {"INSTALL SIZE", sized ? Size(details.install_bytes) : checking},
-                {"INSTALL TO", to}, {"LANGUAGE", LanguageName(SteamLanguage()) + "  \xc2\xb7  SETTINGS CHANGES IT"}};
+  view.facts = {{"下载大小", sized ? Size(details.download_bytes) : checking},
+                {"安装大小", sized ? Size(details.install_bytes) : checking},
+                {"安装到", to}, {"语言", LanguageName(SteamLanguage()) + "  ·  由设置更改"}};
   if (sized) {
-    view.facts.push_back({"VERSION", "Build " + details.build_id + (details.generation == 1 ? "  \xc2\xb7  older GOG build" : "")});
-    if (details.products > 1) view.facts.push_back({"DLC", std::to_string(details.products - 1) + " owned, installed with it"});
+    view.facts.push_back({"版本", "版本 " + details.build_id + (details.generation == 1 ? "  ·  旧版 GOG 构建" : "")});
+    if (details.products > 1) view.facts.push_back({"DLC", std::to_string(details.products - 1) + " 拥有，随主程序安装"});
   }
   const std::string developer = GogDeveloper(game);
-  if (!developer.empty()) view.facts.push_back({"DEVELOPER", developer});
+  if (!developer.empty()) view.facts.push_back({"开发商", developer});
   if (short_of_space) {
-    view.note = "Not enough space on " + DriveShort(target) + ": the game takes " + Size(details.install_bytes) +
-                ". Free some space, or choose another drive under Settings.";
+    view.note = "磁盘 " + DriveShort(target) + " 空间不足：游戏需要 " + Size(details.install_bytes) +
+                "。请释放空间，或在设置中选择其他磁盘。";
     view.note_warn = true;
   } else if (have && details.status == og::GameDetails::Status::kSignedOut) {
-    view.note = "Sign in under Settings \xe2\x80\xba GOG account to install this game.";
+    view.note = "请在设置 » GOG 账号中登录后安装此游戏。";
     view.note_warn = true;
   } else {
-    view.note = "Install downloads the game's Windows version from GOG into its own GOG Games folder on the drive" +
-                std::string(sized && details.products > 1 ? ", with the DLC you own (counted in the sizes)" : "") +
-                ". You can keep using OrbisDesk while it downloads.";
+    view.note = "安装将从 GOG 下载游戏的 Windows 版本，存入该磁盘独立的 GOG Games 文件夹" +
+                std::string(sized && details.products > 1 ? "，含你拥有的 DLC（计入大小）" : "") +
+                "。下载期间可继续使用 OrbisDesk。";
   }
   return view;
 }
@@ -1139,23 +1126,22 @@ void GogExecutableScreen(Shell& shell, const Game& game, const std::string& root
     return relative.empty() || relative == "." ? orbisdesk::StorageWindowsPath(root, "") : orbisdesk::StorageWindowsPath(root, relative);
   };
   const std::string task = GogRelative(record.launch_exe);
-  const std::string gogs = task.empty() ? "GOG'S" : "GOG'S: " + Basename(task);
+  const std::string gogs = task.empty() ? "GOG 默认" : "GOG 默认： " + Basename(task);
   trace_note("PWGOG launch_exe open chosen=%d", had);
   int selected = 0;
   for (;;) {
     bp::DetailsView view;
-    view.label = "EXECUTABLE";
+    view.label = "可执行文件";
     view.cover = CoverFor(shell, game);
     view.title = game.name;
-    view.rows = {{"Program", edited.set ? windows(edited.program) : gogs, false, !edited.set},
-                 {"Start in", edited.set ? windows(edited.folder.empty() ? GogFolderOf(edited.program) : edited.folder) : "AS GOG SAYS", false, !edited.set},
-                 {"Launch options", edited.set ? (edited.arguments.empty() ? "NONE" : edited.arguments) : "AS GOG SAYS", false, !edited.set}};
-    view.buttons = {"SAVE", "USE GOG'S", "CANCEL"};
+    view.rows = {{"程序", edited.set ? windows(edited.program) : gogs, false, !edited.set},
+                 {"起始目录", edited.set ? windows(edited.folder.empty() ? GogFolderOf(edited.program) : edited.folder) : "按 GOG 默认", false, !edited.set},
+                 {"启动选项", edited.set ? (edited.arguments.empty() ? "无" : edited.arguments) : "按 GOG 默认", false, !edited.set}};
+    view.buttons = {"保存", "用 GOG 默认", "取消"};
     view.selected = selected;
-    view.note = "Play starts the program chosen here. It is kept in the game's folder: it stays after restarts. Only "
-                "programs in the game's folder can be chosen.";
-    view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE"}, {bp::kCross, "", selected < 3 ? "CHANGE" : "SELECT"},
-                  {bp::kNoButton, "OPTIONS", "SAVE"}, {bp::kCircle, "", "CANCEL"}};
+    view.note = "开始游戏将启动此处选定的程序。选择保存在游戏目录：重启与更新后保留。仅可选择游戏目录内的程序。";
+    view.hints = {{bp::kNoButton, bp::kUpDown, "选择"}, {bp::kCross, "", selected < 3 ? "更改" : "选定"},
+                  {bp::kNoButton, "OPTIONS", "保存"}, {bp::kCircle, "", "取消"}};
     Present([&](bp::Painter& p) { bp::DrawDetails(p, view); });
     const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_CROSS |
                                           STEAM_UI_CIRCLE | STEAM_UI_OPTIONS);
@@ -1169,24 +1155,23 @@ void GogExecutableScreen(Shell& shell, const Game& game, const std::string& root
       if (!edited.set && !had) return;  // nothing to change
       const bool saved = orbisdesk::WriteLaunchOverride(root, edited);
       note("PWGOG launch_exe set chosen=%d saved=%d", edited.set, saved);
-      if (!saved) StorageMessage("EXECUTABLE\n" + game.name + "\nTHE CHOICE COULD NOT BE SAVED IN THE GAME'S FOLDER.");
+      if (!saved) StorageMessage("可执行文件\n" + game.name + "\n选择未能保存到游戏目录。");
       return;
     } else if (button == STEAM_UI_CROSS && selected == 5) {
       return;
     } else if (button == STEAM_UI_CROSS && selected == 0) {
-      const std::string program = BrowseFor("CHOOSE THE PROGRAM", {".exe"},
-                                            "The game's folder is first. Only folders, .exe files and shortcuts are shown; "
-                                            "the name on the right is the one the exe carries.",
+      const std::string program = BrowseFor("选择程序", {".exe"},
+                                            "先显示游戏目录。仅显示文件夹、.exe 文件与快捷方式；右侧名称为 exe 自带名称。",
                                             root);
       if (program.empty()) continue;
       const std::string unix_path = orbisdesk::WindowsToUnix(program);
       std::string relative;
       if (unix_path.empty() || !InGameFolder(root, unix_path, &relative) || relative.empty()) {
-        StorageMessage("EXECUTABLE\nCHOOSE A PROGRAM IN THE GAME'S FOLDER (" + Upper(orbisdesk::StorageWindowsPath(root, "")) + ").");
+        StorageMessage("可执行文件\n请在游戏目录内选择程序（" + Upper(orbisdesk::StorageWindowsPath(root, "")) + "）。");
         continue;
       }
       if (!orbisdesk::ReadExeInfo(unix_path).pe) {
-        StorageMessage("EXECUTABLE\nTHIS FILE IS NOT A WINDOWS PROGRAM.");
+        StorageMessage("可执行文件\n此文件不是 Windows 程序。");
         continue;
       }
       edited.set = true;
@@ -1198,25 +1183,25 @@ void GogExecutableScreen(Shell& shell, const Game& game, const std::string& root
                              : std::string();
     } else if (button == STEAM_UI_CROSS && selected == 1) {
       if (!edited.set) {
-        StorageMessage("EXECUTABLE\nCHOOSE THE PROGRAM FIRST. UNTIL THEN THE GAME STARTS AS GOG SAYS.");
+        StorageMessage("可执行文件\n请先选择程序。在此之前游戏将按 GOG 默认启动。");
         continue;
       }
       std::string folder = windows(edited.folder.empty() ? GogFolderOf(edited.program) : edited.folder);
-      if (!Keyboard("START IN", view.cover, &folder, 240)) continue;
+      if (!Keyboard("起始目录", view.cover, &folder, 240)) continue;
       std::string relative;
       const std::string unix_path = orbisdesk::WindowsToUnix(folder);
       if (unix_path.empty() || !orbisdesk::PathExists(unix_path) || !InGameFolder(root, unix_path, &relative)) {
-        StorageMessage("EXECUTABLE\nTHE FOLDER HAS TO BE THE GAME'S FOLDER OR ONE INSIDE IT.");
+        StorageMessage("可执行文件\n目录必须是游戏目录或其子目录。");
         continue;
       }
       edited.folder = relative.empty() ? "." : relative;
     } else if (button == STEAM_UI_CROSS && selected == 2) {
       if (!edited.set) {
-        StorageMessage("EXECUTABLE\nCHOOSE THE PROGRAM FIRST. UNTIL THEN THE GAME STARTS AS GOG SAYS.");
+        StorageMessage("可执行文件\n请先选择程序。在此之前游戏将按 GOG 默认启动。");
         continue;
       }
       std::string options = edited.arguments;
-      if (Keyboard("LAUNCH OPTIONS", view.cover, &options, 240)) edited.arguments = options;
+      if (Keyboard("启动选项", view.cover, &options, 240)) edited.arguments = options;
     }
   }
 }
@@ -1237,7 +1222,7 @@ void GogGameScreen(Shell& shell, const Game& game) {
     view.focus = focus;
     view.hints = {{bp::kCross, "", actions.empty() ? "" : actions[static_cast<std::size_t>(focus)]},
                   {bp::kNoButton, bp::kLeftRight, "ACTIONS"}};
-    if (view.state == bp::kInstalled) view.hints.push_back({bp::kNoButton, "OPTIONS", "UNINSTALL"});
+    if (view.state == bp::kInstalled) view.hints.push_back({bp::kNoButton, "OPTIONS", "卸载"});
     view.hints.push_back({bp::kCircle, "", "BACK"});
     Present([&](bp::Painter& p) { bp::DrawGame(p, view); });
     const int count = static_cast<int>(actions.size());
@@ -1258,41 +1243,41 @@ void GogGameScreen(Shell& shell, const Game& game) {
     else if (button == STEAM_UI_CROSS) {
       if (view.disabled[static_cast<std::size_t>(focus)]) continue;
       const std::string& action = actions[static_cast<std::size_t>(focus)];
-      if (action == "PLAY") {
+      if (action == "开始游戏") {
         GogPlay(shell, game);
-      } else if (action == "INSTALL") {
+      } else if (action == "安装") {
         GogInstall(shell, game);
         if (DownloadingApp(game.app)) return;  // under Downloads now
-      } else if (action == "ADD TO QUEUE") {
+      } else if (action == "加入队列") {
         GogQueue(shell, game);
-      } else if (action == "REMOVE FROM QUEUE") {
+      } else if (action == "移出队列") {
         RemoveQueuedInstall(game.app);
-      } else if (action == "GO ON") {
+      } else if (action == "继续") {
         GogResume(shell, game);
         if (DownloadingApp(game.app)) return;
-      } else if (action == "UPDATE" || action == "GO ON UPDATING" || action == "FINISH UPDATE") {
+      } else if (action == "更新" || action == "继续更新" || action == "完成更新") {
         orbisdesk::GameStorage storage;
         const std::string root = GogFindRoot(shell, game, true, &storage);
         if (!root.empty()) StartGogUpdate(shell, game, storage, root);
         if (DownloadingApp(game.app)) return;  // under Downloads now
-      } else if (action == "DISCARD UPDATE") {
+      } else if (action == "放弃更新") {
         const std::string root = GogFindRoot(shell, game, true, nullptr);
         std::string failure;
         if (!root.empty() &&
-            Confirm("GOG", "Discard the update of " + game.name + "?",
-                    "What the update downloaded is deleted. The game stays at the build it has.", "DISCARD", "KEEP IT",
+            Confirm("GOG", "放弃 " + game.name + " 的更新？",
+                    "已下载的更新内容将被删除。游戏保持当前版本。", "放弃", "保留",
                     true, 1) &&
             !og::DiscardUpdate(root, &failure))
           StorageMessage("GOG\n" + game.name + "\n" + Upper(failure));
         note("PWGOG update discard ok=%d", failure.empty());
-      } else if (action == "STOP DOWNLOAD" || action == "STOP UPDATE") {
+      } else if (action == "停止下载" || action == "停止更新") {
         if (DownloadingApp(game.app)) download->cancel = true;
         return;
-      } else if (action == "EXECUTABLE") {
+      } else if (action == "可执行文件") {
         const std::string root = GogFindRoot(shell, game, true, nullptr);
         const auto record = root.empty() ? std::nullopt : og::ReadInstallRecord(root);
         if (record) GogExecutableScreen(shell, game, root, *record);
-      } else if (action == "ADD TO PS4 HOME" || action == "REMOVE PS4 TILE") {
+      } else if (action == "添加到 PS4 主屏幕" || action == "移除 PS4 磁贴") {
         // the tile starts steam-open --store <app>, as the game's shortcuts do: the game starts as PLAY starts it
         if (HomeTileMade(game.app)) {
           HomeTileRemove(game, true);
@@ -1304,10 +1289,10 @@ void GogGameScreen(Shell& shell, const Game& game) {
           entry.directory = orbisdesk::kLauncherFolder;
           HomeTileAdd(shell, game, entry, {});
         }
-      } else if (action == "UNINSTALL") {
+      } else if (action == "卸载") {
         const std::string root = GogFindRoot(shell, game, true, nullptr);
         if (!root.empty()) GogDelete(shell, game, root, true);
-      } else if (action == "DELETE DOWNLOAD") {
+      } else if (action == "删除下载") {
         const std::string root = GogFindRoot(shell, game, false, nullptr);
         if (!root.empty()) GogDelete(shell, game, root, false);
       }

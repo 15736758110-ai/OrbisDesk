@@ -338,11 +338,11 @@ static int apply_registry_seed(const WCHAR *seed_path, const WCHAR *state_path, 
     static struct seed_value values[SEED_MAX_VALUES]; size_t count = 0; DWORD bad_line = 0;
     DWORD error = (DWORD)seed_parse(seed_path, values, &count, &bad_line);
     if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) {
-        if (!seed_write_state(state_path, "none\n")) { lstrcpynA(failure, "THE TITLE SEED STATE COULD NOT BE SAVED.", (int)failure_size); return 0; }
+        if (!seed_write_state(state_path, "none\n")) { lstrcpynA(failure, "无法保存标题种子状态。", (int)failure_size); return 0; }
         return 1;
     }
     if (error) {
-        snprintf(failure, failure_size, "REGISTRY SEED IS INVALID (LINE %lu, ERROR %lu).", bad_line, error);
+        snprintf(failure, failure_size, "注册表种子无效（第 %lu 行，错误 %lu）。", bad_line, error);
         seed_write_state(state_path, "failed\n");
         return 0;
     }
@@ -357,25 +357,25 @@ static int apply_registry_seed(const WCHAR *seed_path, const WCHAR *state_path, 
             RegCloseKey(key);
         }
         if (rc) {
-            snprintf(failure, failure_size, "REGISTRY SEED VALUE %u FAILED (ERROR %ld).", (unsigned)(i + 1), rc);
+            snprintf(failure, failure_size, "注册表种子值 %u 写入失败（错误 %ld）。", (unsigned)(i + 1), rc);
             seed_write_state(state_path, "failed\n");
             return 0;
         }
         if (value->hive == HKEY_CURRENT_USER) touched_user = 1; else touched_machine = 1;
     }
     if ((touched_user && RegFlushKey(HKEY_CURRENT_USER)) || (touched_machine && RegFlushKey(HKEY_LOCAL_MACHINE))) {
-        lstrcpynA(failure, "THE REGISTRY SEED COULD NOT BE FLUSHED TO THE PREFIX.", (int)failure_size);
+        lstrcpynA(failure, "无法将注册表种子刷入前缀。", (int)failure_size);
         seed_write_state(state_path, "failed\n");
         return 0;
     }
     char prefix_id[24], applied[40];
     if (!seed_prefix_id(prefix_id, 1)) {
-        lstrcpynA(failure, "THE REGISTRY WAS UPDATED, BUT ITS PREFIX ID COULD NOT BE SAVED.", (int)failure_size);
+        lstrcpynA(failure, "注册表已更新，但前缀 ID 未能保存。", (int)failure_size);
         return 0;
     }
     snprintf(applied, sizeof(applied), "applied %s\n", prefix_id);
     if (!seed_write_state(state_path, applied)) {
-        lstrcpynA(failure, "THE REGISTRY WAS UPDATED, BUT ITS TITLE STATE COULD NOT BE SAVED.", (int)failure_size);
+        lstrcpynA(failure, "注册表已更新，但标题状态未能保存。", (int)failure_size);
         return 0;
     }
     char line[128];
@@ -1017,9 +1017,9 @@ static int start_online(const char *how, unsigned long app, const char *extra)
     const int rc = native_request(request, answer, sizeof(answer));
     if (rc || strcmp(answer, "accepted")) {
         report_run(how, app, args, "online", 0, rc ? (DWORD)rc : ERROR_BUSY);
-        show_utf8(rc ? "OrbisDesk's Steam client can't be reached here, so this game can't start."
-                  : !strcmp(answer, "busy") ? "Steam is preparing another game. Try again in a moment."
-                                            : "Steam could not take this game's start.",
+        show_utf8(rc ? "OrbisDesk 的 Steam 客户端在此处无法连接，游戏无法启动。"
+                  : !strcmp(answer, "busy") ? "Steam 正在准备另一款游戏。请稍后重试。"
+                                            : "Steam 未能接收此游戏的启动。",
                   MB_ICONWARNING);
         return 1;
     }
@@ -1073,7 +1073,7 @@ static int start_plan(const char *how, unsigned long app, const char *extra)
     const int online = !strcmp(state, "online") || !strcmp(state, "client");
     if ((strcmp(state, "ok") && !online) || !image[0]) {
         report_run(how, app, args, "blocked", 0, 0);
-        show_utf8(message[0] ? message : "This game can't be started from here.", MB_ICONWARNING);
+        show_utf8(message[0] ? message : "此游戏无法从此处启动。", MB_ICONWARNING);
         return 1;
     }
     if (seed[0] || seed_state[0]) {
@@ -1228,8 +1228,7 @@ static int play_game(const char *args)
     const int rc = start_plan("shortcut", app, "");
     if (!rc && wait && !game_waited) wait_for_game(app, 0);
     if (rc == 3)
-        show_utf8("This game's start is not prepared yet. Open the Steam client once, or choose Create shortcuts in its "
-                  "Settings.", MB_ICONWARNING);
+        show_utf8("此游戏的启动尚未准备好。请先打开一次 Steam 客户端，或在其设置中选择创建快捷方式。", MB_ICONWARNING);
     return rc == 3 ? 1 : rc;
 }
 
@@ -1378,8 +1377,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR runtime_command
     char answer[260];
     const int rc = native_request("<steam-open>", answer, sizeof(answer));
     if (rc == 1) {
-        MessageBoxW(NULL, L"OrbisDesk's native side could not be reached: the Steam client is not available here.",
-                    L"Open Steam Client", MB_OK | MB_ICONERROR);
+        MessageBoxW(NULL, L"OrbisDesk 的原生侧无法连接：此处不可用 Steam 客户端。",
+                    L"打开 Steam 客户端", MB_OK | MB_ICONERROR);
         return 1;
     }
     if (rc) {

@@ -50,6 +50,32 @@ def set_registry_values(prefix,sections):
 LIBERATION_SERIF=('LiberationSerif-Regular.ttf','LiberationSerif-Bold.ttf','LiberationSerif-Italic.ttf',
                   'LiberationSerif-BoldItalic.ttf')
 
+def stage_cjk_font(root, prefix, font_name='orbis-cjk.ttf'):
+    # OrbisDesk 简体中文子集字体：仓库内以 base64 分片（纯 ASCII，规避二进制连接器损坏）存放，
+    # 构建机解码还原为 TTF 落进 prefix Fonts，并在 system.reg 登记。哈希记在 assets/fonts/orbis-cjk.lock.json。
+    import base64, json
+    asset_dir = root / 'assets' / 'fonts'
+    lock = json.loads((asset_dir / 'orbis-cjk.lock.json').read_text())
+    expected_sha256 = lock['sha256']
+    parts = sorted(asset_dir.glob('orbis-cjk.b64-*'))
+    if not parts:
+        raise ValueError('CJK font base64 shards missing under assets/fonts')
+    b64 = ''.join(p.read_text().strip() for p in parts)
+    data = base64.b64decode(b64)
+    if hashlib.sha256(data).hexdigest() != expected_sha256:
+        raise ValueError('CJK font checksum mismatch: decode hash does not match lock')
+    destination = prefix / 'drive_c/windows/Fonts'
+    if destination.is_symlink() or (destination / 'licenses').is_symlink():
+        raise ValueError('Fonts directory cannot be a symlink')
+    destination.mkdir(parents=True, exist_ok=True)
+    target = destination / font_name
+    if target.is_symlink(): raise ValueError('CJK font destination cannot be a symlink')
+    target.write_bytes(data)
+    set_registry_values(prefix, {
+        r'Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts': {
+            'Orbis CJK (TrueType)': r'C:\\windows\\Fonts\\' + font_name}})
+    return {font_name: hashlib.sha256(data).hexdigest()}
+
 def stage_liberation_serif(archive,expected_sha256,prefix):
     import tarfile
     if hashlib.sha256(pathlib.Path(archive).read_bytes()).hexdigest()!=expected_sha256:

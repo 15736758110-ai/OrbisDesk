@@ -13,6 +13,7 @@
 
 #include <errno.h>
 #include <pthread.h>
+#include <sys/stat.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -184,19 +185,29 @@ int steam_ui_show_requested(void)
   return 1;
 }
 
-/* fonts: Wine's Tahoma from OrbisDesk's prefix, or (the host) STEAM_UI_FONTS */
+/* fonts: the bundled Noto SC subset (orbis-cjk.ttf) carries CJK glyphs and is tried first; Wine's Tahoma
+   stays the Latin fallback. Prefix font, or (the host) the STEAM_UI_FONTS directory. */
 static void load_fonts(void)
 {
+  struct stat probe;
 #ifdef STEAM_HOST
   const char *dir = getenv("STEAM_UI_FONTS");
-  char regular[512], bold[512];
-  snprintf(regular, sizeof(regular), "%s/tahoma.ttf", dir ? dir : "fonts");
-  snprintf(bold, sizeof(bold), "%s/tahomabd.ttf", dir ? dir : "fonts");
+  const char *base = dir ? dir : "fonts";
+  char cjk[512], regular[512], bold[512];
+  snprintf(cjk, sizeof(cjk), "%s/orbis-cjk.ttf", base);
+  const int have_cjk = stat(cjk, &probe) == 0;
+  snprintf(regular, sizeof(regular), "%s/%s", base, have_cjk ? "orbis-cjk.ttf" : "tahoma.ttf");
+  snprintf(bold, sizeof(bold), "%s/%s", base, have_cjk ? "orbis-cjk.ttf" : "tahomabd.ttf");
   const int rc = sd_fonts_load(regular, bold);
 #else
+  const char *cjk = "/data/wine-prefix/drive_c/windows/Fonts/orbis-cjk.ttf";
+  const char *tahoma = "/data/wine-prefix/drive_c/windows/Fonts/tahoma.ttf";
+  const char *tahomabd = "/data/wine-prefix/drive_c/windows/Fonts/tahomabd.ttf";
+  const int have_cjk = stat(cjk, &probe) == 0;
+  const char *regular = have_cjk ? cjk : tahoma;
+  const char *bold = have_cjk ? cjk : tahomabd;
   errno = 0;
-  const int rc = sd_fonts_load("/data/wine-prefix/drive_c/windows/Fonts/tahoma.ttf",
-                               "/data/wine-prefix/drive_c/windows/Fonts/tahomabd.ttf");
+  const int rc = sd_fonts_load(regular, bold);
 #endif
   const int error = errno;
   if (note && (rc || pw_trace_on())) note("PWSTEAM ui fonts=%s errno=%d", rc == 0 ? "tahoma" : rc == 1 ? "tahoma_regular_only" : "bitmap", rc ? error : 0);

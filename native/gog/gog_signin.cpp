@@ -136,17 +136,17 @@ SignInPage::SignInPage(Account& account, std::function<void(const std::string&)>
   state.router.Post("/api/gog/sign-in", [&state](const web::Request& request, const std::string&,
                                                   web::Response& response) {
     if (web::HeaderValue(request, "x-playden-action") != std::optional<std::string>("gog-sign-in"))
-      return web::SendError(response, 403, "Send X-Playden-Action: gog-sign-in to sign in to GOG.");
-    if (!request.content_length) return web::SendError(response, 411, "Send the body's length.");
-    if (*request.content_length > kMaxSignInBody) return web::SendError(response, 413, "The request is larger than 4 KB.");
-    if (!request.read_body) return web::SendError(response, 400, "No body.");
+      return web::SendError(response, 403, "登录 GOG 需发送 X-Playden-Action: gog-sign-in。");
+    if (!request.content_length) return web::SendError(response, 411, "请发送请求体长度。");
+    if (*request.content_length > kMaxSignInBody) return web::SendError(response, 413, "请求大于 4 KB。");
+    if (!request.read_body) return web::SendError(response, 400, "无请求体。");
     std::string body(static_cast<std::size_t>(*request.content_length), '\0');
     std::size_t done = 0;
     while (done < body.size()) {
       const auto count = request.read_body(body.data() + done, body.size() - done);
       if (count <= 0) {
         ZeroizeSecret(body);
-        return web::SendError(response, 400, "The request didn't arrive whole.");
+        return web::SendError(response, 400, "请求未完整到达。");
       }
       done += static_cast<std::size_t>(count);
     }
@@ -170,7 +170,7 @@ SignInPage::SignInPage(Account& account, std::function<void(const std::string&)>
     if (token.empty() || address.empty()) {
       ZeroizeSecret(token);
       ZeroizeSecret(address);
-      return web::SendError(response, 400, "Send the sign-in token and the address.");
+      return web::SendError(response, 400, "请发送登录令牌与地址。");
     }
     auto answer = state.relay->Submit(token, address, request.client);
     ZeroizeSecret(token);
@@ -188,7 +188,7 @@ bool SignInPage::Open(std::string* why) {
   auto& state = *state_;
   state.address = LocalAddress();
   if (state.address.empty()) {
-    *why = "The console isn't on a network. Connect it, then try again.";
+    *why = "本机未连接网络。请连接后重试。";
     state.Log("signin page result=no_address");
     return false;
   }
@@ -199,13 +199,13 @@ bool SignInPage::Open(std::string* why) {
   if (!state.server.Start(options, [&state](const web::Request& request, web::Response& response) {
         state.router.Handle(request, response);
       }, &error)) {
-    *why = "The sign-in page couldn't start on the console. Try again.";
+    *why = "登录页面无法在本机启动。请重试。";
     state.Log("signin page result=listen_failed");
     return false;
   }
   if (!state.relay->Open(++state.request)) {
     state.server.Stop();
-    *why = "The sign-in page couldn't start on the console. Try again.";
+    *why = "登录页面无法在本机启动。请重试。";
     state.Log("signin page result=no_token");
     return false;
   }

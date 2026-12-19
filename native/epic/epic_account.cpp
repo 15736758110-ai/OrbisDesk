@@ -345,8 +345,8 @@ bool Account::Rotate(const std::string& refresh_token) {
   Log(std::string("refresh result=") + TokenName(result.kind) + " status=" + std::to_string(result.status));
   if (result.kind == pe::TokenResult::Kind::kRejected || result.kind == pe::TokenResult::Kind::kCorrectiveAction) {
     Forget(result.kind == pe::TokenResult::Kind::kCorrectiveAction
-               ? "Epic needs you to accept its updated terms at epicgames.com. Then sign in again."
-               : "Your Epic sign-in has expired. Sign in again.");
+               ? "Epic 要求你先在 epicgames.com 同意更新后的条款，然后重新登录。"
+               : "你的 Epic 登录已过期。请重新登录。");
     return false;
   }
   if (result.kind != pe::TokenResult::Kind::kOk) return false;
@@ -379,14 +379,14 @@ bool Account::AccessToken(std::string* token) {
       if (!refresh_token_.empty())
         Publish([](AccountView& view) {
           view.offline = true;
-          view.message = "Epic can't be reached. Your saved games are shown.";
+          view.message = "Epic 无法连接，将显示你已保存的游戏。";
         });
       return false;
     }
     Publish([&](AccountView& view) {
       view.offline = false;
       view.display_name = display_name_;
-      if (view.message.rfind("Epic can't be reached", 0) == 0) view.message.clear();
+      if (view.message.rfind("Epic", 0) == 0) view.message.clear();
     });
   }
   *token = access_token_;
@@ -438,7 +438,7 @@ void Account::DeviceSignIn() {
   auto start = pe::StartDeviceAuthorization(transport_, config_, cancel_);
   Log("device start result=" + std::to_string(static_cast<int>(start.kind)) + " status=" + std::to_string(start.status));
   if (canceled()) return finish("");
-  if (start.kind != pe::DeviceStartResult::Kind::kOk) return finish("Epic can't be reached. Try again.");
+  if (start.kind != pe::DeviceStartResult::Kind::kOk) return finish("Epic 无法连接。请重试。");
   const std::string device_code = start.authorization.device_code;
   const std::string url = start.authorization.verification_uri_complete.empty()
                               ? start.authorization.verification_uri
@@ -462,7 +462,7 @@ void Account::DeviceSignIn() {
     }
     if (std::chrono::steady_clock::now() >= deadline) {
       ZeroizeSecret(code_copy);
-      return finish("The code expired. Sign in again for a new one.");
+      return finish("验证码已过期。请重新登录以获取新验证码。");
     }
     auto poll = pe::PollDeviceAuthorization(transport_, config_, code_copy, cancel_);
     if (poll.kind != pe::DevicePollResult::Kind::kPending)
@@ -482,17 +482,17 @@ void Account::DeviceSignIn() {
         const std::string& fix = poll.continuation_url;
         Log("device corrective action=" + (poll.corrective_action.empty() ? std::string("unnamed") : poll.corrective_action) +
             " page=" + fix.substr(0, fix.find_first_of("?#")));
-        return finish("Epic needs you to accept something on your account first" +
+        return finish("Epic 要求你先在账号中同意一项条款" +
                           (poll.corrective_action.empty() ? std::string() : " (" + poll.corrective_action + ")") +
-                          ". Scan the code with your phone, accept it on Epic's page, then sign in again.",
+                          "。用手机扫码，在 Epic 页面同意后重新登录。",
                       fix);
       }
       case pe::DevicePollResult::Kind::kExpired:
         ZeroizeSecret(code_copy);
-        return finish("The code expired or was refused. Sign in again for a new one.");
+        return finish("验证码已过期或被拒绝。请重新登录以获取新验证码。");
       case pe::DevicePollResult::Kind::kProtocol:
         ZeroizeSecret(code_copy);
-        return finish("Epic's answer wasn't understood. Try again.");
+        return finish("Epic 的响应无法理解。请重试。");
       case pe::DevicePollResult::Kind::kSignedIn: break;
     }
     ZeroizeSecret(code_copy);
@@ -521,7 +521,7 @@ void Account::DeviceSignIn() {
       view.user_code.clear();
       view.verify_url.clear();
       view.display_name = display_name_;
-      view.message = stored == SessionFileError::kNone ? "" : "Signed in, but the sign-in couldn't be saved on the console.";
+      view.message = stored == SessionFileError::kNone ? "" : "已登录，但登录信息未能保存到本机。";
       view.games.clear();
       view.loading = true;
     });
@@ -557,11 +557,11 @@ void Account::LoadLibrary() {
   if (assets.status == pe::ApiStatus::kUnauthorized || records.status == pe::ApiStatus::kUnauthorized) {
     ZeroizeSecret(access_token_);  // the next call refreshes
     ZeroizeSecret(token);
-    return done("Epic refused the library request. Refresh to try again.");
+    return done("Epic 拒绝了游戏列表请求。刷新以重试。");
   }
   if (assets.status != pe::ApiStatus::kOk || records.status != pe::ApiStatus::kOk) {
     ZeroizeSecret(token);
-    return done("Epic can't be reached. Your saved games are shown.");
+    return done("Epic 无法连接，将显示你已保存的游戏。");
   }
   const auto selected = SelectGameAssets(assets.assets, records.records);
   std::map<std::string, LibraryGame> before;
@@ -631,8 +631,8 @@ void Account::LoadLibrary() {
   Publish([&](AccountView& view) {
     view.games = std::move(shown);
     view.loading = false;
-    if (failed) view.message = "Some games' details couldn't be read. Refresh to try again.";
-    else if (view.message.rfind("Some games", 0) == 0 || view.message.rfind("Epic", 0) == 0) view.message.clear();
+    if (failed) view.message = "部分游戏详情读取失败。刷新以重试。";
+    else if (view.message.rfind("部分游戏", 0) == 0 || view.message.rfind("Epic", 0) == 0) view.message.clear();
   });
 }
 

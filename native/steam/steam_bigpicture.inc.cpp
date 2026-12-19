@@ -114,24 +114,24 @@ bool CollectDownload(Installs* installs, bool show, bool start_queued = true) {
   finished.name = download->name;
   finished.ok = result.ok;
   if (epic_update)
-    finished.detail = result.ok ? "UPDATED ON " + download->drive + " \xc2\xb7 PLAY IT FROM ITS PAGE"
+    finished.detail = result.ok ? "已更新到 " + download->drive + " \xc2\xb7 在游戏页面开始"
                       : update_waits && download->gog
-                          ? "UPDATE READY \xc2\xb7 THE GAME WAS RUNNING; FINISH UPDATE ON ITS PAGE PUTS IT IN PLACE"
-                      : update_waits ? "UPDATE READY \xc2\xb7 THE GAME WAS RUNNING; GO ON UPDATING ON ITS PAGE FINISHES IT"
-                      : result.canceled ? "UPDATE STOPPED \xc2\xb7 GO ON UPDATING ON ITS PAGE KEEPS WHAT IT GOT"
-                                        : "NOT UPDATED \xc2\xb7 " + Upper(result.failure) + " \xc2\xb7 THE GAME STAYS AS IT WAS";
+                          ? "更新就绪 \xc2\xb7 游戏正在运行；在其页面完成更新即可生效"
+                      : update_waits ? "更新就绪 \xc2\xb7 游戏正在运行；在其页面继续更新即可完成"
+                      : result.canceled ? "更新已停止 \xc2\xb7 在其页面继续更新可保留已下载内容"
+                                        : "未更新 \xc2\xb7 " + Upper(result.failure) + " \xc2\xb7 游戏保持原状";
   else if (steam_client)
-    finished.detail = result.ok ? "INSTALLED AND VERIFIED \xc2\xb7 GAMES IN ONLINE MODE CAN START"
-                      : result.canceled ? "STOPPED \xc2\xb7 PLAY ON AN ONLINE GAME DOWNLOADS THE REST"
-                                        : "NOT INSTALLED \xc2\xb7 " + Upper(result.failure);
+    finished.detail = result.ok ? "已安装并校验 \xc2\xb7 在线模式游戏可启动"
+                      : result.canceled ? "已停止 \xc2\xb7 启动在线游戏将下载剩余部分"
+                                        : "未安装 \xc2\xb7 " + Upper(result.failure);
   else if (epic)
-    finished.detail = result.ok ? "INSTALLED ON " + download->drive + " \xc2\xb7 PLAY IT FROM ITS PAGE"
-                      : result.canceled ? "PAUSED \xc2\xb7 INSTALL AGAIN TO GO ON"
-                                        : "NOT INSTALLED \xc2\xb7 " + Upper(result.failure);
+    finished.detail = result.ok ? "已安装到 " + download->drive + " \xc2\xb7 在游戏页面开始"
+                      : result.canceled ? "已暂停 \xc2\xb7 重新安装以继续"
+                                        : "未安装 \xc2\xb7 " + Upper(result.failure);
   else
-    finished.detail = result.ok ? "INSTALLED ON " + download->drive + " \xc2\xb7 SHORTCUTS ON THE DESKTOP AND IN START"
-                      : result.canceled ? "PAUSED \xc2\xb7 THE NEXT INSTALL RESUMES IT"
-                                        : "NOT INSTALLED \xc2\xb7 " + result.failure;
+    finished.detail = result.ok ? "已安装到 " + download->drive + " \xc2\xb7 桌面和开始菜单已创建快捷方式"
+                      : result.canceled ? "已暂停 \xc2\xb7 下次安装时续传"
+                                        : "未安装 \xc2\xb7 " + result.failure;
   // a paused game is listed under PAUSED from its folder; a stopped client download has no such place
   // (nor has a stopped update: its game is installed)
   if (!result.canceled || steam_client || epic_update) finished_downloads.insert(finished_downloads.begin(), finished);
@@ -177,10 +177,10 @@ struct StoreRow {
   const char* view;    // its view in Library's column
   const char* filter;  // its name in the store filter
 };
-constexpr StoreRow kStoreRows[kStores] = {{"Steam", "STEAM"}, {"Epic Games", "EPIC"}, {"GOG", "GOG"}, {"Local", "LOCAL"}};
+constexpr StoreRow kStoreRows[kStores] = {{"Steam", "Steam"}, {"Epic Games", "Epic"}, {"GOG", "GOG"}, {"本地", "本地"}};
 constexpr char kEpicView[] = "Epic Games";
 constexpr char kGogView[] = "GOG";
-constexpr char kLocalView[] = "Local";
+constexpr char kLocalView[] = "本地";
 
 struct Shell {
   Shell(Context& c, const playden::StoredSession& s, Library& l, Installs* i)
@@ -265,10 +265,10 @@ void RefreshGame(Shell& shell, const Game& game) {
     info.letter = game.ns.program.size() >= 2 ? Upper(game.ns.program.substr(0, 2)) : "";
     info.external = !info.letter.empty() && info.letter != "C:" && info.letter != "Z:";
     if (info.letter == "C:") info.drive_short = "C: Windows", info.drive_name = "C: Windows";
-    else if (info.letter == "Z:") info.drive_short = "Z: Internal", info.drive_name = "Internal storage";
+    else if (info.letter == "Z:") info.drive_short = "Z: 内置", info.drive_name = "内置存储";
     else if (info.external) {
       info.drive_short = info.letter + " USB " + std::to_string(info.letter[0] - 'D');
-      info.drive_name = info.offline ? info.letter + " (not connected)" : info.drive_short.substr(3);
+      info.drive_name = info.offline ? info.letter + "（未连接）" : info.drive_short.substr(3);
     }
     shell.info[game.app] = info;
     return;
@@ -288,7 +288,7 @@ void RefreshGame(Shell& shell, const Game& game) {
       info.library = storage.library;
     } else {
       info.drive_short = info.letter + " USB";
-      info.drive_name = info.letter.empty() ? "a USB drive" : info.letter + " (not connected)";
+      info.drive_name = info.letter.empty() ? "一个 USB 磁盘" : info.letter + "（未连接）";
     }
     orbisdesk::InstalledRecord record;
     if (!info.offline && orbisdesk::ReadInstallRecord(root, &record)) info.bytes = record.bytes;
@@ -326,7 +326,7 @@ bp::Cover CoverFor(Shell& shell, const Game& game) {
   const auto& info = Info(shell, game);
   bp::Cover cover;
   cover.app = game.app;
-  cover.name = game.family_shared ? game.name + " [FAMILY]" : game.name;
+  cover.name = game.family_shared ? game.name + " [家庭共享]" : game.name;
   cover.art = shell.covers.Get(game.app);
   cover.installed = info.installed;
   cover.offline = info.installed && info.offline;
@@ -350,58 +350,58 @@ bp::Frame FrameFor(Shell& shell, int tab) {
   }
   if (InOrbisDesk()) {
     const auto update = ReleaseUpdateStatus();
-    if (update.phase == ReleaseUpdatePhase::kAvailable) frame.update_banner = "UPDATE " + update.version;
+    if (update.phase == ReleaseUpdatePhase::kAvailable) frame.update_banner = "更新 " + update.version;
   }
   return frame;
 }
 
 std::string ReleaseUpdateValue(const ReleaseUpdateSnapshot& update) {
   switch (update.phase) {
-    case ReleaseUpdatePhase::kIdle: return "CHECK";
-    case ReleaseUpdatePhase::kChecking: return "CHECKING...";
-    case ReleaseUpdatePhase::kUpToDate: return "UP TO DATE";
-    case ReleaseUpdatePhase::kNoRelease: return "NO RELEASE";
-    case ReleaseUpdatePhase::kAvailable: return update.version + " AVAILABLE";
+    case ReleaseUpdatePhase::kIdle: return "检查";
+    case ReleaseUpdatePhase::kChecking: return "正在检查...";
+    case ReleaseUpdatePhase::kUpToDate: return "已是最新";
+    case ReleaseUpdatePhase::kNoRelease: return "无发布版";
+    case ReleaseUpdatePhase::kAvailable: return update.version + " 可更新";
     case ReleaseUpdatePhase::kDownloading:
-      if (update.size && update.done >= update.size) return "VERIFYING...";  // the SHA-256 of the whole package
-      return update.size ? std::to_string(update.done * 100 / update.size) + "%" : "DOWNLOADING...";
-    case ReleaseUpdatePhase::kDownloaded: return "DOWNLOADED";
-    case ReleaseUpdatePhase::kFailed: return "RETRY CHECK";
+      if (update.size && update.done >= update.size) return "正在校验...";  // the SHA-256 of the whole package
+      return update.size ? std::to_string(update.done * 100 / update.size) + "%" : "下载中...";
+    case ReleaseUpdatePhase::kDownloaded: return "已下载";
+    case ReleaseUpdatePhase::kFailed: return "重新检查";
   }
-  return "CHECK";
+  return "检查";
 }
 
 void DescribeReleaseUpdate(const ReleaseUpdateSnapshot& update, bp::SettingsView* view) {
-  view->lead = "Check for the latest published OrbisDesk release. Drafts and CI artifacts are ignored.";
+  view->lead = "检查 OrbisDesk 最新已发布版本，草稿与 CI 产物不计入。";
   switch (update.phase) {
     case ReleaseUpdatePhase::kIdle:
-      view->detail = "Press X to check GitHub. An available package is downloaded only after you choose it.";
+      view->detail = "按 X 检查 GitHub；有可用安装包时，需你确认后才下载。";
       break;
     case ReleaseUpdatePhase::kChecking:
-      view->detail = "Checking GitHub for the latest published OrbisDesk release...";
+      view->detail = "正在 GitHub 检查 OrbisDesk 最新已发布版本...";
       break;
     case ReleaseUpdatePhase::kUpToDate:
-      view->detail = "OrbisDesk " + update.version + " is up to date. Press X to check again.";
+      view->detail = "OrbisDesk " + update.version + " 已是最新。按 X 重新检查。";
       break;
     case ReleaseUpdatePhase::kNoRelease:
-      view->detail = "There is no published OrbisDesk release with an installable package.";
+      view->detail = "没有带可安装包的 OrbisDesk 发布版。";
       break;
     case ReleaseUpdatePhase::kAvailable:
-      view->detail = "Version " + update.version + " is available (" + Size(update.size) + "). Press X to download it to /data/pkg.";
+      view->detail = "版本 " + update.version + " 可用（" + Size(update.size) + "）。按 X 下载到 /data/pkg。";
       break;
     case ReleaseUpdatePhase::kDownloading:
       if (update.size && update.done >= update.size) {
-        view->detail = "Checking the downloaded " + update.version + " package's SHA-256. This takes about a minute.";
+        view->detail = "正在校验已下载 " + update.version + " 安装包的 SHA-256，约需一分钟。";
         break;
       }
-      view->detail = "Downloading " + update.version + ": " + Size(update.done) + " of " + Size(update.size) +
-                     " to /data/pkg. The package is SHA-256 verified; it will not install itself.";
+      view->detail = "正在下载 " + update.version + "：" + Size(update.done) + " / " + Size(update.size) +
+                     " 到 /data/pkg。安装包会做 SHA-256 校验，不会自行安装。";
       break;
     case ReleaseUpdatePhase::kDownloaded:
-      view->detail = "Package downloaded and SHA-256 verified. Install it with GoldHEN Package Installer: " + update.path;
+      view->detail = "安装包已下载并通过 SHA-256 校验。用 GoldHEN 包安装器安装：" + update.path;
       break;
     case ReleaseUpdatePhase::kFailed:
-      view->detail = update.error + " Press X to check again.";
+      view->detail = update.error + " 按 X 重新检查。";
       break;
   }
 }
@@ -416,7 +416,7 @@ std::vector<const Game*> Sorted(Shell& shell, std::vector<const Game*> games) {
     });
   return games;
 }
-const char* SortName(int sort) { return sort == 1 ? "SIZE" : sort == 2 ? "LAST PLAYED" : "NAME A\xe2\x80\x93Z"; }
+const char* SortName(int sort) { return sort == 1 ? "大小" : sort == 2 ? "最近游玩" : "名称 A\xe2\x80\x93Z"; }
 
 // the library's views: All Games and Installed, then one per store (Steam always, Epic Games once signed in or while
 // its games are listed, Local in OrbisDesk or once a local game is added), Favorites, then one per drive holding
@@ -438,7 +438,7 @@ std::vector<int> FilterStores(Shell& shell) {
 const char* FilterName(int store) { return store < 0 ? "ALL" : kStoreRows[store].filter; }
 LibraryViews Views(Shell& shell) {
   LibraryViews views;
-  views.names = {"All Games", "Installed"};
+  views.names = {"全部游戏", "已安装"};
   views.games.resize(kViewFixed);
   std::map<std::string, std::vector<const Game*>> drives;
   std::vector<const Game*> stores[kStores], favorites;
@@ -460,7 +460,7 @@ LibraryViews Views(Shell& shell) {
     views.names.push_back(kStoreRows[store].view);
     views.games.push_back(stores[store]);
   }
-  views.names.push_back("Favorites");
+  views.names.push_back("收藏");
   views.games.push_back(favorites);
   views.separator = drives.empty() ? -1 : static_cast<int>(views.names.size());
   for (auto& [name, games] : drives) {
@@ -496,9 +496,9 @@ HomeShelves Shelves(Shell& shell) {
     for (const auto& game : shell.library.games)
       if (game.app == download->app && !Info(shell, game).installed) shelves.first.insert(shelves.first.begin(), &game);
   }
-  shelves.first_title = "CONTINUE PLAYING";
+  shelves.first_title = "继续游玩";
   if (shelves.first.empty()) {
-    shelves.first_title = "IN YOUR LIBRARY";
+    shelves.first_title = "库中";
     for (const auto& game : shell.library.games) {
       if (shelves.first.size() >= 20) break;
       shelves.first.push_back(&game);
@@ -516,8 +516,8 @@ bp::HomeView HomeViewFor(Shell& shell, const HomeShelves& shelves) {
   for (const auto* game : shelves.second) view.second.push_back(CoverFor(shell, *game));
   view.shelf = shell.home_shelf;
   view.index = shell.home_index[shell.home_shelf];
-  view.empty_second = shell.library.games.empty() ? "THIS ACCOUNT HAS NO GAMES WITH WINDOWS CONTENT."
-                                                  : "NO GAME IS INSTALLED YET. OPEN ONE FROM THE LIBRARY TO INSTALL IT.";
+  view.empty_second = shell.library.games.empty() ? "此账号没有含 Windows 内容的游戏。"
+                                                  : "尚未安装游戏。从库中选择一个进行安装。";
   view.big_picture = shell.big_picture;
   return view;
 }
@@ -534,7 +534,7 @@ bool Confirm(const std::string& label, const std::string& title, const std::stri
       view.warn = warn;
       view.buttons = {yes, no};
       view.focus = focus;
-      view.hints = {{bp::kCross, "", focus == 0 ? yes : no}, {bp::kNoButton, bp::kLeftRight, "CHOOSE"}, {bp::kCircle, "", no}};
+      view.hints = {{bp::kCross, "", focus == 0 ? yes : no}, {bp::kNoButton, bp::kLeftRight, "选择"}, {bp::kCircle, "", no}};
       bp::DrawMessage(p, view);
     });
     const unsigned button = steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT);
@@ -781,7 +781,7 @@ void RemoveLegacySteamDll(const std::string& root) {
 }
 
 // ---- Valve's Steam client for Online mode: an entry of its own under Downloads, never fetched by Play ----
-constexpr char kValveClientName[] = "Steam client for Online mode";
+constexpr char kValveClientName[] = "在线模式 Steam 客户端";
 
 bool ValveClientDownloading() { return download && download->steam_client && !download->done.load(); }
 
@@ -808,11 +808,11 @@ void StartValveClientDownload(Context& context) {
     d->result.canceled = !client.ok && d->cancel.load();
     d->result.failure = client.error;
     if (client.ok)
-      d->page = "STEAM CLIENT READY\nVALVE'S STEAM CLIENT " + client.version +
-                " IS INSTALLED AND VERIFIED.\nGAMES SET TO ONLINE MODE CAN START NOW: PRESS PLAY ON THE GAME'S PAGE.";
+      d->page = "Steam 客户端就绪\nValve 的 Steam 客户端 " + client.version +
+                " 已安装并通过校验。\n在线模式的游戏现在可以启动：在游戏页面按开始。";
     else if (!d->result.canceled)
-      d->page = "STEAM CLIENT NOT INSTALLED\n" + Upper(client.error) +
-                ".\nPLAY ON A GAME IN ONLINE MODE OFFERS THE DOWNLOAD AGAIN. WHAT WAS DOWNLOADED STAYS.";
+      d->page = "Steam 客户端未安装\n" + Upper(client.error) +
+                "。\n在在线模式游戏上按开始会再次提示下载。已下载的内容会保留。";
     note("PWSTEAM valve_client download end ok=%d installed=%d canceled=%d version=%s", client.ok, client.installed_now,
          d->result.canceled, client.version.empty() ? "-" : client.version.c_str());
     d->done = true;
@@ -825,7 +825,7 @@ void StartValveClientDownload(Context& context) {
   pthread_attr_destroy(&attributes);
   note("PWSTEAM valve_client download start threaded=%d", d->threaded);
   if (!d->threaded) {
-    d->result.failure = "the download thread could not be started";
+    d->result.failure = "下载线程无法启动";
     d->done = true;
   }
 }
@@ -835,26 +835,25 @@ void StartValveClientDownload(Context& context) {
 void OfferValveClientDownload(Shell& shell, const Game& game) {
   if (ValveClientDownloading()) {
     note("PWSTEAM valve_client play_blocked=downloading");
-    StorageMessage("STEAM ONLINE\n" + game.name + "\nVALVE'S STEAM CLIENT IS STILL DOWNLOADING: " +
-                   Percent(download->Permille()) + ". FOLLOW IT UNDER DOWNLOADS. THE GAME CAN START ONCE IT HAS FINISHED.");
+    StorageMessage("Steam 在线\n" + game.name + "\nValve 的 Steam 客户端仍在下载：" +
+                   Percent(download->Permille()) + "。可在下载页查看进度，完成后即可启动游戏。");
     return;
   }
   if (steam_client_queued) {
     note("PWSTEAM valve_client play_blocked=queued");
-    StorageMessage("STEAM ONLINE\n" + game.name + "\nVALVE'S STEAM CLIENT IS QUEUED UNDER DOWNLOADS. IT STARTS AFTER " +
-                   Upper(download ? download->name : std::string("THE CURRENT DOWNLOAD")) +
-                   ". THE GAME CAN START ONCE IT HAS FINISHED.");
+    StorageMessage("Steam 在线\n" + game.name + "\nValve 的 Steam 客户端已排在下载队列，将在 " +
+                   Upper(download ? download->name : std::string("当前下载")) +
+                   " 之后开始。完成后即可启动游戏。");
     return;
   }
   const bool busy = DownloadRunning();
   const std::string text =
-      game.name + " is set to Steam Online mode, which runs Valve's Steam client beside the game. The client has to "
-      "be downloaded once (about 60 MB) before games in Online mode can start. " +
-      (busy ? download->name + " is downloading now, so the client waits under Downloads and starts after it."
-            : std::string("It downloads under Downloads while you keep using Steam."));
+      game.name + " 设为 Steam 在线模式，会在游戏旁运行 Valve 的 Steam 客户端。在线模式启动游戏前，需先下载一次该客户端（约 60 MB）。" +
+      (busy ? download->name + " 正在下载，客户端会在下载队列中等候并在其后开始。"
+            : std::string("下载会在后台进行，可继续使用 Steam。"));
   note("PWSTEAM valve_client play_blocked=missing busy=%d", busy);
-  if (!Confirm("STEAM ONLINE", "Download the Steam client first", text, busy ? "QUEUE DOWNLOAD" : "DOWNLOAD",
-               "NOT NOW", false)) {
+  if (!Confirm("Steam 在线", "先下载 Steam 客户端", text, busy ? "加入下载队列" : "下载",
+               "暂不", false)) {
     note("PWSTEAM valve_client offer=declined");
     return;
   }
@@ -877,7 +876,7 @@ bool StartSteamHost(Shell& shell, const Game& game) {
   // the client installed and whole, checked on the console only: Play never downloads it
   if (!orbisdesk::PathExists(kValveHostExe)) {
     note("PWSTEAM valve_host exe_present=0");
-    StorageMessage("STEAM ONLINE\nORBISDESK'S STEAM HOST IS MISSING FROM C:\\ORBIS\\STEAM. INSTALL ORBISDESK'S RUNTIME AGAIN.");
+    StorageMessage("Steam 在线\nOrbisDesk 的 Steam 宿主不在 C:\orbis\steam 中。请重新安装 OrbisDesk 运行时。");
     return false;
   }
   // a host that stayed from the last game: no client check, handoff or sign-in again (its client was checked when
@@ -912,7 +911,7 @@ bool StartSteamHost(Shell& shell, const Game& game) {
     const int percent = static_cast<int>(std::min<long long>(100, ms * 100 / kHostReadyMs));
     if (percent == splash_percent) return;
     splash_percent = percent;
-    Splash("PREPARING STEAM ONLINE", percent);
+    Splash("正在准备 Steam 在线", percent);
   };
   splash();
   if (!orbisdesk::steamclient::ClearValveClientSignIn(kValveClientFolder)) {
@@ -1046,7 +1045,7 @@ bool ReuseSteamHostLocked(Shell& shell, const Game& game) {
   const bool same_account = steam_host.steam_id == shell.session.steam_id;
   note("PWSTEAM valve_host reuse alive=%d signed_in=%d same_account=%d app=%u", alive, signed_in, same_account, game.app);
   if (alive && signed_in && same_account) {
-    Splash("STARTING STEAM ONLINE");
+    Splash("正在启动 Steam 在线");
     std::string failure;
     const bool asked = orbisdesk::steamhost::RequestNextGame(kSteamHostStateDir, game.app);
     const auto ready = asked ? orbisdesk::steamhost::WaitForReady(kSteamHostStateDir, kHostNextGameMs, nullptr, &failure)
@@ -1372,7 +1371,7 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
     plan.registry_seed = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedPath(root));
     plan.registry_state = orbisdesk::UnixToWindows(orbisdesk::RegistrySeedStatePath(root));
     if (plan.registry_seed.empty() || plan.registry_state.empty()) {
-      plan.message = "The title registry seed is on storage that is not available to Wine.";
+      plan.message = "标题注册表种子所在存储 Wine 无法访问。";
       return plan;
     }
   }
@@ -1387,7 +1386,7 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
     const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
     plan.chosen = entry.chosen;
     if (!entry.ok) {
-      plan.message = "There is no Windows executable to start (" + entry.skipped + ").";
+      plan.message = "没有可启动的 Windows 可执行文件（" + entry.skipped + "）。";
       return plan;
     }
     plan.ok = plan.online = true;
@@ -1397,8 +1396,7 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
   const auto cold = ReadColdClient(root);
   const bool full_emulation = cold.on;  // the game's launch mode (LaunchModeMenu), SteamStub or not
   if (record.steamstub && !full_emulation && !orbisdesk::ReadLaunchOverride(root).set) {
-    plan.message = "This game has SteamStub DRM. Choose Valve Steam (Online) in its Launch Mode in Steam Big Picture, "
-                   "then start it again.";
+    plan.message = "此游戏受 SteamStub DRM 保护。请在 Steam 大图模式的启动模式中选择 Valve Steam（在线），然后重新启动。";
     return plan;
   }
   const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, full_emulation);
@@ -1408,7 +1406,7 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
     return plan;
   }
   if (!ColdClientCompatibilityProfile(entry, full_emulation && cold.compatibility)) {
-    plan.message = "The executable startup compatibility profile could not be saved.";
+    plan.message = "可执行文件启动兼容性配置保存失败。";
     return plan;
   }
   if (!full_emulation) {
@@ -1417,7 +1415,7 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
     return plan;
   }
   if (!ColdClientFilesReady(cold.compatibility)) {
-    plan.message = "Full emulation could not be set up: its files are missing from C:\\orbis\\steam. Update OrbisDesk.";
+    plan.message = "无法搭建完整模拟：C:\\orbis\\steam 缺少相关文件。请更新 OrbisDesk。";
     return plan;
   }
   plan.ok = true;
@@ -1459,7 +1457,7 @@ bool RefreshLaunchPlan(std::uint32_t app) {
            "\nini=" + (ini ? "1" : "0") + "\nchosen=" + (plan.chosen ? "1" : "0") + "\n";  // (steam-open reads by key)
     if (!plan.registry_seed.empty()) text += "registry_seed=" + plan.registry_seed + "\nregistry_state=" + plan.registry_state + "\n";
   } else {
-    text = "state=blocked\nmessage=" + (plan.ok ? std::string("The loader settings could not be saved.") : plan.message) + "\n";
+    text = "state=blocked\nmessage=" + (plan.ok ? std::string("加载器设置保存失败。") : plan.message) + "\n";
   }
   if (same(base + ".plan", text)) return false;
   const bool saved = WriteText(base + ".plan", text, 0644);
@@ -1504,13 +1502,12 @@ void RefreshAllLaunchPlans(const Library& library) {
 // for every installed Steam game at once, as an install does (WriteGameShortcuts, the SteamStub games' launch plans
 // too), instead of a Verify per game. A link of the same name is replaced; nothing else of the game is touched.
 void CreateAllShortcuts(Shell& shell) {
-  if (!Confirm("CREATE SHORTCUTS", "Create shortcuts",
-               "Every installed Steam, Epic and GOG game gets its shortcut on the Desktop and in Start \xc2\xbb Programs "
-               "\xc2\xbb Steam, Epic Games or GOG again. A shortcut with the same name is replaced; the games' files are not "
-               "changed.",
-               "CREATE", "CANCEL", false, 0))
+  if (!Confirm("创建快捷方式", "创建快捷方式",
+               "为所有已安装的 Steam、Epic、GOG 游戏重新在桌面和开始菜单 » 程序 » Steam / Epic Games / GOG 中创建快捷方式。"
+               "同名快捷方式会被替换；游戏文件不会改动。",
+               "创建", "取消", false, 0))
     return;
-  Splash("CREATING SHORTCUTS");
+  Splash("正在创建快捷方式");
   int games = 0, made = 0, launchers = 0, none = 0, failed = 0;
   bool prefix = true;
   for (const auto& game : shell.library.games) {
@@ -1555,12 +1552,12 @@ void CreateAllShortcuts(Shell& shell) {
   note("PWSTEAM shortcuts_all games=%d made=%d launchers=%d none=%d failed=%d prefix=%d", games, made, launchers, none,
        failed, prefix);
   std::string page = "CREATE SHORTCUTS\n";
-  if (!prefix) page += "ORBISDESK IS NOT INSTALLED ON THIS CONSOLE: NO SHORTCUT WAS MADE.";
-  else if (!games) page += "NO STEAM, EPIC OR GOG GAME IS INSTALLED ON THIS CONSOLE OR ITS CONNECTED DRIVES.";
+  if (!prefix) page += "OrbisDesk 未安装在本机：未创建任何快捷方式。";
+  else if (!games) page += "本机及其已连接磁盘上未安装任何 Steam、Epic 或 GOG 游戏。";
   else {
-    page += std::to_string(made) + " OF " + std::to_string(games) + " INSTALLED GAMES HAVE THEIR SHORTCUTS AGAIN.";
-    if (none) page += "\n" WARN_LINE + std::to_string(none) + " HAVE NO WINDOWS EXECUTABLE A SHORTCUT CAN START.";
-    if (failed) page += "\n" WARN_LINE + std::to_string(failed) + " COULD NOT BE WRITTEN.";
+    page += std::to_string(made) + " / " + std::to_string(games) + " 个已安装游戏的快捷方式已重新创建。";
+    if (none) page += "\n" WARN_LINE + std::to_string(none) + " 个没有可由快捷方式启动的 Windows 可执行文件。";
+    if (failed) page += "\n" WARN_LINE + std::to_string(failed) + " 个写入失败。";
   }
   StorageMessage(page);
 }
@@ -1575,8 +1572,8 @@ void CreateAllShortcuts(Shell& shell) {
 // entitlement checks. Nothing bypasses a publisher launcher or an ownership check.
 enum LaunchMode { kModeDirect = 0, kModeApi = 1, kModeCold = 2, kModeCompat = 3, kModeOnline = 4, kModeCount = 5 };
 const char* const kModeNames[] = {"direct", "api", "coldclient", "compat", "online"};
-const char* const kModeLabels[] = {"Direct", "Steam API emulator", "Full emulation (ColdClient)",
-                                   "ColdClient + SteamStub compatibility", "Valve Steam (Online)"};
+const char* const kModeLabels[] = {"直接启动", "Steam API 模拟器", "完整模拟（ColdClient）",
+                                   "ColdClient + SteamStub 兼容", "Valve Steam（在线）"};
 
 int CurrentLaunchMode(const std::string& root) {
   std::string saved;
@@ -1622,18 +1619,18 @@ void NoteLaunchMode(std::uint32_t app, const std::string& root, const orbisdesk:
 std::string LaunchModeUnavailable(int mode, const std::string& root, const orbisdesk::InstalledRecord& record) {
   if (mode == kModeOnline) {
     if (!orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true).ok)
-      return "NO WINDOWS EXECUTABLE TO START";
+      return "没有可启动的 Windows 可执行文件";
     return "";
   }
   if (mode == kModeApi) {
     if (ApiEmulatorPossible(record) || orbisdesk::EmulatorEnabled(root)) return "";
-    return record.steam_api && record.format < 2 ? "VERIFY THE GAME FIRST" : "THE GAME HAS NO STEAM_API.DLL";
+    return record.steam_api && record.format < 2 ? "请先校验游戏" : "游戏没有 steam_api.dll";
   }
   if (mode >= kModeCold) {
-    if (mode == kModeCompat && !HasSteamStub(record)) return "THE GAME HAS NO STEAMSTUB";
+    if (mode == kModeCompat && !HasSteamStub(record)) return "游戏不含 SteamStub";
     if (!orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true).ok)
-      return "NO WINDOWS EXECUTABLE TO START";
-    if (!ColdClientFilesReady(mode == kModeCompat)) return "COLDCLIENT OR COMPATIBILITY FILES MISSING";
+      return "没有可启动的 Windows 可执行文件";
+    if (!ColdClientFilesReady(mode == kModeCompat)) return "缺少 ColdClient 或兼容文件";
   }
   return "";
 }
@@ -1655,13 +1652,13 @@ int CloudChoice(const std::string& title, const std::string& text, const std::ve
   int focus = 0;
   for (;;) {
     bp::MessageView view;
-    view.label = "STEAM CLOUD";
+    view.label = "Steam 云存档";
     view.title = title;
     view.text = text;
     view.buttons = buttons;
     view.focus = focus;
-    view.hints = {{bp::kNoButton, bp::kLeftRight, "CHOOSE"}, {bp::kCross, "", "SELECT"},
-                  {bp::kCircle, "", "CANCEL"}};
+    view.hints = {{bp::kNoButton, bp::kLeftRight, "选择"}, {bp::kCross, "", "确认"},
+                  {bp::kCircle, "", "取消"}};
     Present([&](bp::Painter& painter) { bp::DrawMessage(painter, view); });
     const unsigned button = steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT);
     if (button == STEAM_UI_CIRCLE) return -1;
@@ -1676,12 +1673,12 @@ int CloudChoice(const std::string& title, const std::string& text, const std::ve
 
 void CloudNotice(const std::string& title, const std::string& text, bool warning = false) {
   bp::MessageView view;
-  view.label = "STEAM CLOUD";
+  view.label = "Steam 云存档";
   view.title = title;
   view.text = text;
   view.warn = warning;
-  view.buttons = {"OK"};
-  view.hints = {{bp::kCross, "", "OK"}, {bp::kCircle, "", "BACK"}};
+  view.buttons = {"确定"};
+  view.hints = {{bp::kCross, "", "确定"}, {bp::kCircle, "", "返回"}};
   Present([&](bp::Painter& painter) { bp::DrawMessage(painter, view); });
   steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE);
 }
@@ -1703,11 +1700,11 @@ bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify
   if (download && !download->done.load()) {
     note("PWSTEAM cloud skip app=%u reason=download-running", game.app);
     if (!before_play) {
-      CloudNotice("CLOUD SAVES NOT CHECKED", "Wait for the current download to finish, then check Cloud saves again.", true);
+      CloudNotice("云存档未校验", "请等待当前下载完成后，再重新校验云存档。", true);
       return false;
     }
-    return CloudChoice("CLOUD SAVES NOT CHECKED", "A game download is still using Steam. Play without syncing its saves?",
-                       {"PLAY WITHOUT SYNC", "CANCEL"}) == 0;
+    return CloudChoice("云存档未校验", "仍有游戏下载占用 Steam。不同步存档继续游玩？",
+                       {"不同步继续游玩", "取消"}) == 0;
   }
   // The library refresh and Cloud use the same CM client. Settle the refresh before using it here.
   if (library_refresh && !library_refresh->joined) JoinLibraryRefresh(false);
@@ -1715,9 +1712,9 @@ bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify
   if (game_root.empty()) {
     note("PWSTEAM cloud skip app=%u reason=game-root-missing", game.app);
     if (before_play)
-      return CloudChoice("CLOUD SAVES NOT CHECKED", "The game's install location could not be found. Play without syncing?",
-                         {"PLAY WITHOUT SYNC", "CANCEL"}) == 0;
-    CloudNotice("CLOUD SAVES NOT CHECKED", "The game's install location could not be found.", true);
+      return CloudChoice("云存档未校验", "找不到游戏安装位置。不同步存档继续游玩？",
+                         {"不同步继续游玩", "取消"}) == 0;
+    CloudNotice("云存档未校验", "找不到游戏安装位置。", true);
     return false;
   }
 
@@ -1730,9 +1727,9 @@ bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify
   steam::cloud::CloudSync cloud(*shell.context.cm, *shell.context.http);
   cloud.SetTrace([app = game.app](const char* step) { note("PWSTEAM cloud step app=%u step=%s", app, step); });
   bp::MessageView checking;
-  checking.label = "STEAM CLOUD";
+  checking.label = "Steam 云存档";
   checking.title = game.name;
-  checking.text = "CHECKING THE SAVES ON THIS CONSOLE AND IN STEAM CLOUD.";
+  checking.text = "正在校验本机与 Steam 云端的存档。";
   Present([&](bp::Painter& painter) { bp::DrawMessage(painter, checking); });
   const auto plan = cloud.Check(shell.session, location, cancel);
   note("PWSTEAM cloud check app=%u state=%d downloads=%zu uploads=%zu conflicts=%zu local=%zu remote=%zu",
@@ -1744,27 +1741,27 @@ bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify
   switch (plan.status) {
     case steam::cloud::PlanStatus::kUpToDate:
       if (notify_success)
-        CloudNotice("SAVES UP TO DATE", plan.message);
+        CloudNotice("存档已是最新", plan.message);
       if (allow_post_play_sync) *allow_post_play_sync = true;
       return true;
     case steam::cloud::PlanStatus::kReady:
       break;
     case steam::cloud::PlanStatus::kNeedsAccount:
-      if (CloudChoice("CONFIRM STEAM ACCOUNT", plan.message +
-                          "\n\nThis console has no trusted save history for this Steam account. Confirm before uploading.",
-                      {"CONFIRM AND SYNC", "CANCEL"}) != 0)
+      if (CloudChoice("确认 Steam 账号", plan.message +
+                          "\n\n本机没有此 Steam 账号的可信存档历史。上传前请确认。",
+                      {"确认并同步", "取消"}) != 0)
         return !before_play;
       confirm_account = true;
       break;
     case steam::cloud::PlanStatus::kConflict: {
-      std::string detail = plan.message + "\n\nON THIS CONSOLE: " + std::to_string(plan.local_files) +
-                           " FILES. IN STEAM CLOUD: " + std::to_string(plan.remote_files) + " FILES.";
+      std::string detail = plan.message + "\n\n本机：" + std::to_string(plan.local_files) +
+                           " 个文件。Steam 云端：" + std::to_string(plan.remote_files) + " 个文件。";
       if (plan.requires_account_confirmation)
-        detail += "\n\nConfirm this Steam account before changing its Cloud saves.";
+        detail += "\n\n更改云端存档前请确认此 Steam 账号。";
       if (plan.first_overwrite)
-        detail += "\n\nThis first upload would replace existing Steam Cloud saves.";
-      const int choice = CloudChoice("SAVES NEED A CHOICE", detail,
-                                     {"USE THIS CONSOLE", "USE STEAM CLOUD", "CANCEL"});
+        detail += "\n\n首次上传将替换已有的 Steam 云端存档。";
+      const int choice = CloudChoice("存档需选择", detail,
+                                     {"使用本机存档", "使用 Steam 云端", "取消"});
       if (choice < 0 || choice == 2) return !before_play;
       resolution = choice == 0 ? steam::cloud::Resolution::kUseLocal : steam::cloud::Resolution::kUseCloud;
       confirm_account = plan.requires_account_confirmation && choice == 0;
@@ -1773,10 +1770,10 @@ bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify
     case steam::cloud::PlanStatus::kUnsupported:
     case steam::cloud::PlanStatus::kFailed: {
       note("PWSTEAM cloud check failed app=%u status=%d", game.app, static_cast<int>(plan.status));
-      if (notify_errors) CloudNotice("CLOUD SAVES UNAVAILABLE", plan.message, true);
+      if (notify_errors) CloudNotice("云存档不可用", plan.message, true);
       if (!before_play) return false;
-      return CloudChoice("CLOUD SAVES UNAVAILABLE", plan.message + "\n\nPlay without syncing?",
-                         {"PLAY WITHOUT SYNC", "CANCEL"}) == 0;
+      return CloudChoice("云存档不可用", plan.message + "\n\n不同步继续游玩？",
+                         {"不同步继续游玩", "取消"}) == 0;
     }
   }
 
@@ -1784,10 +1781,10 @@ bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify
     return cloud.Apply(shell.session, location, run, resolution, confirm_account, cancel,
                                  [&](std::uint64_t done, std::uint64_t total) {
     bp::MessageView progress;
-    progress.label = "STEAM CLOUD";
+    progress.label = "Steam 云存档";
     progress.title = game.name;
-    progress.text = total ? "MOVING SAVES BETWEEN THIS CONSOLE AND STEAM CLOUD."
-                          : "UPDATING THE STEAM CLOUD SAVE LIST.";
+    progress.text = total ? "正在本机与 Steam 云端之间迁移存档。"
+                          : "正在更新 Steam 云端存档列表。";
     progress.permille = total ? static_cast<int>(std::min<std::uint64_t>(1000, done * 1000 / total)) : 0;
     Present([&](bp::Painter& painter) { bp::DrawMessage(painter, progress); });
   });
@@ -1814,13 +1811,12 @@ bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify
     }
     if (asked_before) break;
     note("PWSTEAM cloud damaged app=%u files=%zu", game.app, result.damaged_cloud.size());
-    std::vector<std::string> buttons{"REPLACE WITH THIS CONSOLE'S SAVE"};
-    if (before_play) buttons.push_back("PLAY WITHOUT SYNC");
-    buttons.push_back("CANCEL");
-    const int choice = CloudChoice("STEAM CLOUD SAVE DAMAGED",
-                                   "Steam Cloud's copy of " + names +
-                                       " does not match the checksum Steam recorded for it, so it cannot be downloaded or "
-                                       "backed up. A copy of it was kept on this console.\n\nReplace it with this console's save?",
+    std::vector<std::string> buttons{"用本机存档替换"};
+    if (before_play) buttons.push_back("不同步继续游玩");
+    buttons.push_back("取消");
+    const int choice = CloudChoice("Steam 云端存档损坏",
+                                   "Steam 云端的 " + names +
+                                       " 副本与 Steam 记录的校验值不符，无法下载或备份。本机已保留其副本。\n\n用本机存档替换它？",
                                    buttons);
     if (choice == 0) {
       confirmed.insert(confirmed.end(), result.damaged_cloud.begin(), result.damaged_cloud.end());
@@ -1839,15 +1835,15 @@ bool SyncCloudGame(Shell& shell, const Game& game, bool before_play, bool notify
     }
   }
   if (!result.ok) {
-    if (notify_errors) CloudNotice("CLOUD SYNC FAILED", result.message, true);
+    if (notify_errors) CloudNotice("云存档同步失败", result.message, true);
     if (!before_play) return false;
-    return CloudChoice("CLOUD SYNC FAILED", result.message + "\n\nPlay without syncing?",
-                       {"PLAY WITHOUT SYNC", "CANCEL"}) == 0;
+    return CloudChoice("云存档同步失败", result.message + "\n\n不同步继续游玩？",
+                       {"不同步继续游玩", "取消"}) == 0;
   }
   if (allow_post_play_sync) *allow_post_play_sync = true;
   if (notify_success) {
-    CloudNotice("CLOUD SAVES SYNCED", result.message + "\n\nDOWNLOADED: " + std::to_string(result.downloaded) +
-                                              "  UPLOADED: " + std::to_string(result.uploaded));
+    CloudNotice("云存档已同步", result.message + "\n\n已下载：" + std::to_string(result.downloaded) +
+                                              "  已上传：" + std::to_string(result.uploaded));
   }
   return true;
 }
@@ -1873,16 +1869,15 @@ void AfterPlay(Shell& shell, const Game& game, const std::string& root, const or
   for (;;) {
     Present([&](bp::Painter& p) {
       bp::MessageView view;
-      view.label = "LAUNCH MODE \xc2\xb7 " + Upper(kModeLabels[mode]);
+      view.label = "启动模式 \xc2\xb7 " + Upper(kModeLabels[mode]);
       view.warn = true;
       view.title = game.name + " closed";
       // a loader's exit code is not the game's (host Wine: a game ending with 7 left the loader's 0), so none
-      view.text = "It ran " + std::to_string(outcome.seconds) +
-                  " seconds. That usually means the game, or a launcher it needs, refused to go on in this mode. Another "
-                  "launch mode may get further; OrbisDesk's log has the details for this run.";
-      view.buttons = {"OK", "CHOOSE ANOTHER MODE"};
+      view.text = "运行了 " + std::to_string(outcome.seconds) +
+                  " 秒。通常表示游戏（或其所需启动器）在此模式下无法继续。换一种启动模式可能有所改善；本次运行的细节见 OrbisDesk 日志。";
+      view.buttons = {"确定", "选择其他模式"};
       view.focus = focus;
-      view.hints = {{bp::kNoButton, bp::kLeftRight, "CHOOSE"}, {bp::kCross, "", "SELECT"}, {bp::kCircle, "", "OK"}};
+      view.hints = {{bp::kNoButton, bp::kLeftRight, "选择"}, {bp::kCross, "", "确认"}, {bp::kCircle, "", "确定"}};
       bp::DrawMessage(p, view);
     });
     const unsigned button = steam_ui_wait(STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_LEFT | STEAM_UI_RIGHT);
@@ -1917,7 +1912,7 @@ bool PrepareOnline(Shell& shell, const Game& game, const orbisdesk::InstalledRec
   *entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
   trace_note("PWSTEAM online entry app=%u ok=%d chosen=%d", game.app, entry->ok, entry->chosen);
   if (!entry->ok) {
-    StorageMessage("PLAY\n" + game.name + "\nTHERE IS NO WINDOWS EXECUTABLE TO START: " + Upper(entry->skipped) + ".");
+    StorageMessage("开始\n" + game.name + "\n没有可启动的 Windows 可执行文件：" + Upper(entry->skipped) + "。");
     return false;
   }
   // the game in Valve's library list (appmanifest), for games that ask the client whether they are installed. Online
@@ -1979,26 +1974,26 @@ bool ServeOnlineRequest(Shell& shell) {
     return ended && close_after && !DownloadRunning();
   }
   if (request.app >= 0x20000000u)  // OrbisDesk's own Epic or GOG id, not in the library (signed out, or not listed yet)
-    return fail("THIS EPIC GAMES OR GOG GAME IS NOT IN THE LIBRARY. SIGN IN TO ITS STORE IN BIG PICTURE, THEN TRY AGAIN.");
+    return fail("此 Epic 或 GOG 游戏不在库中。请在大图模式登录其商店后重试。");
   const Game* game = nullptr;
   for (const auto& g : shell.library.games)
     if (!g.non_steam && g.app == request.app) game = &g;
   if (!game || !orbisdesk::KnownInstalledGame(request.app))
-    return fail("THIS GAME IS NOT INSTALLED IN ORBISDESK'S STEAM LIBRARY.");
+    return fail("此游戏未安装在 OrbisDesk 的 Steam 库中。");
   const std::string root = GameRoot(request.app);
   orbisdesk::InstalledRecord record;
   if (!orbisdesk::ReadInstallRecord(root, &record))
-    return fail(game->name + "\nTHE GAME'S INSTALL RECORD COULD NOT BE READ. VERIFY IT WITH VERIFY AND UPDATE.");
+    return fail(game->name + "\n无法读取游戏安装记录。请用校验与更新检查。");
   orbisdesk::WriteKnownSettings(root, request.app, note);  // as Play does, for a tile, shortcut or steam://run
   // a Cloud game in another mode (launch plan "state=client"): started as its Play starts it, Cloud check and sync
   // included, with a steam://run's arguments; the reply comes from WaitForGame's end
   const bool cloud_start = CurrentLaunchMode(root) != kModeOnline && CloudRouted(request.app);
   if (CurrentLaunchMode(root) != kModeOnline && !cloud_start) {
     RefreshLaunchPlan(request.app);
-    return fail(game->name + "\nTHIS GAME IS NOT SET TO VALVE STEAM (ONLINE) ANY MORE. START IT AGAIN.");
+    return fail(game->name + "\n此游戏已不再设为 Valve Steam（在线）。请重新启动。");
   }
   if (cloud_start) {
-    if (shell.running_app) return fail(game->name + "\nANOTHER GAME STARTED FROM STEAM IS STILL RUNNING. CLOSE IT FIRST.");
+    if (shell.running_app) return fail(game->name + "\n另一个从 Steam 启动的游戏仍在运行，请先关闭它。");
     note("PWSTEAM cloud request app=%u args=%d", request.app, !args.empty());
     shell.online_token = request.token;
     shell.online_opened = opened;
@@ -2105,7 +2100,7 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
   if (game.non_steam) {
     const std::string program = orbisdesk::WindowsToUnix(game.ns.program);
     if (program.empty() || !orbisdesk::PathExists(program)) {
-      StorageMessage("PLAY\n" + game.name + "\nTHE PROGRAM IS NOT ON THE CONSOLE NOW. RECONNECT ITS DRIVE, OR EDIT THE GAME.");
+      StorageMessage("开始\n" + game.name + "\n程序当前不在本机。请重新连接其磁盘，或编辑游戏。");
       return false;
     }
     orbisdesk::LaunchEntry entry;
@@ -2114,7 +2109,7 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
     entry.arguments = game.ns.options;
     entry.directory = game.ns.folder.empty() ? orbisdesk::WindowsFolder(game.ns.program) : game.ns.folder;
     if (SteamLayoutWanted(game.ns.program)) {  // issue 278: its store app, from its cover or a search by name
-      Splash("LOOKING FOR A CONTROLLER LAYOUT");
+      Splash("正在查找手柄布局");
       std::uint32_t app = UserLayoutApp(game.ns.program);  // KEY MAPPING's STEAM APP, when the user set it
       if (!app) app = NonSteamStoreApp(game);
       if (!app) app = StoreAppByName(shell.context.ca, game.ns.name, game.ns.program, game.ns.named);
@@ -2132,7 +2127,7 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
        kModeNames[CurrentLaunchMode(root)], !root.empty());
   orbisdesk::InstalledRecord record;
   if (!orbisdesk::ReadInstallRecord(root, &record)) {
-    StorageMessage("PLAY\n" + game.name + "\nTHE GAME'S INSTALL RECORD COULD NOT BE READ. VERIFY IT WITH VERIFY AND UPDATE.");
+    StorageMessage("开始\n" + game.name + "\n无法读取游戏安装记录。请用校验与更新检查它。");
     return false;
   }
   // a known game's settings file, when the game would otherwise write its own defaults (steam_known_games.h)
@@ -2202,14 +2197,13 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
   RemoveLegacySteamDll(root);  // another mode: the copy Online made goes
   const bool full_emulation = ReadColdClient(root).on;  // the game's launch mode
   if (record.steamstub && !full_emulation && !orbisdesk::ReadLaunchOverride(root).set) {
-    StorageMessage("PLAY\n" + game.name + "\n" WARN_LINE "STEAMSTUB DRM: DIRECT MODE CANNOT PASS THIS CHECK. PRESS "
-                   "TRIANGLE AND CHOOSE VALVE STEAM (ONLINE).");
+    StorageMessage("开始\n" + game.name + "\n" WARN_LINE "SteamStub DRM：直接启动模式无法通过此校验。按三角键选择 Valve Steam（在线）。");
     return false;
   }
   const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, full_emulation);
   if (!entry.ok) {
     note("PWSTEAM play no_entry reason=%s", entry.skipped.c_str());
-    StorageMessage("PLAY\n" + game.name + "\nTHERE IS NO WINDOWS EXECUTABLE TO START: " + Upper(entry.skipped) + ".");
+    StorageMessage("开始\n" + game.name + "\n没有可启动的 Windows 可执行文件：" + Upper(entry.skipped) + ".");
     return false;
   }
   // whether Play starts the executable chosen on the page (EXECUTABLE) or Steam's entry
@@ -2231,8 +2225,7 @@ bool PlayGame(Shell& shell, const Game& game, const std::string& extra_arguments
   }
   orbisdesk::LaunchEntry loader;
   if (!SetUpColdClient(game, record, with_arguments(entry), &loader)) {
-    StorageMessage("PLAY\n" + game.name + "\nFULL EMULATION COULD NOT BE SET UP: ITS FILES ARE MISSING, OR THE EXECUTABLE'S "
-                   "STARTUP PROFILE COULD NOT BE SAVED.");
+    StorageMessage("开始\n" + game.name + "\n无法搭建完整模拟：缺少相关文件，或可执行文件启动配置保存失败。");
     return false;
   }
   const auto outcome = LaunchAndWait(shell, game, loader);
@@ -2252,7 +2245,7 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
                             bool claim_registration) {
   LaunchOutcome outcome;
   if (!InOrbisDesk()) {
-    StorageMessage("PLAY\n" + game.name + "\nGAMES START INSIDE ORBISDESK, FROM ITS STEAM CLIENT OR THE GAME'S SHORTCUT.");
+    StorageMessage("开始\n" + game.name + "\n游戏在 OrbisDesk 内启动：通过其 Steam 客户端或游戏快捷方式。");
     return outcome;
   }
   // the prefix names OrbisDesk as Steam again, whatever a game's emulator wrote since
@@ -2262,10 +2255,10 @@ LaunchOutcome LaunchAndWait(Shell& shell, const Game& game, const orbisdesk::Lau
   else ClaimSteamRegistration(steam_app, true, true);
   const int baseline = OpenPrograms();
   unsigned token = 0;
-  Splash("STARTING " + Upper(game.name));
+  Splash("正在启动 " + Upper(game.name));
   if (!LaunchThroughExplorer(entry, &token)) {
     note("PWSTEAM play request_write=0 errno=%d", errno);
-    StorageMessage("PLAY\n" + game.name + "\nTHE START REQUEST COULD NOT BE WRITTEN.");
+    StorageMessage("开始\n" + game.name + "\n启动请求写入失败。");
     return outcome;
   }
   const auto launched = std::chrono::steady_clock::now();
@@ -2381,11 +2374,11 @@ bool HomeTileRemove(const Game& game, bool ask) {
   char tile[10] = {0}, message[256] = {0};
   if (!HomeTileMade(game.app)) return true;
   pw_home_link_lookup(game.app, tile, nullptr);
-  if (ask && !Confirm("PS4 HOME", game.name,
-                      std::string("Remove this game's tile (") + tile + ") from the PS4 Home screen? The game, its saves "
-                      "and its desktop shortcut stay.", "REMOVE", "CANCEL", true, 1))
+  if (ask && !Confirm("PS4 主屏幕", game.name,
+                      std::string("从 PS4 主屏幕移除此游戏的磁贴（") + tile + "）？游戏、存档及其桌面快捷方式都会保留。",
+                      "移除", "取消", true, 1))
     return false;
-  Splash("REMOVING THE TILE");
+  Splash("正在移除磁贴");
   const int rc = pw_home_link_remove(game.app, message, sizeof(message));
   note("PWSTEAM home_tile remove app=%u non_steam=%d rc=%d", game.app, game.non_steam, rc);
   if (ask || rc) StorageMessage(std::string("PS4 HOME\n") + (rc ? WARN_LINE : "") + message);
@@ -2396,27 +2389,26 @@ bool HomeTileRemove(const Game& game, bool ask) {
 void HomeTileAdd(Shell& shell, const Game& game, const orbisdesk::LaunchEntry& entry, const std::function<void()>& prepare) {
   char message[256] = {0};
   if (!entry.ok) {
-    StorageMessage("PS4 HOME\n" WARN_LINE "THIS GAME HAS NO WINDOWS EXECUTABLE A TILE CAN START.");
+    StorageMessage("PS4 主屏幕\n" WARN_LINE "此游戏没有可供磁贴启动的 Windows 可执行文件。");
     return;
   }
-  if (!Confirm("PS4 HOME", game.name,
-               "Add a tile for this game to the PS4 Home screen, with its name and picture? Selecting it starts "
-               "OrbisDesk directly in the game, and leaving the game goes back to Home.",
-               "ADD", "CANCEL", false))
+  if (!Confirm("PS4 主屏幕", game.name,
+               "为此游戏在 PS4 主屏幕添加带名称和图片的磁贴？选择它将直接在游戏中启动 OrbisDesk，退出游戏即返回主屏幕。",
+               "添加", "取消", false))
     return;
   if (prepare) prepare();
   // the picture first: the tile's package carries it (without art, OrbisDesk's icon)
   std::vector<std::uint8_t> png;
   std::string source;
-  Splash("MAKING THE TILE'S PICTURE");
+  Splash("正在制作磁贴图片");
   HomeTileIcon(shell, game, &png, &source);
-  Splash("ADDING THE TILE");
+  Splash("正在添加磁贴");
   const int rc = pw_home_link_create_icon(game.app, game.name.c_str(), entry.image.c_str(), entry.arguments.c_str(),
                                           entry.directory.c_str(), png.empty() ? nullptr : png.data(), png.size(),
                                           message, sizeof(message));
   note("PWSTEAM home_tile create app=%u non_steam=%d icon=%s bytes=%zu rc=%d", game.app, game.non_steam,
        png.empty() ? "none" : source.c_str(), png.size(), rc);
-  StorageMessage(std::string("PS4 HOME\n") + (rc ? WARN_LINE : "") + message);
+  StorageMessage(std::string("PS4 主屏幕\n") + (rc ? WARN_LINE : "") + message);
 }
 
 void HomeTileAction(Shell& shell, const Game& game, const orbisdesk::InstalledRecord& record) {
@@ -2457,8 +2449,8 @@ void ToggleEmulator(const Game& game, const std::string& root, const orbisdesk::
   const bool emulator = orbisdesk::EmulatorEnabled(root);
   if (!(record.format >= 2 && !record.steam_api_paths.empty()) && !emulator) return;
   // the switch reads and writes the game's DLLs: say so at once, so the page doesn't sit unchanged
-  steam_ui_show(("STEAM API EMULATOR\n" + game.name + "\n" +
-                 (emulator ? "RESTORING THE ORIGINAL STEAM API..." : "TURNING ON THE EMULATOR...") + "\n").c_str(),
+  steam_ui_show(("Steam API 模拟器\n" + game.name + "\n" +
+                 (emulator ? "正在恢复原始 Steam API..." : "正在启用模拟器...") + "\n").c_str(),
                 nullptr);
   trace_note("PWSTEAM emu %s pressed", emulator ? "restore" : "enable");
   std::string failure;
@@ -2472,22 +2464,16 @@ void ToggleEmulator(const Game& game, const std::string& root, const orbisdesk::
 std::string LaunchModeText(int mode, bool stub) {
   switch (mode) {
     case kModeOnline:
-      return "Valve's own Steam client signs in with this account in the background. The game keeps its Steam files, so "
-             "its online features and ownership checks reach Valve.";
+      return "Valve 官方 Steam 客户端以后台方式用此账号登录。游戏保留自己的 Steam 文件，在线功能与归属校验均可连接到 Valve。";
     case kModeDirect:
-      return stub ? "Direct starts the game's own exe. Its SteamStub DRM looks for a running Steam client, which OrbisDesk "
-                    "doesn't have, so Play stays off in this mode."
-                  : "Direct starts the game's own exe with its own Steam files, as a PC without Steam would.";
+      return stub ? "直接启动运行游戏自身的 EXE。其 SteamStub DRM 会查找正在运行的 Steam 客户端，而 OrbisDesk 没有，因此此模式下无法开始。"
+                  : "直接启动运行游戏自身的 EXE 及其 Steam 文件，如同一台未装 Steam 的电脑。";
     case kModeApi:
-      return "Steam API emulator: gbe_fork's steam_api.dll in place of the game's, so it starts without a Steam client. "
-             "The game's own DLL is kept and comes back when another mode is chosen.";
+      return "Steam API 模拟器：用 gbe_fork 的 steam_api.dll 替换游戏自带 DLL，无需 Steam 客户端即可启动。游戏自带 DLL 会保留，切换其他模式时恢复。";
     case kModeCompat:
-      return "ColdClient with an additional per-executable SteamStub startup compatibility addon. "
-             "It applies on next start and changes memory only; the game EXE on disk stays unchanged. "
-             "Supported startup variants vary, and publisher launchers and online ownership checks remain separate.";
+      return "ColdClient 外加按可执行文件启用的 SteamStub 启动兼容组件。仅在下次启动时生效且只改动内存；磁盘上的游戏 EXE 保持不变。受支持的启动情形各异，发行商启动器与在线归属校验仍无法绕过。";
     default:
-      return "Full emulation starts the game through gbe_fork's ColdClient loader with its own steamclient.dll. It is not "
-             "Steam: online features, achievements and other launchers (Ubisoft, Rockstar, EA) are not provided.";
+      return "完整模拟通过 gbe_fork 的 ColdClient 加载器及其自带 steamclient.dll 启动游戏。它并非 Steam：不提供在线功能、成就及其他启动器（育碧、R星、EA）。";
   }
 }
 
@@ -2503,25 +2489,25 @@ bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk:
   for (;;) {
     bp::ChoiceView view;
     view.backdrop = page;
-    view.label = "LAUNCH MODE";
+    view.label = "启动模式";
     view.title = game.name;
     for (int mode = 0; mode < kModeCount; ++mode) {
       bp::ChoiceRow row;
       row.label = kModeLabels[mode];
       row.disabled = !why[mode].empty() && mode != current;
       if (!why[mode].empty()) row.value = why[mode];
-      else if (mode == kModeDirect && stub) row.value = "STEAMSTUB: PLAY STAYS OFF", row.warn = true;
-      else if (mode == kModeDirect) row.value = "THE GAME'S OWN STEAM FILES";
-      if (mode == recommended) row.marks.push_back({"RECOMMENDED", 0});
-      if (mode == current) row.marks.push_back({"CURRENT", 1});
-      if (mode >= kModeCold && why[mode].empty()) row.marks.push_back({"EXPERIMENTAL", 2});
+      else if (mode == kModeDirect && stub) row.value = "SteamStub：无法开始", row.warn = true;
+      else if (mode == kModeDirect) row.value = "游戏自带的 Steam 文件";
+      if (mode == recommended) row.marks.push_back({"推荐", 0});
+      if (mode == current) row.marks.push_back({"当前", 1});
+      if (mode >= kModeCold && why[mode].empty()) row.marks.push_back({"实验性", 2});
       view.rows.push_back(row);
     }
     view.selected = selected;
     view.text = LaunchModeText(selected, stub) +
-                (selected == recommended ? " Recommended for this game." : "") +
-                " Play, its Desktop and Start shortcuts, its PS4 tile and Steam links use the mode chosen here.";
-    view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE"}, {bp::kCross, "", "USE"}, {bp::kCircle, "", "BACK"}};
+                (selected == recommended ? " 此为推荐模式。" : "") +
+                " 开始游戏、桌面与开始菜单快捷方式、PS4 磁贴及 Steam 链接均采用此处所选模式。";
+    view.hints = {{bp::kNoButton, bp::kUpDown, "选择"}, {bp::kCross, "", "使用"}, {bp::kCircle, "", "返回"}};
     Present([&](bp::Painter& p) { bp::DrawChoice(p, view); });
     const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_CROSS | STEAM_UI_CIRCLE);
     if (button == STEAM_UI_CIRCLE) return false;
@@ -2535,25 +2521,20 @@ bool LaunchModeMenu(const Game& game, const bp::GameView& page, const orbisdesk:
     if (!why[selected].empty()) continue;
     if ((selected == kModeCold || selected == kModeCompat) && (selected != current)) {
       const std::string other = SecondLauncher(root);
-      std::string text = stub ? "This game is protected by SteamStub. Full emulation gives it gbe_fork's Steam client, "
-                                "which may let it start, or may not."
-                              : "Full emulation gives the game gbe_fork's Steam client through the ColdClient loader, "
-                                "which may let it start, or may not.";
+      std::string text = stub ? "此游戏受 SteamStub 保护。完整模拟为其提供 gbe_fork 的 Steam 客户端，可能启动成功，也可能不行。"
+                              : "完整模拟通过 ColdClient 加载器为游戏提供 gbe_fork 的 Steam 客户端，可能启动成功，也可能不行。";
       if (selected == kModeCompat)
-        text += " This extra mode enables startup compatibility in memory for the selected executable. Its EXE on disk is unchanged. Unsupported variants can still fail.";
+        text += " 此附加模式在内存中为所选可执行文件启用启动兼容。磁盘上的 EXE 不变，不支持的情形仍可能失败。";
       if (other == "Rockstar")
-        text += " This game also starts Rockstar's launcher, which checks ownership with Steam's servers: an emulator "
-                "can't pass that check, so it will probably stop there. Only an offline mode of the launcher, if it "
-                "offers one, might go on.";
+        text += " 此游戏还会启动 R星启动器，其通过 Steam 服务器校验归属：模拟器无法通过该校验，可能就此停止。若启动器提供离线模式，或许能继续。";
       else if (!other.empty())
-        text += " This game also needs " + other + "'s launcher, which doesn't work on OrbisDesk yet: it will probably "
-                                                   "stop there.";
+        text += " 此游戏还需要 " + other + " 的启动器，该启动器在 OrbisDesk 上尚不可用，可能就此停止。";
       else
-        text += " Other launchers or DRM the game needs are not provided.";
+        text += " 游戏所需的其他启动器或 DRM 未提供。";
       if (recommended != selected)
-        text += std::string(" ") + kModeLabels[recommended] + " stays recommended for this game.";
-      text += " Triangle switches back at any time.";
-      if (!Confirm("FULL EMULATION \xc2\xb7 EXPERIMENTAL", game.name, text, "USE FULL EMULATION", "CANCEL", true, 1))
+        text += std::string(" ") + kModeLabels[recommended] + " 仍是此游戏的推荐模式。";
+      text += " 可随时按三角键切回。";
+      if (!Confirm("完整模拟 · 实验性", game.name, text, "使用完整模拟", "取消", true, 1))
         continue;
     }
     return ApplyLaunchMode(game, record, selected);
@@ -2571,13 +2552,13 @@ bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record,
     // the record goes, and Verify puts Steam's files back (as for Verify itself since 04.89)
     const bool api_on = orbisdesk::EmulatorEnabled(root);
     if (selected != kModeApi && api_on) {
-      steam_ui_show(("LAUNCH MODE\n" + game.name + "\nRESTORING THE ORIGINAL STEAM API...\n").c_str(), nullptr);
+      steam_ui_show(("启动模式\n" + game.name + "\n正在恢复原始 Steam API...\n").c_str(), nullptr);
       std::string failure;
       if (!orbisdesk::RestoreEmulator(root, note, &failure)) {
         const bool forgot = selected == kModeOnline ? false : orbisdesk::ForgetEmulator(root);
         note("PWSTEAM launch_mode restore_failed forgot=%d", forgot);
-        StorageMessage("LAUNCH MODE\n" + game.name + "\n" + failure +
-                       (forgot ? " THE MODE CHANGES ANYWAY; VERIFY & UPDATE PUTS STEAM'S FILES BACK." : ""));
+        StorageMessage("启动模式\n" + game.name + "\n" + failure +
+                       (forgot ? " 模式仍已切换；可用校验与更新恢复 Steam 文件。" : ""));
         if (!forgot) return false;
       }
     }
@@ -2590,7 +2571,7 @@ bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record,
       const auto previous = cold;
       const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, true);
       if (!entry.ok || !ColdClientCompatibilityProfile(entry, selected == kModeCompat)) {
-        StorageMessage("LAUNCH MODE\nTHE EXECUTABLE STARTUP PROFILE COULD NOT BE SAVED.");
+        StorageMessage("启动模式\n可执行文件启动配置保存失败。");
         return false;
       }
       cold.on = want;
@@ -2603,7 +2584,7 @@ bool ApplyLaunchMode(const Game& game, const orbisdesk::InstalledRecord& record,
         const bool state_restored = WriteColdClient(root, previous);
         note("PWSTEAM coldclient profile_restored=%d", profile_restored);
         note("PWSTEAM coldclient save_failed state_restored=%d", state_restored);
-        StorageMessage("FULL EMULATION\n" + game.name + "\nTHE CHOICE COULD NOT BE SAVED IN THE GAME'S FOLDER.");
+        StorageMessage("完整模拟\n" + game.name + "\n选择未能保存到游戏目录。");
         return false;
       }
     }
@@ -2721,43 +2702,41 @@ int DefaultLaunchMode(const std::string& root, const orbisdesk::InstalledRecord&
 // SteamStub lines. Nobody chose a mode: Valve Steam (Online) goes in, so Play starts the game. A mode chosen before
 // stays, with how to change it. Online that can't apply says why.
 std::string SteamStubInstallLines(const Game& game, const std::string& root) {
-  std::string lines = WARN_LINE "THIS GAME HAS STEAMSTUB DRM: DIRECT MODE CANNOT START IT. VALVE STEAM (ONLINE) STARTS IT "
-                      "WITH YOUR SIGNED-IN STEAM ACCOUNT, WHICH THE GAME STILL CHECKS.\n";
-  const std::string how = "TRIANGLE ON THE GAME'S PAGE - LAUNCH MODE - VALVE STEAM (ONLINE).";
+  std::string lines = WARN_LINE "此游戏受 SteamStub DRM 保护：直接启动模式无法启动。Valve Steam（在线）会用你已登录的 Steam 账号启动，游戏仍会校验归属。\n";
+  const std::string how = "在游戏页面按三角键 - 启动模式 - Valve Steam（在线）。";
   orbisdesk::InstalledRecord record;
   if (!orbisdesk::ReadInstallRecord(root, &record)) {
     note("PWSTEAM steamstub_install app=%u record=0", game.app);
-    return lines + WARN_LINE "THE LAUNCH MODE WAS NOT CHANGED: THE INSTALL RECORD COULD NOT BE READ. " + how + "\n";
+    return lines + WARN_LINE "启动模式未更改：无法读取安装记录。" + how + "\n";
   }
   const int current = CurrentLaunchMode(root);
   const bool chosen = UserChoseLaunchMode(root);
   if (current == kModeOnline) {
     note("PWSTEAM steamstub_install app=%u mode=online chosen=%d set=0", game.app, chosen);
-    return lines + "LAUNCH MODE: VALVE STEAM (ONLINE). PLAY STARTS IT.\n";
+    return lines + "启动模式：Valve Steam（在线）。按开始即可启动。\n";
   }
   if (chosen) {
     note("PWSTEAM steamstub_install app=%u mode=%s chosen=1 set=0", game.app, kModeNames[current]);
-    return lines + WARN_LINE "LAUNCH MODE: " + Upper(kModeLabels[current]) + ", YOUR CHOICE, KEPT. " +
-           (current == kModeCompat ? "IT IS EXPERIMENTAL FOR STEAMSTUB GAMES" : "IT CANNOT START THIS GAME") +
-           ". TO CHANGE IT: " + how + "\n";
+    return lines + WARN_LINE "启动模式：" + Upper(kModeLabels[current]) + "，你的选择已保留。 " +
+           (current == kModeCompat ? "对 SteamStub 游戏属实验性" : "无法启动此游戏") +
+           "。更改方式：" + how + "\n";
   }
   const std::string unavailable = LaunchModeUnavailable(kModeOnline, root, record);
   if (!unavailable.empty()) {
     note("PWSTEAM steamstub_install app=%u mode=%s chosen=0 set=0 online_unavailable=1", game.app, kModeNames[current]);
-    return lines + WARN_LINE "VALVE STEAM (ONLINE) CANNOT BE SET: " + unavailable + ".\n";
+    return lines + WARN_LINE "无法设为 Valve Steam（在线）：" + unavailable + "。\n";
   }
   const bool set = ApplyLaunchMode(game, record, kModeOnline);
   note("PWSTEAM steamstub_install app=%u mode=%s chosen=0 set=%d", game.app, kModeNames[current], set);
-  if (!set) return lines + WARN_LINE "THE LAUNCH MODE COULD NOT BE SET TO VALVE STEAM (ONLINE). " + how + "\n";
-  lines += "LAUNCH MODE SET TO VALVE STEAM (ONLINE): PLAY STARTS IT. TRIANGLE ON THE GAME'S PAGE CHANGES IT.\n";
+  if (!set) return lines + WARN_LINE "启动模式未能设为 Valve Steam（在线）。" + how + "\n";
+  lines += "启动模式已设为 Valve Steam（在线）：按开始即可启动。在游戏页面按三角键可更改。\n";
   // Online needs Valve's Steam client on the console; Play checks it whole and offers it (OfferValveClientDownload).
   // Here only whether its DLLs are there: InstalledValveClient hashes and may replace the host, on this thread.
   const bool client = orbisdesk::PathExists(std::string(kValveClientFolder) + "/steamclient64.dll") &&
                       orbisdesk::PathExists(std::string(kValveClientFolder) + "/steamclient.dll");
   note("PWSTEAM steamstub_install app=%u valve_client=%d", game.app, client);
   if (!client)
-    lines += WARN_LINE "VALVE'S STEAM CLIENT IS NOT ON THE CONSOLE YET: ONLINE GAMES CANNOT START WITHOUT IT. PLAY "
-                       "OFFERS TO DOWNLOAD IT ONCE (ABOUT 60 MB).\n";
+    lines += WARN_LINE "本机尚未安装 Valve 的 Steam 客户端：没有它无法启动在线游戏。按开始时会提示下载一次（约 60 MB）。\n";
   return lines;
 }
 
@@ -2839,7 +2818,7 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
   bp::GameView view;
   view.frame = FrameFor(shell, bp::kLibrary);
   view.cover = CoverFor(shell, game);
-  if (game.family_shared) view.status_chip = "FAMILY SHARED";
+  if (game.family_shared) view.status_chip = "家庭共享";
   const auto& info = Info(shell, game);
   const std::string root = GameRoot(game.app);
   orbisdesk::InstalledRecord record;
@@ -2852,33 +2831,33 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
     view.disabled.push_back(disabled);
     actions->push_back(action);
   };
-  const std::string where = info.drive_name.empty() ? "THIS CONSOLE" : Upper(info.drive_name);
+  const std::string where = info.drive_name.empty() ? "本机" : Upper(info.drive_name);
   if (orbisdesk::PendingGameMove(game.app)) {
     view.state = bp::kMovePending;
-    view.status = "A MOVE WAS INTERRUPTED \xc2\xb7 CROSS RESUMES IT";
-    add("RESUME MOVE", kResumeMove);
-    view.note = "The original files stay where they were until the copy is checked.";
+    view.status = "移动已中断 · 十字键继续";
+    add("继续移动", kResumeMove);
+    view.note = "副本校验完成前，原文件仍留在原处。";
   } else if (DownloadingApp(game.app)) {
     view.state = bp::kDownloading;
     download->Sample();
     const int permille = download->Permille();
     view.progress = permille;
-    view.status = download->cancel.load() ? "PAUSING..."
-                  : download->progress.phase.load() == 0 ? "DOWNLOADING \xc2\xb7 PREPARING..."
-                  : "DOWNLOADING \xc2\xb7 " + Percent(permille) +
-                        (download->fetching ? " \xc2\xb7 " + Size(static_cast<std::uint64_t>(download->rate)) + "/S" : "");
-    add("PAUSE DOWNLOAD", kPauseDownload, download->cancel.load());
-    view.facts = {{"INSTALL SIZE", Size(download->plan.install_bytes)},
-                  {"INSTALL TO", orbisdesk::StorageWindowsPath(download->root, "")},
-                  {"LANGUAGE", LanguageName(download->plan.language.empty() ? "english" : download->plan.language)}};
-    view.note = "The download goes on while you use the rest of Steam or the desktop. Pausing keeps what was downloaded.";
+    view.status = download->cancel.load() ? "正在暂停..."
+                  : download->progress.phase.load() == 0 ? "下载中 · 正在准备..."
+                  : "下载中 · " + Percent(permille) +
+                        (download->fetching ? " · " + Size(static_cast<std::uint64_t>(download->rate)) + "/秒" : "");
+    add("暂停下载", kPauseDownload, download->cancel.load());
+    view.facts = {{"安装大小", Size(download->plan.install_bytes)},
+                  {"安装到", orbisdesk::StorageWindowsPath(download->root, "")},
+                  {"语言", LanguageName(download->plan.language.empty() ? "english" : download->plan.language)}};
+    view.note = "下载会在后台继续，可同时使用 Steam 其他功能或桌面。暂停会保留已下载内容。";
   } else if (info.installed && info.offline) {
     view.state = bp::kOffline;
     view.cover.offline = true;
-    view.status = "RECONNECT " + where + " TO PLAY, MOVE OR UPDATE THIS GAME";
-    add("CHECK DRIVES AGAIN", kCheckDrives);
-    view.note = "The game's files stay on the drive. Its shortcuts point to " + info.letter +
-                ", so they work again once the drive is back.";
+    view.status = "重新连接 " + where + " 以游玩、移动或更新此游戏";
+    add("重新检查磁盘", kCheckDrives);
+    view.note = "游戏文件仍保留在磁盘上。快捷方式指向 " + info.letter +
+                "，磁盘恢复后即可再次使用。";
     view.note_warn = true;
   } else if (info.installed) {
     const bool running = (shell.running_app == game.app) || (readable && ExeRunning(record, root));
@@ -2891,110 +2870,106 @@ bp::GameView GameViewFor(Shell& shell, const Game& game, std::vector<Action>* ac
         orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, cold.on || online);
     if (running) {
       view.state = bp::kRunning;
-      view.status = "RUNNING \xc2\xb7 STARTED FROM STEAM";
-      add(shell.running_app == game.app ? "RESUME GAME" : "RUNNING", kResumeGame, shell.running_app != game.app);
-      add("VERIFY & UPDATE", kVerify, true);
-      add("MOVE", kMove, true);
-      view.note = "Close the game before verifying, moving or uninstalling it (OPTIONS). The overlay menu's Steam entry brings "
-                  "this page back over a running game.";
+      view.status = "运行中 · 从 Steam 启动";
+      add(shell.running_app == game.app ? "继续游戏" : "运行中", kResumeGame, shell.running_app != game.app);
+      add("校验与更新", kVerify, true);
+      add("移动", kMove, true);
+      view.note = "校验、移动或卸载前请先关闭游戏（OPTIONS）。覆盖层菜单的 Steam 项可在运行中的游戏上方回到本页。";
     } else {
       view.state = bp::kInstalled;
-      view.status = "INSTALLED ON " + where;
+      view.status = "已安装于 " + where;
       view.cross_hint = InOrbisDesk();  // #217: CROSS TO <the selected button>
-      if (InOrbisDesk()) add("PLAY", kPlay, !entry.ok);
-      add("VERIFY & UPDATE", kVerify, other_download);
-      add("MOVE", kMove);
-      add("LANGUAGE", kLanguage, other_download);
-      if (readable && InOrbisDesk()) add("EXECUTABLE", kExecutable);
+      if (InOrbisDesk()) add("开始游戏", kPlay, !entry.ok);
+      add("校验与更新", kVerify, other_download);
+      add("移动", kMove);
+      add("语言", kLanguage, other_download);
+      if (readable && InOrbisDesk()) add("可执行文件", kExecutable);
       if (InOrbisDesk() && HomeTilesAvailable()) {
         const bool tile = HomeTileMade(game.app);
-        add(tile ? "REMOVE PS4 TILE" : "ADD TO PS4 HOME", kHomeTile, !tile && !entry.ok);
+        add(tile ? "移除 PS4 磁贴" : "添加到 PS4 主屏幕", kHomeTile, !tile && !entry.ok);
       }
-      if (game.info.cloud.declared) add("CLOUD SAVES", kCloudSaves, other_download);
+      if (game.info.cloud.declared) add("云存档", kCloudSaves, other_download);
       if (cold.on) {
-        view.status_chip = "COLDCLIENT \xc2\xb7 EXPERIMENTAL";
-        view.note = "Play starts the game through gbe_fork's ColdClient loader with its own Steam client. "
-                    "Experimental: it may not start, and other launchers this game needs are not provided.";
+        view.status_chip = "ColdClient · 实验性";
+        view.note = "开始游戏会通过 gbe_fork 的 ColdClient 加载器及其自带 Steam 客户端启动。"
+                    "实验性：可能无法启动，游戏所需的其他启动器未提供。";
       } else if (online && entry.ok) {
-        view.note = "Play signs in to Valve's Steam client, then opens " + Basename(entry.image) +
-                    ". Its shortcuts and PS4 tile sign in first the same way.";
+        view.note = "开始游戏会先登录 Valve 的 Steam 客户端，再打开 " + Basename(entry.image) +
+                    "。其快捷方式与 PS4 磁贴也会先以同样方式登录。";
       } else if (entry.chosen_missing) {
-        view.note = "The program chosen with EXECUTABLE is not in the game's folder any more, so Play starts Steam's entry. "
-                    "EXECUTABLE chooses another one.";
+        view.note = "通过可执行文件所选的程序已不在游戏目录，开始时改用 Steam 的入口。可在可执行文件项中另选。";
         view.note_warn = true;
       } else if (stub && !(entry.ok && entry.chosen)) {
-        view.note = "SteamStub DRM: this mode can't start it. Triangle chooses Valve Steam (Online), the recommended "
-                    "mode: Play then signs in to Valve's Steam client with your account first.";
+        view.note = "SteamStub DRM：此模式无法启动。按三角键选择推荐模式 Valve Steam（在线），开始时会先用你的账号登录 Valve 的 Steam 客户端。";
         view.note_warn = true;
       } else if (entry.ok) {
-        view.note = "Play opens " + Basename(entry.image) + (entry.chosen ? " (chosen with EXECUTABLE)" : "") +
-                    " through the desktop, the same as its Desktop shortcut. The game takes the screen; Big Picture "
-                    "comes back when it closes.";
+        view.note = "开始游戏会通过桌面打开 " + Basename(entry.image) + (entry.chosen ? "（可执行文件所选）" : "") +
+                    "，与其桌面快捷方式相同。游戏将独占屏幕，关闭后返回大图模式。";
       } else {
-        view.note = "No Windows executable of this game can be started: " + entry.skipped + ".";
+        view.note = "此游戏没有可启动的 Windows 可执行文件：" + entry.skipped + ".";
         view.note_warn = true;
       }
     }
     view.chip = info.drive_name.empty() ? "" : Upper(info.drive_name);
-    view.facts.push_back({"SIZE", Size(readable ? record.bytes : info.bytes)});
-    view.facts.push_back({"LOCATION", orbisdesk::StorageWindowsPath(root, "")});
+    view.facts.push_back({"大小", Size(readable ? record.bytes : info.bytes)});
+    view.facts.push_back({"位置", orbisdesk::StorageWindowsPath(root, "")});
     if (readable && (!record.executable.empty() || entry.chosen)) {
       // the arch of Steam's entry, or of the exe the user chose (read from it when Steam has no entry for it)
       std::string arch = entry.ok && entry.index < record.checks.size() ? record.checks[entry.index].arch : record.arch;
       if (entry.ok && entry.chosen && entry.index >= record.checks.size())
         arch = orbisdesk::ReadExeInfo(root + "/" + orbisdesk::ReadLaunchOverride(root).program).arch;
-      view.facts.push_back({"STARTS", Basename(entry.ok ? entry.image : record.executable) + " \xc2\xb7 " + ArchName(arch) +
-                                          (entry.ok && entry.chosen ? " \xc2\xb7 your choice" : "") +
-                                          (cold.on && entry.ok ? " \xc2\xb7 through the ColdClient loader" : "")});
+      view.facts.push_back({"启动", Basename(entry.ok ? entry.image : record.executable) + " \xc2\xb7 " + ArchName(arch) +
+                                          (entry.ok && entry.chosen ? " \xc2\xb7 你的选择" : "") +
+                                          (cold.on && entry.ok ? " \xc2\xb7 经 ColdClient 加载器" : "")});
     }
-    view.facts.push_back({"LANGUAGE", LanguageName(record.language.empty() ? "english" : record.language)});
+    view.facts.push_back({"语言", LanguageName(record.language.empty() ? "english" : record.language)});
     if (readable) {
       const int mode = CurrentLaunchMode(root), recommended = RecommendedLaunchMode(record);
       std::string value = kModeLabels[mode];
       if (mode != recommended && UserChoseLaunchMode(root))
-        value += std::string("  \xc2\xb7  YOUR CHOICE \xc2\xb7 RECOMMENDED: ") + Upper(kModeLabels[recommended]);
+        value += std::string("  \xc2\xb7  你的选择 \xc2\xb7 推荐：") + Upper(kModeLabels[recommended]);
       else if (mode == recommended)
-        value += "  \xc2\xb7  RECOMMENDED";
-      view.facts.push_back({"LAUNCH MODE", value + "  \xc2\xb7  TRIANGLE CHANGES IT"});
+        value += "  \xc2\xb7  推荐";
+      view.facts.push_back({"启动模式", value + "  \xc2\xb7  三角键更改"});
       if (cold.last_seconds >= 0)
-        view.facts.push_back({"LAST RUN", "Closed after " + std::to_string(cold.last_seconds) + " s"});
+        view.facts.push_back({"上次运行", "运行 " + std::to_string(cold.last_seconds) + " 秒后关闭"});
     }
   } else {
     view.state = info.paused ? bp::kPaused : bp::kNotInstalled;
     view.cross_hint = true;  // #217: CROSS TO <the selected button>
     if (IsInstallQueued(game.app)) {
-      view.status = "QUEUED \xc2\xb7 STARTS AFTER THE ACTIVE DOWNLOAD";
-      add("REMOVE FROM QUEUE", kRemoveQueuedInstall);
+      view.status = "排队中 · 当前下载后开始";
+      add("移出队列", kRemoveQueuedInstall);
     } else {
-      view.status = info.paused ? "PAUSED" : "NOT INSTALLED  \xc2\xb7  NEEDS " + Size(game.windows_bytes);
-      add(info.paused ? "RESUME DOWNLOAD" : "INSTALL", info.paused ? kResumeDownload : kInstall, other_download);
-      add("ADD TO QUEUE", kQueueInstall);
+      view.status = info.paused ? "已暂停" : "未安装  \xc2\xb7  需 " + Size(game.windows_bytes);
+      add(info.paused ? "继续下载" : "安装", info.paused ? kResumeDownload : kInstall, other_download);
+      add("加入队列", kQueueInstall);
     }
-    add("LANGUAGE", kLanguage, other_download);
+    add("语言", kLanguage, other_download);
     const std::string id = DefaultStorageId();
-    std::string to = "Asks every time  \xc2\xb7  SETTINGS CHANGES IT";
+    std::string to = "每次询问  \xc2\xb7  可在设置中更改";
     if (!id.empty()) {
-      to = id == "internal" ? "Z: Internal" : "The default USB drive";
+      to = id == "internal" ? "Z: 内置" : "默认 USB 磁盘";
       for (const auto& drive : shell.drives)
         if (drive.id == id) to = DriveShort(drive);
     }
-    view.facts = {{"INSTALL SIZE", Size(game.windows_bytes)}, {"INSTALL TO", to}, {"LANGUAGE", LanguageName(SteamLanguage())},
-                  {"WINDOWS", "Windows depots found for this account"}};
-    view.note = other_download ? download->name + " is downloading. Add games to the queue; Steam installs them in order."
-                               : "Installing makes a shortcut on the desktop and in Start, and Play here starts it.";
+    view.facts = {{"安装大小", Size(game.windows_bytes)}, {"安装到", to}, {"语言", LanguageName(SteamLanguage())},
+                  {"Windows", "此账号找到的 Windows 资源包"}};
+    view.note = other_download ? download->name + " 正在下载。可将游戏加入队列，Steam 将按顺序安装。"
+                               : "安装后会在桌面和开始菜单创建快捷方式，在此按开始即可启动。";
   }
   // the hints follow the state
   if (view.state == bp::kInstalled) {
-    view.hints = {{bp::kCross, "", InOrbisDesk() ? "PLAY" : "VERIFY"}, {bp::kNoButton, bp::kLeftRight, "ACTIONS"},
-                  {bp::kNoButton, "R1", "MOVE"}, {bp::kSquare, "", "LANGUAGE"}};
-    if (readable) view.hints.push_back({bp::kTriangle, "", "LAUNCH MODE"});
-    view.hints.push_back({bp::kNoButton, "OPTIONS", "UNINSTALL"});
-    view.hints.push_back({bp::kCircle, "", "BACK"});
+    view.hints = {{bp::kCross, "", InOrbisDesk() ? "开始游戏" : "校验"}, {bp::kNoButton, bp::kLeftRight, "操作"},
+                  {bp::kNoButton, "R1", "移动"}, {bp::kSquare, "", "语言"}};
+    if (readable) view.hints.push_back({bp::kTriangle, "", "启动模式"});
+    view.hints.push_back({bp::kNoButton, "OPTIONS", "卸载"});
+    view.hints.push_back({bp::kCircle, "", "返回"});
   } else {
     view.hints = {{bp::kCross, "", view.buttons.empty() ? "" : view.buttons[0]}};
-    if (view.buttons.size() > 1) view.hints.push_back({bp::kNoButton, bp::kLeftRight, "ACTIONS"});
-    if (view.state == bp::kNotInstalled || view.state == bp::kPaused) view.hints.push_back({bp::kSquare, "", "LANGUAGE"});
-    view.hints.push_back({bp::kCircle, "", "BACK"});
+    if (view.buttons.size() > 1) view.hints.push_back({bp::kNoButton, bp::kLeftRight, "操作"});
+    if (view.state == bp::kNotInstalled || view.state == bp::kPaused) view.hints.push_back({bp::kSquare, "", "语言"});
+    view.hints.push_back({bp::kCircle, "", "返回"});
   }
   return view;
 }
@@ -3108,7 +3083,7 @@ void RestartInto(Shell& shell, const char* mode) {
     return;
   }
   if (DownloadRunning()) PauseDownload(shell.installs);
-  Splash(!strcmp(mode, "desktop") ? "OPENING THE DESKTOP" : "OPENING STEAM BIG PICTURE");
+  Splash(!strcmp(mode, "desktop") ? "正在打开桌面" : "正在打开 Steam 大图模式");
   // the library still loading in the background: stopped before the title restarts under it
   JoinLibraryRefresh(true);
   note("PWSTEAM bigpicture restart to=%s", mode);
@@ -3121,7 +3096,7 @@ void RestartInto(Shell& shell, const char* mode) {
 int GameStillRunning(Shell& shell, const std::string& label, const std::string& action, const HomeShelves& shelves) {
   const int programs = OpenPrograms();
   if (programs <= 0) return 1;
-  std::string name = "A program";
+  std::string name = "一个程序";
   for (const auto& game : shell.library.games)
     if (game.app == shell.running_app) name = game.name;
   int selected = 1;  // the safe choice
@@ -3132,11 +3107,11 @@ int GameStillRunning(Shell& shell, const std::string& label, const std::string& 
       view.home.shelf = -1;
       view.right_panel = false;
       view.label = label;
-      view.title = name + " is still running";
-      view.text = "OrbisDesk restarts, which closes the game. Progress the game hasn't saved is lost.";
-      view.rows = {action, "RETURN TO THE GAME", "CANCEL"};
+      view.title = name + " 仍在运行";
+      view.text = "OrbisDesk 将重启，游戏会被关闭。游戏未保存的进度将会丢失。";
+      view.rows = {action, "返回游戏", "取消"};
       view.selected = selected;
-      view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE"}, {bp::kCross, "", "CONFIRM"}, {bp::kCircle, "", "CANCEL"}};
+      view.hints = {{bp::kNoButton, bp::kUpDown, "选择"}, {bp::kCross, "", "确认"}, {bp::kCircle, "", "取消"}};
       bp::DrawMenu(p, view);
     });
     const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_CROSS | STEAM_UI_CIRCLE);
@@ -3150,9 +3125,9 @@ int GameStillRunning(Shell& shell, const std::string& label, const std::string& 
 // Leaving the client with a download running pauses it, after the user agrees.
 bool LeaveWithDownload(Shell& shell) {
   if (!DownloadRunning()) return true;
-  if (!Confirm("DOWNLOADS", download->name + " is downloading",
-               "Leaving Steam pauses the download. What was downloaded stays, and the next install resumes it.",
-               "PAUSE AND LEAVE", "STAY", false, 1))
+  if (!Confirm("下载", download->name + " 正在下载",
+               "退出 Steam 会暂停下载。已下载的内容保留，下次安装时续传。",
+               "暂停并退出", "留在 Steam", false, 1))
     return false;
   PauseDownload(shell.installs);
   return true;
@@ -3164,11 +3139,11 @@ ShellExit PowerMenu(Shell& shell) {
   std::vector<int> icons;
   enum { kExitDesktop, kBackToDesktop, kCloseTitle, kExitClient, kCancel };
   std::vector<int> ids;
-  if (InOrbisDesk() && shell.big_picture) rows.push_back("Exit to desktop"), icons.push_back(SD_ICON_MONITOR), ids.push_back(kExitDesktop);
-  if (InOrbisDesk() && !shell.big_picture) rows.push_back("Back to the desktop"), icons.push_back(SD_ICON_MONITOR), ids.push_back(kBackToDesktop);
-  if (InOrbisDesk()) rows.push_back("Close OrbisDesk"), icons.push_back(SD_ICON_POWER), ids.push_back(kCloseTitle);
-  if (!InOrbisDesk()) rows.push_back("Exit"), icons.push_back(SD_ICON_POWER), ids.push_back(kExitClient);
-  rows.push_back("Cancel"), icons.push_back(-1), ids.push_back(kCancel);
+  if (InOrbisDesk() && shell.big_picture) rows.push_back("退出到桌面"), icons.push_back(SD_ICON_MONITOR), ids.push_back(kExitDesktop);
+  if (InOrbisDesk() && !shell.big_picture) rows.push_back("返回桌面"), icons.push_back(SD_ICON_MONITOR), ids.push_back(kBackToDesktop);
+  if (InOrbisDesk()) rows.push_back("关闭 OrbisDesk"), icons.push_back(SD_ICON_POWER), ids.push_back(kCloseTitle);
+  if (!InOrbisDesk()) rows.push_back("退出"), icons.push_back(SD_ICON_POWER), ids.push_back(kExitClient);
+  rows.push_back("取消"), icons.push_back(-1), ids.push_back(kCancel);
   int selected = 0;
   for (;;) {
     Present([&](bp::Painter& p) {
@@ -3176,12 +3151,12 @@ ShellExit PowerMenu(Shell& shell) {
       view.home = HomeViewFor(shell, shelves);
       view.home.frame.power_focus = true;
       view.home.shelf = -1;
-      view.label = "POWER";
+      view.label = "电源";
       view.rows = rows;
       view.icons = icons;
       view.selected = selected;
-      view.note = InOrbisDesk() ? "Close OrbisDesk goes back to the PS4 home screen." : "";
-      view.hints = {{bp::kNoButton, bp::kUpDown, "CHOOSE"}, {bp::kCross, "", "SELECT"}, {bp::kCircle, "", "CLOSE"}};
+      view.note = InOrbisDesk() ? "关闭 OrbisDesk 将返回 PS4 主屏幕。" : "";
+      view.hints = {{bp::kNoButton, bp::kUpDown, "选择"}, {bp::kCross, "", "确认"}, {bp::kCircle, "", "关闭"}};
       bp::DrawMenu(p, view);
     });
     const unsigned button = steam_ui_wait(STEAM_UI_UP | STEAM_UI_DOWN | STEAM_UI_CROSS | STEAM_UI_CIRCLE | STEAM_UI_OPTIONS);
@@ -3194,7 +3169,7 @@ ShellExit PowerMenu(Shell& shell) {
       if (id == kCancel) return kStay;
       if (id == kBackToDesktop || id == kExitClient) return LeaveWithDownload(shell) ? kLeave : kStay;
       if (id == kExitDesktop) {
-        const int go = GameStillRunning(shell, "EXIT TO DESKTOP", "CLOSE THE GAME AND EXIT TO DESKTOP", shelves);
+        const int go = GameStillRunning(shell, "退出到桌面", "关闭游戏并退出到桌面", shelves);
         if (go == 2) {
           WaitForGame(shell);
           return kStay;
@@ -3203,15 +3178,15 @@ ShellExit PowerMenu(Shell& shell) {
         return kStay;
       }
       if (id == kCloseTitle) {
-        if (!Confirm("POWER", "Close OrbisDesk",
-                     "OrbisDesk closes and the PS4 home screen comes back. Open programs close without saving" +
-                         std::string(DownloadRunning() ? " and the download pauses." : "."),
-                     "CLOSE ORBISDESK", "CANCEL", true, 1))
+        if (!Confirm("电源", "关闭 OrbisDesk",
+                     "OrbisDesk 将关闭并返回 PS4 主屏幕。打开的程序会未保存关闭" +
+                         std::string(DownloadRunning() ? "，下载也会暂停。" : "。"),
+                     "关闭 OrbisDesk", "取消", true, 1))
           return kStay;
         if (DownloadRunning()) PauseDownload(shell.installs);
         note("PWSTEAM bigpicture close_title");
         if (pw_hw_close_title) pw_hw_close_title();
-        StorageMessage("POWER\nORBISDESK COULD NOT CLOSE ITSELF. USE THE PS BUTTON.");
+        StorageMessage("电源\nOrbisDesk 无法自行关闭，请按 PS 键。");
         return kStay;
       }
     }
@@ -3272,13 +3247,13 @@ void DrawTab(Shell& shell) {
       view.sort = SortName(shell.sort);
       view.store = FilterName(shell.store_filter);
       const std::string& shown = views.names[static_cast<std::size_t>(shell.lib_view)];
-      const std::string narrowed = shell.store_filter < 0 ? "" : std::string(" FROM ") + FilterName(shell.store_filter);
-      view.empty = shell.lib_view == kViewInstalled ? "NO GAME" + narrowed + " IS INSTALLED YET."
-                   : shown == "Favorites"           ? "NO FAVORITES" + narrowed + " YET. SQUARE ON A GAME MAKES IT ONE."
-                   : shown == kEpicView             ? "NO EPIC GAMES YET. SIGN IN UNDER SETTINGS \xe2\x80\xba EPIC GAMES ACCOUNT."
-                   : shown == kGogView              ? "NO GOG GAMES YET. SIGN IN UNDER SETTINGS \xe2\x80\xba GOG ACCOUNT."
-                   : shown == kLocalView            ? "NO LOCAL GAMES YET."
-                                                    : "NO GAMES" + narrowed + " WITH WINDOWS CONTENT.";
+      const std::string narrowed = shell.store_filter < 0 ? "" : std::string(" 来自 ") + FilterName(shell.store_filter);
+      view.empty = shell.lib_view == kViewInstalled ? "尚未安装游戏" + narrowed + "。"
+                   : shown == "收藏"                ? "尚无收藏" + narrowed + "。在游戏上按方块键即可收藏。"
+                   : shown == kEpicView             ? "尚无 Epic 游戏。请在设置 » Epic Games 账号中登录。"
+                   : shown == kGogView              ? "尚无 GOG 游戏。请在设置 » GOG 账号中登录。"
+                   : shown == kLocalView            ? "尚无本地游戏。"
+                                                    : "尚无" + narrowed + "含 Windows 内容的游戏。";
       Present([&](bp::Painter& p) { bp::DrawLibrary(p, view); });
       break;
     }
@@ -3293,46 +3268,46 @@ void DrawTab(Shell& shell) {
           if (game.app == download->app) view.current.cover = CoverFor(shell, game);
         view.current.name = download->name;
         view.current.detail = download->steam_client
-                                  ? std::string("VALVE'S FILES, FROM VALVE'S SERVERS \xc2\xb7 Z:\\orbisdesk\\steam-client")
-                                  : "TO " + download->drive + " \xc2\xb7 " + orbisdesk::StorageWindowsPath(download->root, "");
+                                  ? std::string("Valve 官方文件，来自 Valve 服务器 \xc2\xb7 Z:\\orbisdesk\\steam-client")
+                                  : "到 " + download->drive + " \xc2\xb7 " + orbisdesk::StorageWindowsPath(download->root, "");
         view.permille = download->Permille();
         const auto total = download->progress.total_bytes.load(), placed = download->progress.done_bytes.load();
         const int phase = download->progress.phase.load();
-        view.percent_line = phase == 0 ? (download->steam_client ? "ASKING VALVE FOR THE CURRENT CLIENT..." : "PREPARING...")
-                            : phase == 2 ? "CHECKING THE EXECUTABLE..."
-                            : phase == 3 ? "CHECKING THE DOWNLOAD AND UNPACKING IT..."
-                            : Percent(view.permille) + "  \xc2\xb7  " + Size(placed) + " OF " + Size(total);
+        view.percent_line = phase == 0 ? (download->steam_client ? "正在向 Valve 获取当前客户端..." : "正在准备...")
+                            : phase == 2 ? "正在校验可执行文件..."
+                            : phase == 3 ? "正在校验下载并解压..."
+                            : Percent(view.permille) + "  \xc2\xb7  " + Size(placed) + " / " + Size(total);
         if (download->fetching && download->rate > 0) {
           const auto left = total > placed ? total - placed : 0;
           const auto minutes = static_cast<std::uint64_t>(static_cast<double>(left) / download->rate / 60.0) + 1;
-          view.speed_line = Size(static_cast<std::uint64_t>(download->rate)) + "/S  \xc2\xb7  ABOUT " + std::to_string(minutes) +
-                            " MIN LEFT";
+          view.speed_line = Size(static_cast<std::uint64_t>(download->rate)) + "/秒 \xc2\xb7 约剩 " + std::to_string(minutes) +
+                            " 分钟";
         } else if (phase == 1 && !download->steam_client) {
-          view.speed_line = "VERIFYING WHAT IS ALREADY ON THE CONSOLE";
+          view.speed_line = "正在校验本机已有内容";
         }
-        if (download->cancel.load()) view.state_line = download->steam_client ? "STOPPING..." : "PAUSING...";
-        else if (download->done.load()) view.state_line = "FINISHING...";
+        if (download->cancel.load()) view.state_line = download->steam_client ? "正在停止..." : "正在暂停...";
+        else if (download->done.load()) view.state_line = "正在完成...";
       }
       if (steam_client_queued) {
-        view.queued.push_back({bp::Cover{}, kValveClientName, "QUEUED \xc2\xb7 STARTS AFTER THE CURRENT DOWNLOAD",
-                               "SQUARE REMOVES IT"});
+        view.queued.push_back({bp::Cover{}, kValveClientName, "排队中 · 当前下载后开始",
+                               "方块键移除"});
       }
       for (const auto app : queued_installs) {
         const auto game = std::find_if(shell.library.games.begin(), shell.library.games.end(),
                                        [app](const Game& value) { return value.app == app; });
         if (game != shell.library.games.end())
-          view.queued.push_back({CoverFor(shell, *game), game->name, "QUEUED \xc2\xb7 INSTALLS IN ORDER", "SQUARE REMOVES IT"});
+          view.queued.push_back({CoverFor(shell, *game), game->name, "排队中 · 按顺序安装", "方块键移除"});
       }
       for (const auto& game : shell.library.games) {
         const auto& info = Info(shell, game);
         if (!info.paused || DownloadingApp(game.app)) continue;
         // Square resumes the selected paused game; while a download runs, Square pauses that one instead
-        view.paused.push_back({CoverFor(shell, game), game.name, "PAUSED", download ? "" : "SQUARE RESUMES IT"});
+        view.paused.push_back({CoverFor(shell, game), game.name, "已暂停", download ? "" : "方块键继续"});
         ++paused;
       }
       for (const auto& f : finished_downloads) view.finished.push_back({bp::Cover{}, f.name, f.detail, ""});
-      view.subtitle = std::string(download ? "1 ACTIVE" : "NONE ACTIVE") + " \xc2\xb7 " + std::to_string(paused) + " PAUSED" +
-                      " \xc2\xb7 " + std::to_string(queued_installs.size() + (steam_client_queued ? 1 : 0)) + " QUEUED";
+      view.subtitle = std::string(download ? "1 个下载中" : "无下载中") + " · " + std::to_string(paused) + " 已暂停" +
+                      " · " + std::to_string(queued_installs.size() + (steam_client_queued ? 1 : 0)) + " 排队中";
       const int rows = (view.active ? 1 : 0) + static_cast<int>(view.queued.size() + view.paused.size() + view.finished.size());
       if (shell.dl_selected >= rows) shell.dl_selected = rows ? rows - 1 : 0;
       view.selected = shell.dl_selected;
@@ -3345,8 +3320,8 @@ void DrawTab(Shell& shell) {
       view.frame = FrameFor(shell, bp::kStorage);
       int installed = 0;
       for (const auto& [app, info] : shell.info) installed += info.installed;
-      view.subtitle = std::to_string(shell.drives.size()) + (shell.drives.size() == 1 ? " DRIVE" : " DRIVES") + " \xc2\xb7 " +
-                      std::to_string(installed) + " GAMES INSTALLED";
+      view.subtitle = std::to_string(shell.drives.size()) + (shell.drives.size() == 1 ? " 个磁盘" : " 个磁盘") + " · " +
+                      std::to_string(installed) + " 个已安装游戏";
       if (shell.st_drive >= static_cast<int>(shell.drives.size())) shell.st_drive = 0;
       std::vector<std::vector<const Game*>> games(shell.drives.size());
       for (std::size_t d = 0; d < shell.drives.size(); ++d)
@@ -3362,7 +3337,7 @@ void DrawTab(Shell& shell) {
         const auto& drive = shell.drives[static_cast<std::size_t>(shell.st_drive)];
         const auto& list = games[static_cast<std::size_t>(shell.st_drive)];
         view.name = DriveName(drive);
-        if (!drive.id.empty() && drive.id == DefaultStorageId()) view.chip = "DEFAULT INSTALL LOCATION";
+        if (!drive.id.empty() && drive.id == DefaultStorageId()) view.chip = "默认安装位置";
         view.paths = orbisdesk::StorageWindowsPath(drive.library, "") + " \xc2\xb7 " + drive.library;
         std::uint64_t steam = 0, epic = 0, gog = 0;
         for (const auto* game : list) {
@@ -3381,19 +3356,19 @@ void DrawTab(Shell& shell) {
           const auto known_games = steam + epic + gog;
           const auto other = used > known_games ? used - known_games : 0;
           view.other_permille = static_cast<int>(std::min<std::uint64_t>(1000, other * 1000 / total));
-          view.other_label = "OTHER FILES " + Size(other);
-          view.free_label = Size(free) + " FREE OF " + Size(total);
+          view.other_label = "其他文件 " + Size(other);
+          view.free_label = Size(free) + " 可用 / 共 " + Size(total);
         } else {
-          view.other_label = "OTHER FILES UNKNOWN";
-          view.free_label = drive.free.ok ? Size(free) + " FREE" : "FREE SPACE UNKNOWN";
+          view.other_label = "其他文件未知";
+          view.free_label = drive.free.ok ? Size(free) + " 可用" : "可用空间未知";
         }
-        view.steam_label = "STEAM GAMES " + Size(steam);
-        view.epic_label = "EPIC GAMES " + Size(epic);
-        view.gog_label = "GOG GAMES " + Size(gog);
+        view.steam_label = "Steam 游戏 " + Size(steam);
+        view.epic_label = "Epic 游戏 " + Size(epic);
+        view.gog_label = "GOG 游戏 " + Size(gog);
         if (shell.st_game >= static_cast<int>(list.size())) shell.st_game = list.empty() ? 0 : static_cast<int>(list.size()) - 1;
         view.game = shell.st_game;
-        view.note = drive.external ? "Unplugging this drive marks its games DRIVE OFFLINE until it is back. Nothing is forgotten."
-                                   : "The console's own storage. Square makes a drive the default install location.";
+        view.note = drive.external ? "拔下此磁盘后，其上游戏将标记为磁盘离线，直到重新接回。数据不会丢失。"
+                                   : "主机内置存储。方块键可将磁盘设为默认安装位置。";
       }
       Present([&](bp::Painter& p) { bp::DrawStorage(p, view); });
       break;
@@ -3402,102 +3377,96 @@ void DrawTab(Shell& shell) {
       if (!shell.drives_loaded) LoadDrives(shell);
       bp::SettingsView view;
       view.frame = FrameFor(shell, bp::kSettings);
-      view.subtitle = shell.session.account_name.empty() ? "SIGNED IN" : "SIGNED IN AS " + shell.session.account_name;
+      view.subtitle = shell.session.account_name.empty() ? "已登录" : "已登录：" + shell.session.account_name;
       const std::string id = DefaultStorageId();
-      std::string location = "ASK EVERY TIME";
+      std::string location = "每次询问";
       if (!id.empty()) {
-        location = id == "internal" ? "Z: INTERNAL" : "USB DRIVE (NOT CONNECTED)";
+        location = id == "internal" ? "Z: 内置" : "USB 驱动器（未连接）";
         for (const auto& drive : shell.drives)
           if (drive.id == id) location = Upper(DriveShort(drive));
       }
       std::vector<int> kinds;  // 0 startup, 1 location, 2 language, 3 switch, 4 account, 5 non-Steam, 6 shortcuts, 7 Steam Online, 10 release updates, 11 download connections, 12 Epic account, 13 GOG account (8 and 9: #171)
       if (InOrbisDesk()) {
-        view.rows.push_back({"Start OrbisDesk in", StartupBigPicture() ? "STEAM BIG PICTURE" : "DESKTOP", true, false});
+        view.rows.push_back({"OrbisDesk 启动方式", StartupBigPicture() ? "Steam 大图模式" : "桌面", true, false});
         kinds.push_back(0);
       }
-      view.rows.push_back({"Install location", location, true, false});
+      view.rows.push_back({"安装位置", location, true, false});
       kinds.push_back(1);
-      view.rows.push_back({"Steam language", LanguageName(SteamLanguage()), false, false});
+      view.rows.push_back({"Steam 语言", LanguageName(SteamLanguage()), false, false});
       kinds.push_back(2);
-      view.rows.push_back({"Download connections", std::to_string(DownloadWorkers()), true, false});
+      view.rows.push_back({"下载连接数", std::to_string(DownloadWorkers()), true, false});
       kinds.push_back(11);
       if (InOrbisDesk()) {
-        view.rows.push_back({shell.big_picture ? "Exit to desktop" : "Restart in Steam Big Picture", "CROSS", false, true});
+        view.rows.push_back({shell.big_picture ? "退出到桌面" : "重启进入 Steam 大图模式", "CROSS", false, true});
         kinds.push_back(3);
-        view.rows.push_back({"Add a non-Steam game", "CROSS", false, true});
+        view.rows.push_back({"添加非 Steam 游戏", "CROSS", false, true});
         kinds.push_back(5);
-        view.rows.push_back({"Create shortcuts", "CROSS", false, true});
+        view.rows.push_back({"创建快捷方式", "CROSS", false, true});
         kinds.push_back(6);
         bool host_active = false, host_in_use = false;
         {
           std::lock_guard<std::mutex> hold(steam_host_lock);
           host_active = steam_host.active, host_in_use = steam_host.in_use;
         }
-        view.rows.push_back({"Steam Online", host_in_use ? "IN USE" : host_active ? "SIGNED IN \xc2\xb7 CROSS STOPS IT" : "NOT RUNNING",
+        view.rows.push_back({"Steam 在线", host_in_use ? "使用中" : host_active ? "已登录 · 十字键停止" : "未运行",
                              false, !host_active});
         kinds.push_back(7);
         const auto update = ReleaseUpdateStatus();
-        view.rows.push_back({"OrbisDesk updates", ReleaseUpdateValue(update), false,
+        view.rows.push_back({"OrbisDesk 更新", ReleaseUpdateValue(update), false,
                              update.phase == ReleaseUpdatePhase::kChecking || update.phase == ReleaseUpdatePhase::kDownloading});
         kinds.push_back(10);
       }
       if (EpicAvailable()) {
-        view.rows.push_back({"Epic Games account", EpicSettingValue(), false, true});
+        view.rows.push_back({"Epic Games 账号", EpicSettingValue(), false, true});
         kinds.push_back(12);
       }
       if (GogAvailable()) {
-        view.rows.push_back({"GOG account", GogSettingValue(), false, true});
+        view.rows.push_back({"GOG 账号", GogSettingValue(), false, true});
         kinds.push_back(13);
       }
-      view.rows.push_back({"Steam account", shell.session.account_name.empty() ? "SIGN OUT" : shell.session.account_name, false, false});
+      view.rows.push_back({"Steam 账号", shell.session.account_name.empty() ? "退出登录" : shell.session.account_name, false, false});
       kinds.push_back(4);
       if (shell.set_row >= static_cast<int>(view.rows.size())) shell.set_row = 0;
       view.selected = shell.set_row;
       switch (kinds[static_cast<std::size_t>(shell.set_row)]) {
         case 0:
           if (StartupBigPicture()) {
-            view.lead = "OrbisDesk opens Steam Big Picture when it starts.";
-            view.detail = "The desktop is one step away under Exit to desktop. If Big Picture can't open, OrbisDesk "
-                          "starts the desktop instead.";
+            view.lead = "OrbisDesk 启动时打开 Steam 大图模式。";
+            view.detail = "通过“退出到桌面”可一步进入桌面。若大图模式无法打开，OrbisDesk 将改为启动桌面。";
           } else {
-            view.lead = "OrbisDesk opens the Windows desktop when it starts.";
-            view.detail = "Big Picture stays in Start, and the Desktop's \"Open Steam Client\" keeps working over the desktop.";
+            view.lead = "OrbisDesk 启动时打开 Windows 桌面。";
+            view.detail = "大图模式保留在启动项中，桌面的“打开 Steam 客户端”在桌面环境下仍可使用。";
           }
-          view.saved = "Applies from the next start. Saved on the console in /data/orbisdesk/startup.ini.";
+          view.saved = "下次启动时生效。已保存在主机 /data/orbisdesk/startup.ini。";
           break;
         case 1:
-          view.lead = "Where new installs go.";
-          view.detail = "Ask every time shows the drives for each install. With a drive chosen, installs go there without "
-                        "asking while it is connected; when it is not, the drives are shown.";
+          view.lead = "新安装游戏的存放位置。";
+          view.detail = "选择“每次询问”时，每次安装都会列出磁盘。选定某磁盘后，只要它处于连接状态，安装将直接存入该磁盘而不再询问；断开时重新列出磁盘。";
           break;
         case 2:
-          view.lead = "The language new installs ask Steam for.";
-          view.detail = "A game without it installs in English. An installed game keeps its own: Language on its page changes it.";
+          view.lead = "新安装游戏向 Steam 请求的语言。";
+          view.detail = "缺少该语言的游戏将以英文安装。已安装游戏保留原有语言，可在其页面的“语言”项更改。";
           break;
         case 11:
-          view.lead = "How many pieces a Steam or Epic download fetches at once.";
-          view.detail = "Each connection carries little from a far server, so more of them download faster, up to what "
-                        "the network and the drive take. Fewer leave more of the network to other things. 8 suits most.";
-          view.saved = "Applies from the next download. Saved on the console in /data/orbisdesk/steam/download-workers.txt.";
+          view.lead = "Steam 或 Epic 下载同时获取的分片数量。";
+          view.detail = "连接较远的服务器时单条连接传输量较小，增加连接数可加快下载，上限受网络与磁盘限制。减少连接数可给其他程序让出更多网络资源。多数情况 8 条即可。";
+          view.saved = "下次下载时生效。已保存在主机 /data/orbisdesk/steam/download-workers.txt。";
           break;
         case 3:
-          view.lead = shell.big_picture ? "OrbisDesk restarts into the Windows desktop." : "OrbisDesk restarts into Steam Big Picture.";
-          view.detail = "Open programs close. The startup setting above doesn't change.";
+          view.lead = shell.big_picture ? "OrbisDesk 将重启进入 Windows 桌面。" : "OrbisDesk 将重启进入 Steam 大图模式。";
+          view.detail = "已打开的程序将关闭。上方的启动设置不会改变。";
           break;
         case 5:
-          view.lead = "Add a Windows game already on the console to the library.";
-          view.detail = "Games found in Desktop and Start shortcuts and in game folders are listed, or browse for the exe. "
-                        "The list stays on this console; nothing is sent to Steam.";
+          view.lead = "将主机上已有的 Windows 游戏添加到游戏库。";
+          view.detail = "会列出在桌面、开始菜单快捷方式及游戏文件夹中找到的游戏，也可浏览选择 exe 文件。列表仅保存在本机，不会上传到 Steam。";
           break;
         case 6:
-          view.lead = "Make the Desktop and Start menu shortcuts of every installed Steam, Epic and GOG game again.";
-          view.detail = "For OrbisDesk installed again over kept games: one step for all of them, instead of Verify on "
-                        "each. SteamStub, Epic and GOG games' shortcuts start them as Play does.";
+          view.lead = "为所有已安装的 Steam、Epic、GOG 游戏重新生成桌面与开始菜单快捷方式。";
+          view.detail = "适用于重装 OrbisDesk 后保留下来的游戏：一步为全部游戏重建快捷方式，无需逐个验证。SteamStub、Epic、GOG 游戏的快捷方式与“开始游戏”效果相同。";
           break;
         case 7:
-          view.lead = "Valve's Steam client stays signed in between Online games, so the next one starts at once.";
-          view.detail = "It stops after 15 minutes without an Online game, when you sign out and when OrbisDesk closes. "
-                        "Cross stops it now; the next Online game signs in again.";
+          view.lead = "Valve 的 Steam 客户端在多个在线游戏之间保持登录，下一个游戏可立即启动。";
+          view.detail = "在没有在线游戏时，15 分钟后、退出登录或关闭 OrbisDesk 时会停止。十字键可立即停止；下一个在线游戏会重新登录。";
           break;
         case 10:
           DescribeReleaseUpdate(ReleaseUpdateStatus(), &view);
@@ -3509,8 +3478,8 @@ void DrawTab(Shell& shell) {
           GogSettingText(&view);
           break;
         default:
-          view.lead = "Signing out deletes the saved Steam session from this console.";
-          view.detail = "Installed games and their shortcuts stay. Signing in again uses the Steam app on your phone.";
+          view.lead = "退出登录将删除本机保存的 Steam 会话。";
+          view.detail = "已安装的游戏及其快捷方式保留。重新登录需使用手机上的 Steam 应用扫码。";
       }
       Present([&](bp::Painter& p) { bp::DrawSettings(p, view); });
       break;
@@ -3721,13 +3690,12 @@ ShellExit TabButton(Shell& shell, unsigned button) {
       } else if (kind == 2 && button == STEAM_UI_CROSS) {
         const std::string current = SteamLanguage();
         const std::string chosen = ChooseLanguage(
-            "STEAM LANGUAGE\nNEW INSTALLS ASK STEAM FOR THIS LANGUAGE. A GAME WITHOUT IT INSTALLS IN ENGLISH. "
-            "AN INSTALLED GAME KEEPS ITS OWN: LANGUAGE ON ITS PAGE CHANGES IT.\n",
-            kSteamLanguages, current, "USE THIS LANGUAGE");
+            "Steam 语言\n新安装游戏向 Steam 请求此语言。缺少该语言的游戏将以英文安装。已安装游戏保留原有语言，可在其页面的“语言”项更改。\n",
+            kSteamLanguages, current, "使用此语言");
         if (!chosen.empty() && chosen != current) {
           const bool saved = WriteText(kSteamLanguageFile, chosen + "\n", 0644);
           note("PWSTEAM steam_language set=%s saved=%d errno=%d", chosen.c_str(), saved, saved ? 0 : errno);
-          if (!saved) StorageMessage("STEAM LANGUAGE\nCOULD NOT SAVE THE LANGUAGE.");
+          if (!saved) StorageMessage("Steam 语言\n语言保存失败。");
         }
       } else if (kind == 11 && (button & (STEAM_UI_LEFT | STEAM_UI_RIGHT | STEAM_UI_CROSS))) {
         const int count = static_cast<int>(kDownloadWorkerChoices.size());
@@ -3738,16 +3706,15 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         const int chosen = kDownloadWorkerChoices[static_cast<std::size_t>(at)];
         const bool saved = WriteText(kDownloadWorkersFile, std::to_string(chosen) + "\n", 0644);
         note("PWSTEAM download_workers set=%d saved=%d errno=%d", chosen, saved, saved ? 0 : errno);
-        if (!saved) StorageMessage("DOWNLOAD CONNECTIONS\nCOULD NOT SAVE THE SETTING.");
+        if (!saved) StorageMessage("下载连接数\n设置保存失败。");
       } else if (kind == 3 && button == STEAM_UI_CROSS) {
         if (shell.big_picture) {
-          const int go = GameStillRunning(shell, "EXIT TO DESKTOP", "CLOSE THE GAME AND EXIT TO DESKTOP", Shelves(shell));
+          const int go = GameStillRunning(shell, "退出到桌面", "关闭游戏并退出到桌面", Shelves(shell));
           if (go == 2) WaitForGame(shell);
           else if (go == 1) RestartInto(shell, "desktop");
-        } else if (Confirm("STEAM BIG PICTURE", "Restart in Steam Big Picture",
-                           "The desktop closes and OrbisDesk restarts into Steam Big Picture. Open programs close without "
-                           "saving.",
-                           "RESTART", "CANCEL", true, 1)) {
+        } else if (Confirm("Steam 大图模式", "重启进入 Steam 大图模式",
+                           "桌面关闭后，OrbisDesk 将重启进入 Steam 大图模式。已打开的程序将在未保存的情况下关闭。",
+                           "重启", "取消", true, 1)) {
           RestartInto(shell, "bigpicture");
         }
       } else if (kind == 5 && button == STEAM_UI_CROSS) {
@@ -3756,20 +3723,20 @@ ShellExit TabButton(Shell& shell, unsigned button) {
         CreateAllShortcuts(shell);
       } else if (kind == 7 && button == STEAM_UI_CROSS) {
         if (SteamHostInUse()) {
-          StorageMessage("STEAM ONLINE\nAN ONLINE GAME IS STILL RUNNING. CLOSE IT FIRST.");
+          StorageMessage("Steam 在线\n仍有在线游戏在运行，请先关闭。");
         } else {
-          Splash("STOPPING STEAM ONLINE");
+          Splash("正在停止 Steam 在线");
           StopSteamHostNow("settings");
         }
       } else if (kind == 10 && button == STEAM_UI_CROSS) {
         const auto update = ReleaseUpdateStatus();
         if (update.phase == ReleaseUpdatePhase::kAvailable) {
-          const std::string prompt = "DOWNLOAD ORBISDESK " + update.version + "?\n\n" + Size(update.size) +
-                                     " WILL BE SAVED TO /DATA/PKG. THE PACKAGE IS SHA-256 VERIFIED. IT WILL NOT BE INSTALLED AUTOMATICALLY.";
-          if (Confirm("ORBISDESK UPDATE", "DOWNLOAD PUBLISHED RELEASE", prompt, "DOWNLOAD", "CANCEL", false))
+          const std::string prompt = "下载 OrbisDesk " + update.version + "?\n\n" + Size(update.size) +
+                                     "将保存到 /DATA/PKG。安装包已做 SHA-256 校验，不会自动安装。";
+          if (Confirm("OrbisDesk 更新", "下载已发布版本", prompt, "下载", "取消", false))
             StartReleaseUpdateJob(shell.context.ca, true);
         } else if (update.phase == ReleaseUpdatePhase::kDownloaded) {
-          StorageMessage("ORBISDESK UPDATE\nPACKAGE VERIFIED AT:\n" + update.path + "\nINSTALL IT WITH GOLDHEN PACKAGE INSTALLER.");
+          StorageMessage("OrbisDesk 更新\n安装包已校验，路径：\n" + update.path + "\n请使用 GoldHEN 安装器安装。");
         } else if (update.phase != ReleaseUpdatePhase::kChecking && update.phase != ReleaseUpdatePhase::kDownloading) {
           StartReleaseUpdateJob(shell.context.ca, false);
         }

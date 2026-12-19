@@ -352,9 +352,9 @@ std::optional<playden::StoredSession> SignIn(Context& context) {
     if (result.error == steam::AuthError::kNone && result.session) return std::move(result.session);
     if (result.error == steam::AuthError::kCanceled) return std::nullopt;
     const std::string why = result.error == steam::AuthError::kExpired
-                                ? "EL CODIGO VENCIO SIN QUE SE CONFIRMARA EL INGRESO."
-                                : std::string("STEAM NO COMPLETO EL INGRESO.\nERROR: ") + AuthErrorName(result.error);
-    if (!AskRetry("ENTRAR A STEAM\n" + why)) return std::nullopt;
+                                ? "验证码已过期，登录尚未确认。"
+                                : std::string("Steam 未完成登录。\n错误： ") + AuthErrorName(result.error);
+    if (!AskRetry("登录 Steam\n" + why)) return std::nullopt;
   }
 }
 

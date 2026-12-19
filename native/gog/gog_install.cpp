@@ -605,15 +605,15 @@ const char* InstallErrorName(Error error) {
 std::string InstallErrorText(Error error) {
   switch (error) {
     case Error::kNone: return "";
-    case Error::kCanceled: return "The install was stopped. What was downloaded is kept for the next try.";
-    case Error::kSignedOut: return "You're signed out of GOG. Sign in under Settings, then install again.";
-    case Error::kNetwork: return "GOG can't be reached. What was downloaded is kept: install again to go on.";
-    case Error::kCorrupt: return "A game file was still damaged after it was downloaded again. Install again to download it once more.";
-    case Error::kNoSpace: return "There isn't enough free space on this drive. Choose another drive or free some space.";
-    case Error::kStorage: return "The game's files couldn't be written to this drive.";
-    case Error::kProtocol: return "GOG answered in a way OrbisDesk doesn't understand yet.";
-    case Error::kNoBuild: return "GOG has no Windows version of this game to download.";
-    case Error::kNotOwned: return "This GOG account doesn't own this game.";
+    case Error::kCanceled: return "安装已停止。已下载内容保留，下次安装将续传。";
+    case Error::kSignedOut: return "已退出 GOG 登录。请在设置中登录后重新安装。";
+    case Error::kNetwork: return "GOG 无法连接。已下载内容保留：重新安装即可继续。";
+    case Error::kCorrupt: return "游戏文件重复下载后仍已损坏。请重新安装再次下载。";
+    case Error::kNoSpace: return "此磁盘可用空间不足。请选择其他磁盘或释放空间。";
+    case Error::kStorage: return "游戏文件无法写入此磁盘。";
+    case Error::kProtocol: return "GOG 返回了 OrbisDesk 暂无法理解的响应。";
+    case Error::kNoBuild: return "GOG 没有此游戏可下载的 Windows 版本。";
+    case Error::kNotOwned: return "此 GOG 账号未拥有此游戏。";
   }
   return "";
 }

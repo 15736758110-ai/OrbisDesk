@@ -236,7 +236,7 @@ bool PrepareDepots(const std::string& ca, steam::CmClient& cm, const playden::St
        access.skipped.size());
   if (!access.ok() || access.grants.empty()) {
     *step = "access";
-    *failure = "STEAM DID NOT GIVE THE GAME KEYS.";
+    *failure = "Steam 未授予游戏密钥。";
     return false;
   }
   steam::CdnClient cdn(ca);
@@ -244,7 +244,7 @@ bool PrepareDepots(const std::string& ca, steam::CmClient& cm, const playden::St
   note("PWSTEAM install cdn servers=%zu", out->servers.size());
   if (out->servers.empty()) {
     *step = "servers";
-    *failure = "NO CONTENT SERVERS.";
+    *failure = "未找到内容服务器。";
     return false;
   }
   for (const auto& grant : access.grants) {
@@ -266,7 +266,7 @@ bool PrepareDepots(const std::string& ca, steam::CmClient& cm, const playden::St
     }
     if (!got) {
       *step = "manifest";
-      *failure = "COULD NOT READ A DEPOT MANIFEST.";
+      *failure = "无法读取仓库清单。";
       return false;
     }
     out->depots.push_back(std::move(depot));
@@ -693,9 +693,9 @@ bool PlanInstall(const steam::AppInfo& app, const std::vector<steam::AppInfo>& d
   const auto missing = steam::MissingBaseDepots(app, owned_depots, selected.depots);
   if (!any || !missing.empty()) {
     note("PWSTEAM plan none missing_base=%zu", missing.size());
-    plan->failure = !missing.empty()          ? "STEAM DOES NOT GRANT ACCESS TO PART OF THIS GAME."
-                    : selected.depots.empty() ? "THERE IS NO WINDOWS CONTENT TO INSTALL."
-                                              : "THIS VERSION HAS NO CONTENT OF THE GAME ITSELF.";
+    plan->failure = !missing.empty()          ? "Steam 未授予此游戏部分内容的访问权限。"
+                    : selected.depots.empty() ? "没有可安装的 Windows 内容。"
+                                              : "此版本不含游戏本体内容。";
     return false;
   }
   plan->depots = std::move(selected.depots);
@@ -1162,7 +1162,7 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
   const auto started = NowMs();
   auto fail = [&](const char* step, std::string text) {
     result.canceled = cancel.load();
-    result.failure = result.canceled ? "INSTALL PAUSED. WHAT WAS DOWNLOADED STAYS AND THE NEXT INSTALL RESUMES IT."
+    result.failure = result.canceled ? "安装已暂停。已下载内容保留，下次安装将续传。"
                                      : std::move(text);
     note("PWSTEAM install stop step=%s canceled=%d", step, result.canceled);
     return result;
@@ -1186,7 +1186,7 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
     if (path == "registry.seed" || path == "registry.seed.state" || path.rfind("registry.seed.", 0) == 0 ||
         path == ".orbisdesk/registry.seed" || path == ".orbisdesk/registry.seed.state" ||
         path.rfind(".orbisdesk/registry.seed.", 0) == 0)
-      return fail("reserved_path", "THE GAME DEPOT USES ORBISDESK'S RESERVED TITLE SETUP PATH.");
+      return fail("reserved_path", "此游戏仓库使用了 OrbisDesk 保留的标题配置路径。");
   }
   std::uint64_t total = 0, chunks = 0;
   for (const auto& [key, placed] : files) {
@@ -1211,15 +1211,15 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
 
   // the folder, its space and every file at its final size (what is there already counts). A record
   // from an earlier install goes first: until this one passes, the folder is not a finished install.
-  if(storage_available&&!storage_available())return fail("storage","STORAGE DRIVE DISCONNECTED OR CHANGED.");
-  if (!MakeParents(root + "/")) return fail("mkdir", "COULD NOT CREATE THE GAME FOLDER.");
+  if(storage_available&&!storage_available())return fail("storage","存储磁盘已断开或发生变化。");
+  if (!MakeParents(root + "/")) return fail("mkdir", "无法创建游戏文件夹。");
   // RunInstall removes the completion record before downloading. Capture the old state first so
   // an update cannot become a "clean install" and overwrite values a user changed after seeding.
   InstalledRecord previous_record;
   const bool had_completed_install = ReadInstallRecord(root, &previous_record);
   const bool had_previous_record_file = PathExists(root + "/" + kRecord);
   if (!InitializeRegistrySeedState(root, had_completed_install || had_previous_record_file))
-    return fail("registry_seed_state", "COULD NOT SAVE TITLE SETUP STATE.");
+    return fail("registry_seed_state", "无法保存标题配置状态。");
   unlink((root + "/" + kRecord).c_str());
   std::uint64_t present = 0;
   for (const auto& [key, placed] : files) {
@@ -1236,23 +1236,23 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
        static_cast<unsigned long long>(space.bytes), static_cast<unsigned long long>(present),
        static_cast<unsigned long long>(need), unmeasured_ok,
        used == std::string::npos ? "used=none" : space.detail.substr(used).c_str());
-  if (!space.ok && !unmeasured_ok) return fail("space_unmeasured", "COULD NOT MEASURE THE FREE SPACE.");
+  if (!space.ok && !unmeasured_ok) return fail("space_unmeasured", "无法测量可用空间。");
   if (space.ok && space.bytes < need + kSpaceMargin)
-    return fail("space", "NOT ENOUGH FREE SPACE: NEEDS " + std::to_string((need + kSpaceMargin) >> 20) +
-                             " MB AND THERE ARE " + std::to_string(space.bytes >> 20) + " MB.");
+    return fail("space", "可用空间不足：需要 " + std::to_string((need + kSpaceMargin) >> 20) +
+                             " MB，现有 " + std::to_string(space.bytes >> 20) + " MB.");
   for (const auto& folder : folders) {
-    if(storage_available&&!storage_available())return fail("storage","STORAGE DRIVE DISCONNECTED OR CHANGED.");
-    if (!MakeParents(root + "/" + folder + "/")) return fail("mkdir", "COULD NOT CREATE A GAME FOLDER.");
+    if(storage_available&&!storage_available())return fail("storage","存储磁盘已断开或发生变化。");
+    if (!MakeParents(root + "/" + folder + "/")) return fail("mkdir", "无法创建游戏文件夹。");
   }
   for (const auto& [key, placed] : files) {
-    if(storage_available&&!storage_available())return fail("storage","STORAGE DRIVE DISCONNECTED OR CHANGED.");
+    if(storage_available&&!storage_available())return fail("storage","存储磁盘已断开或发生变化。");
     const std::string path = root + "/" + placed.file->path;
     int fd = -1;
     if (!MakeParents(path) || (fd = open(path.c_str(), O_RDWR | O_CREAT, 0644)) < 0)
-      return fail("create", "COULD NOT CREATE A GAME FILE.");
+      return fail("create", "无法创建游戏文件。");
     const bool sized = FileSize(fd) == placed.file->size || ftruncate(fd, static_cast<off_t>(placed.file->size)) == 0;
     close(fd);
-    if (!sized) return fail("size", "COULD NOT SIZE A GAME FILE.");
+    if (!sized) return fail("size", "无法设定游戏文件大小。");
   }
 
   // the chunks, by four workers; a file is checked by whoever places its last chunk
@@ -1390,12 +1390,12 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
        result.files, result.verified, result.failed, static_cast<unsigned long long>(result.fetched),
        static_cast<unsigned long long>(result.reused), files_rehashed.load(), static_cast<unsigned long long>(result.ms),
        static_cast<unsigned long long>(result.ms ? result.fetched * 1000 / 1024 / result.ms : 0), cancel.load());
-  if(storage_lost.load()||(storage_available&&!storage_available()))return fail("storage","STORAGE DRIVE DISCONNECTED OR CHANGED. DOWNLOAD CAN BE RESUMED.");
+  if(storage_lost.load()||(storage_available&&!storage_available()))return fail("storage","存储磁盘已断开或发生变化。下载可续传。");
   if (cancel.load()) return fail("download", "");
   if (full.load())
-    return fail("drive_full", "THE CONSOLE RAN OUT OF SPACE. WHAT WAS DOWNLOADED STAYS: FREE SOME SPACE AND INSTALL AGAIN.");
+    return fail("drive_full", "主机空间已满。已下载内容保留：请清理部分空间后重新安装。");
   if (result.failed || result.verified != result.files)
-    return fail("verify", "SOME FILES DID NOT DOWNLOAD CORRECTLY. INSTALL AGAIN TO RETRY.");
+    return fail("verify", "部分文件下载不完整。请重新安装以重试。");
 
   // the executable, then the record
   // Paths in the record are as installed on disk: appinfo's case can differ from the depots' (Windows
@@ -1458,13 +1458,13 @@ InstallResult RunInstall(const std::string& ca, steam::CmClient& cm, const playd
     record += std::string(i ? ", " : "") + JsonText(result.steam_api_paths[i]);
   record += "],\n \"installed_at\": " + std::to_string(time(nullptr)) + "\n}\n";
   const std::string record_path = root + "/" + kRecord;
-  if(storage_available&&!storage_available())return fail("storage","STORAGE DRIVE DISCONNECTED OR CHANGED.");
+  if(storage_available&&!storage_available())return fail("storage","存储磁盘已断开或发生变化。");
   const int fd = open((record_path + ".tmp").c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
   const bool written = fd >= 0 && write(fd, record.data(), record.size()) == static_cast<ssize_t>(record.size()) &&
                        fsync(fd) == 0;
   if (fd >= 0) close(fd);
   if (!written || rename((record_path + ".tmp").c_str(), record_path.c_str()))
-    return fail("record", "COULD NOT WRITE THE INSTALL RECORD.");
+    return fail("record", "无法写入安装记录。");
   result.ok = true;
   if (!had_completed_install && !had_previous_record_file) NewInstallDefaults(root, plan.app, files, note);
   note("PWSTEAM install done");

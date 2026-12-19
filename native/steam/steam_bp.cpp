@@ -28,7 +28,7 @@ std::uint32_t Hsl(float h, float s, float l) {
   return 0xff000000u | r << 16 | g << 8 | b;
 }
 
-const char* const kTabNames[kTabs] = {"HOME", "LIBRARY", "DOWNLOADS", "STORAGE", "SETTINGS"};
+const char* const kTabNames[kTabs] = {"主页", "库", "下载", "存储", "设置"};
 
 }  // namespace
 
@@ -258,7 +258,7 @@ void DrawCover(Painter& p, const Cover& cover, float x, float y, float w, float 
     chip_x += bw + 6;
   }
   if (cover.non_steam || cover.epic || cover.gog) {
-    const std::string text = cover.epic ? "EPIC" : cover.gog ? "GOG" : "LOCAL";
+    const std::string text = cover.epic ? "EPIC" : cover.gog ? "GOG" : "本地";
     const float size = w > 150 ? 12 : 11, bw = p.Width(size, text) + 14;
     if (chip_x + bw < x + w - 30) {
       sd_round(c, chip_x, y + 8, bw, 26, 6, 0xd1050708);
@@ -272,7 +272,7 @@ void DrawCover(Painter& p, const Cover& cover, float x, float y, float w, float 
   }
   if (cover.offline) {
     sd_round(c, x + 8, y + h - 70, w - 16, 26, 6, 0xd1050708);
-    const std::string text = "DRIVE OFFLINE";
+    const std::string text = "磁盘离线";
     const float tw = p.Width(14, text);
     p.Text(x + (w - tw) / 2, y + h - 66, 14, kWarn, text);
   }
@@ -290,7 +290,7 @@ void DrawFrame(Painter& p, const Frame& frame) {
 
 void More(Painter& p, float x, float y) {
   sd_icon(p.canvas(), SD_ICON_DOWN, x, y, 20, kDim);
-  p.Text(x + 24, y, 16, kDim, "MORE");
+  p.Text(x + 24, y, 16, kDim, "更多");
 }
 
 void Shelf(Painter& p, const std::vector<Cover>& covers, float top, int focus) {
@@ -311,15 +311,15 @@ void DrawHome(Painter& p, const HomeView& view) {
   if (view.second.empty()) p.Wrap(96, 600, 1200, 20, 30, kDim, view.empty_second, 3);
   Shelf(p, view.second, 588, view.shelf == 1 ? view.index : -1);
   if (!view.hints) return;
-  std::vector<Hint> hints = {{kCross, "", "OPEN"}, {kSquare, "", "FAVORITE"}, {kNoButton, "L1 / R1", "SECTIONS"}};
-  hints.push_back({kNoButton, "OPTIONS", "POWER"});
-  if (!view.big_picture) hints.push_back({kCircle, "", "DESKTOP"});
+  std::vector<Hint> hints = {{kCross, "", "打开"}, {kSquare, "", "收藏"}, {kNoButton, "L1 / R1", "分区"}};
+  hints.push_back({kNoButton, "OPTIONS", "电源"});
+  if (!view.big_picture) hints.push_back({kCircle, "", "桌面"});
   p.HintBar(hints);
 }
 
 void DrawLibrary(Painter& p, const LibraryView& view) {
   DrawFrame(p, view.frame);
-  p.Text(96, 166, 38, kInk, "LIBRARY");
+  p.Text(96, 166, 38, kInk, "库");
   p.Text(98, 216, 16, kDim, view.subtitle);
   float y = 272;
   for (std::size_t i = 0; i < view.views.size(); ++i) {
@@ -338,10 +338,10 @@ void DrawLibrary(Painter& p, const LibraryView& view) {
   const int row = view.index / 6, first_row = row > 0 ? row - 1 : 0;
   const int first = first_row * 6;
   char range[96];
-  if (count) snprintf(range, sizeof(range), "GAMES %d\xe2\x80\x93%d OF %d", first + 1, std::min(first + 12, count), count);
-  else snprintf(range, sizeof(range), "NO GAMES");
+  if (count) snprintf(range, sizeof(range), "游戏 %d\xe2\x80\x93%d / %d", first + 1, std::min(first + 12, count), count);
+  else snprintf(range, sizeof(range), "无游戏");
   p.Text(548, 300, 19, kDim, range);
-  p.TextRight(1776, 302, 17, kDim, (view.store.empty() ? "" : "STORE  " + view.store + "     ") + "SORT  " + view.sort);
+  p.TextRight(1776, 302, 17, kDim, (view.store.empty() ? "" : "商店  " + view.store + "     ") + "排序  " + view.sort);
   const int cells = count + (view.add_tile ? 1 : 0);
   if (!count && !view.add_tile) p.Wrap(548, 360, 1200, 22, 32, kDim, view.empty, 3);
   for (int i = first; i < cells && i < first + 12; ++i) {
@@ -364,32 +364,32 @@ void DrawLibrary(Painter& p, const LibraryView& view) {
     for (float d = 10; d < 260; d += 18) sd_rect(c, x, y + d, 2.5f, 10, dash), sd_rect(c, x + 177.5f, y + d, 2.5f, 10, dash);
     sd_rect(c, x + 72, y + 92, 36, 5, kAccent);
     sd_rect(c, x + 87.5f, y + 76.5f, 5, 36, kAccent);
-    const char* const lines[] = {"ADD A", "NON-STEAM", "GAME"};
+    const char* const lines[] = {"添加非", "Steam", "游戏"};
     for (int l = 0; l < 3; ++l) p.Text(x + (180 - p.Width(18, lines[l])) / 2, y + 140 + l * 24.0f, 18, kHi, lines[l]);
   }
   // more below: a fade over the second row's lower edge
   if (first + 12 < cells) More(p, 1700, 914);
   const bool on_tile = view.add_tile && view.index == count && !view.views_focus;
   if (on_tile)
-    p.HintBar({{kCross, "", "ADD A GAME"}, {kNoButton, kLeftRight, "VIEWS"}, {kNoButton, "L1 / R1", "SECTIONS"},
-               {kNoButton, "OPTIONS", "POWER"}});
+    p.HintBar({{kCross, "", "添加游戏"}, {kNoButton, kLeftRight, "视图"}, {kNoButton, "L1 / R1", "分区"},
+               {kNoButton, "OPTIONS", "电源"}});
   else if (view.views_focus)  // 05.84: Triangle asks Steam for the library again
-    p.HintBar({{kCross, "", "SHOW"}, {kSquare, "", "STORE"}, {kTriangle, "", "REFRESH LIBRARY"}, {kNoButton, kLeftRight, "VIEWS"},
-               {kNoButton, "L1 / R1", "SECTIONS"}, {kNoButton, "OPTIONS", "POWER"}});
+    p.HintBar({{kCross, "", "显示"}, {kSquare, "", "商店"}, {kTriangle, "", "刷新库"}, {kNoButton, kLeftRight, "视图"},
+               {kNoButton, "L1 / R1", "分区"}, {kNoButton, "OPTIONS", "电源"}});
   else
-    p.HintBar({{kCross, "", "DETAILS"}, {kSquare, "", "FAVORITE"}, {kTriangle, "", "SORT"},
-               {kNoButton, kLeftRight, "VIEWS"}, {kNoButton, "L1 / R1", "SECTIONS"},
-               {kNoButton, "OPTIONS", "POWER"}});
+    p.HintBar({{kCross, "", "详情"}, {kSquare, "", "收藏"}, {kTriangle, "", "排序"},
+               {kNoButton, kLeftRight, "视图"}, {kNoButton, "L1 / R1", "分区"},
+               {kNoButton, "OPTIONS", "电源"}});
 }
 
 void DrawGame(Painter& p, const GameView& view) {
   DrawFrame(p, view.frame);
   p.Panel(180, 180, 1560, 740);
-  p.Text(260, 226, 22, kAccent, "GAME");
+  p.Text(260, 226, 22, kAccent, "游戏");
   DrawCover(p, view.cover, 260, 272, 220, 330, false);
   {
-    static const char* const kStates[] = {"INSTALLED", "NOT INSTALLED", "RUNNING", "DRIVE OFFLINE", "MOVE PENDING",
-                                          "DOWNLOADING", "PAUSED"};
+    static const char* const kStates[] = {"已安装", "未安装", "运行中", "磁盘离线", "移动待续",
+                                          "下载中", "已暂停"};
     static const std::uint32_t kColors[] = {kAccent, kDim, kOk, kWarn, kWarn, kAccent, kWarn};
     sd_round(p.canvas(), 260, 622, 220, 56, 8, Alpha(kAccent, 31));
     const std::string text = kStates[view.state];
@@ -406,7 +406,7 @@ void DrawGame(Painter& p, const GameView& view) {
   const bool focus_enabled =
       focus_ok && !(static_cast<std::size_t>(view.focus) < view.disabled.size() && view.disabled[view.focus]);
   std::string status = view.status;
-  if (view.cross_hint && focus_enabled) status += "  \xc2\xb7  CROSS TO " + view.buttons[view.focus];
+  if (view.cross_hint && focus_enabled) status += "  \xc2\xb7  十字键 " + view.buttons[view.focus];
   const float status_w = p.TextFit(532, 330, 21, status_color, status, view.status_chip.empty() ? 1170 : 900);
   if (!view.status_chip.empty()) p.Chip(532 + status_w + 14, 330, view.status_chip, true);
   // the actions: a button that would pass the panel's text edge (1700, its focus ring included) starts a second line
@@ -429,7 +429,7 @@ void DrawGame(Painter& p, const GameView& view) {
   for (const auto& [label, value] : view.facts) {
     p.Text(532, y + 2, 16, kDim, label);
     const float w = p.TextFit(812, y, 19, kInk, value, 870);
-    if (label == "LOCATION" && !view.chip.empty()) p.Chip(812 + w + 10, y, view.chip);
+    if (label == "位置" && !view.chip.empty()) p.Chip(812 + w + 10, y, view.chip);
     y += 36;
   }
   // the note stays under the facts when a second line of actions pushed them down
@@ -496,14 +496,14 @@ void DrawPicker(Painter& p, const PickerView& view) {
     DrawDrive(p, view.drives[static_cast<std::size_t>(i)], 370, y, 1180, 104, i == view.selected);
     y += 118;
   }
-  if (view.drives.empty()) p.Text(370, 360, 22, kWarn, "NO DRIVE FOUND. TRIANGLE LOOKS AGAIN.");
+  if (view.drives.empty()) p.Text(370, 360, 22, kWarn, "未找到磁盘，按三角键重新查找。");
   if (static_cast<int>(view.drives.size()) > first + shown) More(p, 1480, 700);
   if (view.show_default) {
     sd_canvas* c = p.canvas();
     sd_round_outline(c, 370, 718, 30, 30, 6, 2, kAccent);
     if (view.make_default) sd_icon(c, SD_ICON_CHECK, 373, 721, 24, kAccent);
-    const float w = p.Text(416, 720, 19, kInk, "Install here every time");
-    p.Text(416 + w + 8, 722, 16, kDim, "\xc2\xb7 SETTINGS CAN CHANGE IT LATER");
+    const float w = p.Text(416, 720, 19, kInk, "始终安装到此");
+    p.Text(416 + w + 8, 722, 16, kDim, "\xc2\xb7 稍后可在设置中更改");
   }
   p.Wrap(370, 780, 1180, 17, 25, kDim, view.note, 3);
   p.HintBar(view.hints);
@@ -512,7 +512,7 @@ void DrawPicker(Painter& p, const PickerView& view) {
 void DrawMove(Painter& p, const MoveView& view) {
   GameView backdrop = view.backdrop;
   backdrop.hints.clear();
-  ModalHead(p, backdrop, view.has_backdrop, "MOVE GAME", view.title);
+  ModalHead(p, backdrop, view.has_backdrop, "移动游戏", view.title);
   if (view.step == 0) {
     DrawDrive(p, view.from, 370, 330, 550, 120, false);
     sd_icon(p.canvas(), SD_ICON_ARROW_RIGHT, 935, 370, 40, kAccent);
@@ -529,7 +529,7 @@ void DrawMove(Painter& p, const MoveView& view) {
       x += p.ButtonAt(x, 700, view.buttons[i], i == 0, static_cast<int>(i) == view.focus, false) + 16;
   } else if (view.step == 1) {
     p.TextFit(372, 296, 19, kDim, view.route, 1180);
-    static const char* const kStages[] = {"SCAN", "COPY", "CHECK", "UPDATE LOCATION", "REMOVE OLD COPY"};
+    static const char* const kStages[] = {"扫描", "复制", "校验", "更新位置", "删除旧副本"};
     const float w = (1180 - 4 * 8) / 5.0f;
     for (int i = 0; i < 5; ++i) {
       const float x = 370 + i * (w + 8);
@@ -559,22 +559,22 @@ void DrawMove(Painter& p, const MoveView& view) {
     float x = 370;
     for (std::size_t i = 0; i < view.buttons.size(); ++i)
       x += p.ButtonAt(x, 680, view.buttons[i], i == 0, static_cast<int>(i) == view.focus, false,
-                      i == 0 && view.ok && view.buttons[i].find("PLAY") != std::string::npos ? SD_ICON_PLAY : -1) + 16;
+                      i == 0 && view.ok && view.buttons[i].find("开始游戏") != std::string::npos ? SD_ICON_PLAY : -1) + 16;
   }
   p.HintBar(view.hints);
 }
 
 void DrawDownloads(Painter& p, const DownloadsView& view) {
   DrawFrame(p, view.frame);
-  p.Text(96, 166, 38, kInk, "DOWNLOADS");
+  p.Text(96, 166, 38, kInk, "下载");
   p.Text(98, 216, 16, kDim, view.subtitle);
   p.Wrap(98, 282, 360, 17, 25, kDim,
-         "Add games to the queue. They download one at a time while the desktop and a running game keep working.", 5);
+         "将游戏加入队列，依次下载；桌面和正在运行的游戏可继续使用。", 5);
   p.Panel(510, 180, 1304, 740);
   int row = 0;
   float y = 222;
   if (view.active) {
-    p.Text(590, y, 22, kAccent, view.current.right.empty() ? "DOWNLOADING" : view.current.right);
+    p.Text(590, y, 22, kAccent, view.current.right.empty() ? "下载中" : view.current.right);
     y += 40;
     const bool sel = view.selected == row++;
     sd_round(p.canvas(), 590, y, 1144, 200, 8, sel ? Alpha(kAccent, 36) : kBg);
@@ -588,8 +588,8 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
     if (!view.state_line.empty()) p.TextFit(746, y + 168, 16, kWarn, view.state_line, 960);
     y += 238;
   } else {
-    p.Text(590, y, 22, kAccent, "DOWNLOADING");
-    p.Text(590, y + 44, 20, kDim, "NOTHING IS DOWNLOADING.");
+    p.Text(590, y, 22, kAccent, "下载中");
+    p.Text(590, y + 44, 20, kDim, "当前没有正在下载的内容。");
     y += 110;
   }
   struct ListItem {
@@ -610,9 +610,9 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
     }
     content_height += 14;
   };
-  section("QUEUED GAMES - SQUARE REMOVES", view.queued);
-  section("PAUSED", view.paused);
-  section("FINISHED THIS SESSION", view.finished);
+  section("排队中的游戏 - 方块键移除", view.queued);
+  section("已暂停", view.paused);
+  section("本次会话已完成", view.finished);
 
   constexpr float kListBottom = 896;
   const float viewport_height = std::max(0.0f, kListBottom - y);
@@ -651,14 +651,14 @@ void DrawDownloads(Painter& p, const DownloadsView& view) {
     sd_round(c, 1748, y, 6, viewport_height, 3, Alpha(kDim, 60));
     sd_round(c, 1748, thumb_y, 6, thumb_height, 3, kAccent);
   }
-  p.HintBar({{kNoButton, kUpDown, "CHOOSE"}, {kCross, "", "OPEN / START NEXT"},
-             {kSquare, "", view.active ? "PAUSE / REMOVE" : "REMOVE"}, {kNoButton, "L1 / R1", "SECTIONS"},
-             {kNoButton, "OPTIONS", "POWER"}});
+  p.HintBar({{kNoButton, kUpDown, "选择"}, {kCross, "", "打开 / 继续下一个"},
+             {kSquare, "", view.active ? "暂停 / 移除" : "移除"}, {kNoButton, "L1 / R1", "分区"},
+             {kNoButton, "OPTIONS", "电源"}});
 }
 
 void DrawStorage(Painter& p, const StorageView& view) {
   DrawFrame(p, view.frame);
-  p.Text(96, 166, 38, kInk, "STORAGE");
+  p.Text(96, 166, 38, kInk, "存储");
   p.Text(98, 216, 16, kDim, view.subtitle);
   float y = 272;
   for (std::size_t i = 0; i < view.drives.size() && y < 900; ++i, y += 68)
@@ -666,7 +666,7 @@ void DrawStorage(Painter& p, const StorageView& view) {
           static_cast<int>(i) == view.drive ? (view.games_focus ? 2 : 1) : 0, kDim);
   p.Panel(510, 180, 1304, 740);
   if (view.drives.empty()) {
-    p.Text(590, 220, 28, kWarn, "NO DRIVE FOUND");
+    p.Text(590, 220, 28, kWarn, "未找到磁盘");
   } else {
     const float w = p.TextFit(590, 220, 34, kInk, view.name, 900);
     if (!view.chip.empty()) p.Chip(590 + w + 12, 232, view.chip);
@@ -704,7 +704,7 @@ void DrawStorage(Painter& p, const StorageView& view) {
     legend(x, 362, kGogColor, view.gog_label);
     x = legend(590, 392, kMuted, view.other_label);
     p.Text(x, 392, 17, kInk, view.free_label);
-    p.Text(590, 430, 20, kDim, "GAMES ON THIS DRIVE");
+    p.Text(590, 430, 20, kDim, "此磁盘上的游戏");
     float gy = 466;
     const int shown = 3;
     const int first = view.game >= shown ? view.game - shown + 1 : 0;
@@ -715,22 +715,22 @@ void DrawStorage(Painter& p, const StorageView& view) {
       const auto& game = view.games[static_cast<std::size_t>(i)];
       const float nw = p.TextFit(614, gy + 22, 22, kInk, game.name, 700);
       p.Text(614 + nw + 20, gy + 26, 17, kDim, game.size);
-      if (sel) p.TextRight(1710, gy + 26, 17, kAccent, "CROSS OPENS");
+      if (sel) p.TextRight(1710, gy + 26, 17, kAccent, "十字键打开");
     }
-    if (view.games.empty()) p.Text(590, gy + 10, 20, kDim, "NO STEAM GAME ON THIS DRIVE.");
+    if (view.games.empty()) p.Text(590, gy + 10, 20, kDim, "此磁盘上没有 Steam 游戏。");
     p.Wrap(590, 740, 1144, 17, 25, kDim, view.note, 4);
   }
-  p.HintBar({{kNoButton, kUpDown, "CHOOSE"}, {kCross, "", view.games_focus ? "OPEN GAME" : "GAMES"},
-             {kSquare, "", "MAKE DEFAULT"}, {kTriangle, "", "REFRESH"}, {kNoButton, "L1 / R1", "SECTIONS"},
-             {kNoButton, "OPTIONS", "POWER"}});
+  p.HintBar({{kNoButton, kUpDown, "选择"}, {kCross, "", view.games_focus ? "打开游戏" : "游戏"},
+             {kSquare, "", "设为默认"}, {kTriangle, "", "刷新"}, {kNoButton, "L1 / R1", "分区"},
+             {kNoButton, "OPTIONS", "电源"}});
 }
 
 void DrawSettings(Painter& p, const SettingsView& view) {
   DrawFrame(p, view.frame);
-  p.Text(96, 166, 38, kInk, "SETTINGS");
+  p.Text(96, 166, 38, kInk, "设置");
   p.TextFit(98, 216, 16, kDim, view.subtitle, 400);
   p.Panel(510, 180, 1304, 740);
-  p.Text(590, 222, 24, kAccent, "ORBISDESK & STEAM");
+  p.Text(590, 222, 24, kAccent, "OrbisDesk 与 Steam");
   // The rows scroll inside the panel: at most kVisible of them, with the selected one kept in view, so the
   // description below them stays inside the panel however many rows Settings has.
   constexpr int kVisible = 7;
@@ -753,7 +753,7 @@ void DrawSettings(Painter& p, const SettingsView& view) {
     // which way the rest is
     if (first > 0) {
       sd_icon(p.canvas(), SD_ICON_UP, 1640, 224, 20, kDim);
-      p.Text(1664, 224, 16, kDim, "MORE");
+      p.Text(1664, 224, 16, kDim, "更多");
     }
     if (first + shown < count) More(p, 1640, y - 4);
   }
@@ -762,8 +762,8 @@ void DrawSettings(Painter& p, const SettingsView& view) {
   if (!view.lead.empty()) used = static_cast<float>(p.Wrap(590, y, 1144, 18, 27, kInk, view.lead, 2)) * 27;
   if (!view.detail.empty()) used += static_cast<float>(p.Wrap(590, y + used, 1144, 18, 27, kDim, view.detail, 3)) * 27;
   if (!view.saved.empty()) p.Wrap(590, y + used + 10, 1144, 18, 27, kAccent, view.saved, 2);
-  p.HintBar({{kNoButton, kUpDown, "CHOOSE"}, {kNoButton, kLeftRight, "CHANGE"},
-             {kCross, "", "OPEN"}, {kNoButton, "L1 / R1", "SECTIONS"}, {kNoButton, "OPTIONS", "POWER"}});
+  p.HintBar({{kNoButton, kUpDown, "选择"}, {kNoButton, kLeftRight, "更改"},
+             {kCross, "", "打开"}, {kNoButton, "L1 / R1", "分区"}, {kNoButton, "OPTIONS", "电源"}});
 }
 
 void DrawMenu(Painter& p, const MenuView& view) {
@@ -883,7 +883,7 @@ namespace {
 
 void WideModal(Painter& p, const std::string& label, const std::string& title) {
   p.Background();
-  p.TopBar(kLibrary, false, "", -1, "", "ORBISDESK \xc2\xb7 STEAM");
+  p.TopBar(kLibrary, false, "", -1, "", "OrbisDesk \xc2\xb7 Steam");
   p.Scrim();
   p.Modal(240, 150, 1440, 770);
   p.Text(310, 196, 24, kAccent, label);
@@ -923,12 +923,12 @@ void DrawFound(Painter& p, const FoundView& view) {
     p.TextFit(384, y + 25, 22, sel ? kInk : kInk, row.name, 400);
     float right = 1586;
     if (row.shortcut) {
-      right -= p.ChipWidth("SHORTCUT");
-      p.Chip(right, y + 27, "SHORTCUT");
+      right -= p.ChipWidth("快捷方式");
+      p.Chip(right, y + 27, "快捷方式");
       right -= 10;
     }
     if (!row.arch.empty()) {
-      const std::string arch = row.arch == "x64" ? "64-BIT" : row.arch == "x86" ? "32-BIT" : "OTHER";
+      const std::string arch = row.arch == "x64" ? "64 位" : row.arch == "x86" ? "32 位" : "其他";
       right -= p.ChipWidth(arch);
       p.Chip(right, y + 27, arch);
       right -= 10;
@@ -938,9 +938,9 @@ void DrawFound(Painter& p, const FoundView& view) {
   if (!count) p.Wrap(312, 360, 1300, 21, 31, kDim, view.empty, 4);
   if (first + shown < count) More(p, 1500, 690);
   p.Wrap(312, 700, 1300, 17, 25, kDim, view.note, 2);
-  const std::string add = ticked == 1 ? "ADD 1 GAME" : "ADD " + std::to_string(ticked) + " GAMES";
+  const std::string add = ticked == 1 ? "添加 1 个游戏" : "添加 " + std::to_string(ticked) + " 个游戏";
   const float w = p.ButtonAt(310, 780, add, true, false, ticked == 0, -1, true);
-  p.ButtonAt(310 + w + 16, 780, "BROWSE FOR AN EXE...", false, false, false);
+  p.ButtonAt(310 + w + 16, 780, "浏览查找 EXE...", false, false, false);
   p.HintBar(view.hints);
 }
 
@@ -1054,7 +1054,7 @@ void DrawKeyboard(Painter& p, const KeyboardView& view) {
         if (k < 0) continue;
         span = spans[k];
         // SHIFT names the layer it moves to
-        text = kind == kKeyShift ? (view.layer == 0 ? "SHIFT" : view.layer == 1 ? "#+=" : "abc") : kind == kKeySpace ? "SPACE" : kind == kKeyDelete ? "DELETE" : "DONE";
+        text = kind == kKeyShift ? (view.layer == 0 ? "Shift" : view.layer == 1 ? "#+=" : "abc") : kind == kKeySpace ? "空格" : kind == kKeyDelete ? "删除" : "完成";
       }
       const bool on = view.row == r && view.col >= col && view.col < col + span;
       const float x = kx + col * (kw + gap), y = ky + r * (kh + gap), w = span * kw + (span - 1) * gap;
@@ -1087,7 +1087,7 @@ void DrawCoverChoice(Painter& p, const CoverChoiceView& view) {
     p.TextFit(x + (w - sw) / 2, y + 52 + ch, 14, kDim, choice.sub, w - 20);
   }
   p.Wrap(312, 700, 1300, 17, 25, kDim, view.note, 2);
-  p.ButtonAt(310, 780, "USE THIS COVER", true, true, n == 0);
+  p.ButtonAt(310, 780, "使用此封面", true, true, n == 0);
   p.HintBar(view.hints);
 }
 
