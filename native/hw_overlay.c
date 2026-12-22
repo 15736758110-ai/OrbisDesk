@@ -70,6 +70,7 @@
 #include <orbis/Pad.h>
 #include "hw_pad_remap.h"
 #include "hw_text.h"
+#include "hw_text_cjk.h"  /* 简中：覆盖层 16x16 点阵字 */
 #include "pw_telemetry.h"
 #include "pw_overlay_profiles.h"
 #include "hw_qr.h"     /* SHARE SETTINGS: the QR code */
@@ -120,10 +121,10 @@ static const char *const type_words[TYPES]={"generic","x360","xone","dualsense"}
 /* W240: every text the overlay shows, in Spanish and in English, as UTF-8. W294: with the accents and the N with
  * tilde Spanish needs (text() draws them: a base letter and a mark, marked_glyphs below). Portuguese, French, German,
  * Italian and Turkish too, with their marks. LANGUAGE's slider shows each one's code; the item's value, its full name. */
-enum {LANG_ES,LANG_EN,LANG_PT,LANG_FR,LANG_DE,LANG_IT,LANG_TR,LANGS};
-static const char *const lang_words[LANGS]={"es","en","pt","fr","de","it","tr"};
-static const char *const lang_names[LANGS]={"ESPAÑOL","ENGLISH","PORTUGUÊS","FRANÇAIS","DEUTSCH","ITALIANO","TÜRKÇE"};
-static const char *const lang_codes[LANGS]={"ES","EN","PT","FR","DE","IT","TR"};
+enum {LANG_ES,LANG_EN,LANG_PT,LANG_FR,LANG_DE,LANG_IT,LANG_TR,LANG_ZH,LANGS};
+static const char *const lang_words[LANGS]={"es","en","pt","fr","de","it","tr","zh"};
+static const char *const lang_names[LANGS]={"ESPAÑOL","ENGLISH","PORTUGUÊS","FRANÇAIS","DEUTSCH","ITALIANO","TÜRKÇE","简体中文"};
+static const char *const lang_codes[LANGS]={"ES","EN","PT","FR","DE","IT","TR","ZH"};
 enum {S_ENTRY_EXIT,S_ENTRY_STATS,S_ENTRY_KEYBOARD,S_ENTRY_MOUSE,S_ENTRY_CONTROL,
       S_SEC_PERF,S_SEC_GRAPHICS,S_SEC_CONTROLS,S_SEC_SYSTEM,S_ITEM_LANG,S_ITEM_EXIT,S_ITEM_EXIT_ALONE,
       S_FOOT_RAIL,S_FOOT_CHOICE,S_FOOT_SAVE,S_FOOT_TOGGLE,S_FOOT_HUD,S_FOOT_OPEN,S_FOOT_EXIT,S_FOOT_BACK,
@@ -1683,7 +1684,135 @@ static const char *const strings[LANGS][STRINGS]={
             "STANDART PS4 GİBİ 2 MOTOR KULLANIR; KONSOL PRO MODUNDA KALIR. STANDART PS4'TE PRO MODU YOKTUR.",
         [S_NEO_NEXT]="ŞİMDİDEN SONRA AÇILANLAR İÇİN",[S_NEO_NOW_PRO]="KONSOL PRO MODUNDA",[S_NEO_NOW_BASE]="KONSOL TEMEL MODDA",
         [S_T_NEO_BASE]="SADECE PS4 PRO'DA",
-        [S_T_KM_APP_ZERO]="ÖNCE BİR APP ID GİRİN"}};
+        [S_T_KM_APP_ZERO]="ÖNCE BİR APP ID GİRİN"},
+    [LANG_ZH]={
+        [S_ENTRY_EXIT]="退出",[S_ENTRY_STATS]="统计",[S_ENTRY_KEYBOARD]="键盘",[S_ENTRY_MOUSE]="右摇杆鼠标",
+        [S_ENTRY_CONTROL]="控制器",[S_SEC_PERF]="性能",[S_SEC_GRAPHICS]="画面",[S_SEC_CONTROLS]="控制",[S_SEC_SYSTEM]="系统",
+        [S_ITEM_LANG]="语言",[S_ITEM_EXIT]="关闭程序",[S_ITEM_EXIT_ALONE]="返回桌面",[S_FOOT_RAIL]="X: 打开     O: 关闭",
+        [S_FOOT_CHOICE]="< >: 选择     O: 返回",[S_FOOT_SAVE]="< >: 选择     X: 保存     O: 返回",
+        [S_FOOT_TOGGLE]="X: 开 / 关     O: 返回",[S_FOOT_HUD]="X: 显示或隐藏     O: 返回",[S_FOOT_OPEN]="X: 打开     O: 返回",
+        [S_FOOT_EXIT]="X: 关闭     O: 返回",[S_FOOT_BACK]="O: 返回",[S_RENDER_32_ONLY]="仅 32 位",
+        [S_T_RENDER_64]="渲染器：仅 32 位程序",[S_ENTRY_CURSOR]="光标",[S_CURSOR_GAME]="游戏",[S_CURSOR_ALWAYS]="总是",
+        [S_CURSOR_HIDDEN]="隐藏",[S_CURSOR_PROGRAM]="程序：",
+        [S_HELP_CURSOR]="游戏：显示箭头，但全屏且游戏未设置光标时不显示。总是：始终显示。隐藏：程序打开期间不显示。手柄仍可移动它。",[S_T_CURSOR_NO_PROGRAM]="光标：无打开的程序",
+        [S_ENTRY_STRETCH]="拉伸",[S_HELP_STRETCH]="所选 EXE 的画面填满整屏、无黑边，或保持比例。程序关闭时也保存。",[S_ENTRY_SCALER]="缩放",
+        [S_HELP_SCALER]="游戏画面如何缩放到屏幕。清晰：照旧。平滑：双线性。FSR：AMD FSR 1，边缘干净。FSR+：再加锐化。游戏为 1280X720 或更低时最佳。",
+        [S_SCALER_NEAREST]="清晰",[S_SCALER_BILINEAR]="平滑",[S_SCALER_FSR]="FSR",[S_SCALER_FSR_SHARP]="FSR+",
+        [S_ENTRY_RESOLUTION]="分辨率",
+        [S_HELP_RESOLUTION]="游戏启动时的显示模式。中间一项为桌面模式，照旧。960X540：帧率更高，经缩放（FSR）放大。1920X1080：细节更多，缩小到屏幕。下次启动生效；若游戏在自身选项中另选，以游戏为准。",
+        [S_ENTRY_RENDER]="渲染器",
+        [S_HELP_RENDER]="D3D8/9 经 DXVK 或 WINE 的 WINED3D，可选 VULKAN 或 OPENGL；其下为 DIRECTDRAW 与 D3D7。保存在 WINE 注册表，程序下次启动生效。仅 32 位程序。",
+        [S_RENDER_DXVK_VK]="DXVK + VULKAN",[S_RENDER_DXVK_GL]="DXVK + OPENGL",
+        [S_RENDER_WINED3D_VK]="WINED3D + VULKAN",[S_RENDER_WINED3D_GL]="WINED3D + OPENGL",[S_ENTRY_DXVK]="DXVK 版本",
+        [S_HELP_DXVK]="其他版本会把游戏切到独占模式；2.7.1 恢复其模式。",[S_DXVK_DEFAULT]="2.7.1（默认）",[S_DXVK_SAVED]="DXVK：已保存，下次启动生效",
+        [S_T_RENDER_SAVED]="渲染器：下次启动生效",[S_T_RENDER_FAILED]="渲染器：未保存",[S_T_RENDER_NO_ANSWER]="渲染器：无响应",
+        [S_T_RENDER_NO_PROGRAM]="渲染器：无打开的程序",[S_ENTRY_FPS]="帧率上限",[S_FPS_AUTO]="自动",
+        [S_HELP_FPS]="程序的 VULKAN 帧以稳定 30 或 60 输出。自动：60，低于 52 时用 30。未选择前为 30。若 MANGOHUD 也限帧，取较低者。",
+        [S_T_FPS_NO_PROGRAM]="帧率上限：无打开的程序",[S_ENTRY_FRAMEGEN]="帧生成",
+        [S_HELP_FRAMEGEN]="帧率上限为 30 时显示 60：在游戏每两帧之间插一帧。会增加一帧延迟。若 GPU 跟不上，只用真实帧。实验性。",
+        [S_T_FRAMEGEN_NO_PROGRAM]="帧生成：无打开的程序",[S_PAD_GENERIC]="通用",[S_T_PAD_NO_PROGRAM]="控制器：无打开的程序",[S_ON]="开",
+        [S_OFF]="关",[S_ITEM_SNAP]="吸附到对话框按钮",
+        [S_HELP_SNAP]="消息框或对话框打开时，光标跳到其默认按钮（确定、是）。模态框关闭时若光标仍在其上则还原。适用于所有程序，保存在 C:\\ORBIS\\OVERLAY.INI。",
+        [S_SCOPE_ALL]="所有程序",[S_ITEM_NEO]="PS4 PRO 模式",
+        [S_HELP_NEO]="在 PS4 PRO 上，游戏与程序使用完整 PRO GPU（4 个引擎、36 CU）。关闭：只用 2 个引擎，如同普通 PS4；主机仍处于 PRO 模式。普通 PS4 无 PRO 模式。",
+        [S_NEO_NEXT]="对之后启动的程序生效",[S_NEO_NOW_PRO]="主机处于 PRO 模式",[S_NEO_NOW_BASE]="主机处于普通模式",
+        [S_T_NEO_BASE]="仅在 PS4 PRO 上可用",[S_HELP_EXIT]="关闭当前窗口的程序，如同立即结束，桌面仍在。不会询问或保存：未保存的工作会丢失。",
+        [S_HELP_EXIT_ALONE]="关闭此单独运行的程序，应用会重启进入桌面。不会询问或保存。",
+        [S_HELP_STATS]="角落读数，布局同 MANGOHUD：标题的 GPU、CPU、内存、帧率与帧时间。-- 表示无测量。在桌面上不会开启。",
+        [S_HELP_STATS_HUD]="MANGOHUD 用其按键 SHIFT+F12 显示或隐藏；程序收不到该键。覆盖层无法判断它是否显示：请看屏幕。MANGOJUICE 的修改对所有 HUD 生效。",
+        [S_HELP_KEYBOARD]="为当前窗口提供的屏幕键盘。方块删除，三角空格，L1 R1 移动，L2 上档，R2 符号，OPTIONS 回车，圆圈关闭。",
+        [S_HELP_MOUSE]="右摇杆为此 EXE 移动鼠标，游戏中同样生效，游戏不再读取该摇杆。触摸板仍作鼠标。若交换摇杆，鼠标移到左摇杆。",
+        [S_HELP_CONTROL]="通用：保留手柄按键与配置。XBOX 360 与 ONE：供 XINPUT 使用的 XBOX 手柄。DUALSENSE：原始 DUALSENSE。程序启动会等待它；若未改变，请重启游戏。",
+        [S_HELP_CONFIG]="覆盖层的语言，保存在 C:\\ORBIS\\OVERLAY.INI。立即生效。",[S_KB_TITLE]="键盘",[S_KB_CAPS]="大写",
+        [S_KB_LOWER]="小写",[S_KB_HINT1]="X 输入  方块 删除  三角 空格  L1 R1 光标",
+        [S_KB_HINT2]="L2 上档  R2 符号  OPTIONS 回车  圆圈 关闭",[S_KEY_SHIFT]="SHIFT",[S_KEY_SPACE]="空格",[S_KEY_BACK]="退格",
+        [S_KEY_ENTER]="回车",[S_KEY_HOME]="HOME",[S_KEY_END]="END",[S_KEY_DELETE]="删除",[S_STAT_FRAMES]="帧数",
+        [S_STAT_INTERVAL]="间隔",[S_STAT_DIRECT]="直接",[S_STAT_OUTPUT]="输出",[S_T_HUD_SENT]="MANGOHUD：已发送 SHIFT+F12",
+        [S_T_TYPE_NOT_SAVED]="无法保存类型",[S_T_CONFIG_NOT_SAVED]="无法保存设置",[S_T_CLOSED]="程序已关闭",
+        [S_T_REFUSED_DESKTOP]="正在退出...",[S_T_REFUSED_NONE]="退出：无活动窗口",[S_T_REFUSED_CONSOLE]="退出：主机程序，未关闭",
+        [S_T_KEPT]="无法关闭",[S_T_ASKED32]="正在退出...",[S_T_UNKNOWN]="退出：结果未知",[S_T_NOT_TAKEN]="退出：无响应",
+        [S_T_NO_RESULT]="退出：无结果",[S_T_BACK_DESKTOP]="正在返回桌面",[S_T_BACK_FAILED]="无法返回桌面",
+        [S_T_SEARCHING]="退出：正在查找活动程序",[S_ITEM_KEYMAP]="按键映射",
+        [S_HELP_KEYMAP]="为手柄每个按键与摇杆方向指定按键或鼠标点击，按程序保存，用于只读键鼠的游戏。保存在 C:\\ORBIS\\PADMAPS。",
+        [S_KM_HELP]="设好按键后，空白按键无作用，左摇杆发送 WASD（自动）。R1 读取游戏的 STEAM 布局（或 EXE 旁的 STEAM_INPUT.VDF）。手动：游戏 EXE 旁的 (EXE 名).PADMAP.INI。",
+        [S_KM_PICK_HELP]="手柄按键按住期间，该键或鼠标键保持按下；点击落在指针位置。滚轮每次按下一格。OPTIONS 保存。",
+        [S_KM_FOOT]="X: 指定   方块: 清除   三角: 默认   R1: 从 STEAM 读取   O: 返回",
+        [S_KM_FOOT_DIRTY]="X: 指定   方块: 清除   三角: 默认   R1: 从 STEAM 读取   OPTIONS: 保存   O: 取消",[S_KM_PICK_TITLE]="按键用于",
+        [S_KM_PICK_FOOT]="X: 指定    方块: 无按键    O: 取消",[S_KM_MOUSE]="指针",[S_KM_SYSTEM]="系统",[S_KM_AUTO]="自动",
+        [S_KEY_UP]="上",[S_KEY_DOWN]="下",[S_KEY_LEFT]="左",[S_KEY_RIGHT]="右",[S_KEY_PGUP]="PGUP",[S_KEY_PGDN]="PGDN",
+        [S_KEY_MOUSE_LEFT]="鼠标左键",[S_KEY_MOUSE_RIGHT]="鼠标右键",[S_KEY_MOUSE_MIDDLE]="鼠标中键",[S_KEY_WHEEL_UP]="滚轮上",
+        [S_KEY_WHEEL_DOWN]="滚轮下",[S_T_KM_SAVED]="按键映射已保存",[S_T_KM_NOT_SAVED]="按键映射：未保存",
+        [S_T_KM_NO_PROGRAM]="按键映射：无打开的程序",[S_T_KM_SHARE]="SHARE 属于系统",[S_T_KM_DEFAULT]="已载入默认：OPTIONS 保存",
+        [S_T_KM_NO_DEFAULT]="无默认配置：已全部清除",[S_T_KM_STEAM]="已载入 STEAM 布局：OPTIONS 保存",
+        [S_T_KM_STEAM_EMPTY]="STEAM 布局：无按键可映射",[S_T_KM_NO_STEAM]="无 STEAM 布局：先从 STEAM 启动一次",
+        [S_T_KM_XINPUT]="游戏读取手柄：无 STEAM 布局",[S_KM_APP]="STEAM 应用：",[S_KM_APP_NONE]="无",[S_KM_APP_CHANGE]="L1: 更改",
+        [S_KM_APP_ASKING]="正在询问 STEAM...",
+        [S_KM_APP_HELP]="游戏的 STEAM 应用 ID：其商店页地址中的数字（STORE.STEAMPOWERED.COM/APP/22330）。R1 与开始会用它在 STEAM 中询问布局。",
+        [S_KM_APP_FOOT]="上下: 数字   左右: 移动   X: 保存并询问 STEAM   方块: 清除   O: 取消",[S_T_KM_ASKING]="正在向 STEAM 请求布局...",
+        [S_T_KM_NO_APP]="未找到 STEAM 应用：按 L1 设置",[S_T_KM_NONE_KEYS]="STEAM 布局没有按键",
+        [S_T_KM_SIGNED_OUT]="请先在 ORBISDESK 中登录 STEAM",[S_T_KM_ASK_FAILED]="无法询问 STEAM",[S_T_KM_BUSY]="正在询问 STEAM",
+        [S_T_KM_APP_ZERO]="请先输入应用 ID",[S_PROFILE_TITLE]="EXE 配置",[S_PROFILE_ADD]="添加 EXE...",
+        [S_PROFILE_NAME]="EXE 名称",[S_PROFILE_INVALID]="无效的 EXE 或内部组件",[S_PROFILE_WAIT]="等待渲染器响应",
+        [S_PROFILE_RUNNING]="运行中",[S_PROFILE_CLOSED]="已关闭",[S_PROFILE_PICK_HELP]="在名称上按 X 选择配置。编辑其他配置不影响正在运行的程序。",
+        [S_PROFILE_PICK_FOOT]="上下: 选择   X: 编辑   O: 返回",[S_PROFILE_NAME_HELP]="仅名称，例如 hl2.exe；不含路径。",
+        [S_PROFILE_NAME_FOOT]="X: 输入   方块: 删除   OPTIONS: 添加   O: 返回",[S_PROFILE_NOW]="所选配置：立即生效",
+        [S_PROFILE_NEXT]="所选配置：下次启动",[S_PROFILE_SESSION]="作用于当前会话 / 窗口",[S_PROFILE_EMPTY]="选择或添加 EXE",
+        [S_PROFILE_READING]="读取中...",[S_PROFILE_NAME_HINT]="L1 / R1: 光标   L2: 上档   R2: 符号   O: 返回",
+        [S_SWAPSTICKS]="交换摇杆",[S_SWAPBUTTONS]="交换 A/B 与 X/Y",
+        [S_HELP_SWAPSTICKS]="为此 EXE 交换左右摇杆，包括 L3/R3。配置鼠标与按键映射跟随交换后的摇杆。菜单操作不变。",
+        [S_HELP_SWAPBUTTONS]="A 与 B、X 与 Y 互换：叉/圈与方/三角。作用于游戏及其按键映射；菜单按键不变。",[S_RENDER_RETRY]="无响应；X: 重试",
+        [S_RENDER_RETRY_FOOT]="X: 重试     O: 返回",[S_ITEM_STEAM]="STEAM 大屏幕",
+        [S_HELP_STEAM]="在屏幕画面上打开 STEAM 客户端，游戏仍在下方运行。",[S_ITEM_SHARE]="分享设置",
+        [S_HELP_SHARE]="为兼容性报告生成所选 EXE 设置的二维码。保存在 C:\\ORBIS\\COMPAT。",[S_SHARE_READING]="正在读取注册表...",
+        [S_SHARE_HELP]="用手机扫码：会打开带有这些设置的报告表单。请补上游戏名称、结果、主机型号与固件。",[S_SHARE_FOOT]="X: 重新读取     O: 返回",
+        [S_SHARE_SAVED]="已保存到",[S_SHARE_NOT_SAVED]="文件无法保存",[S_SHARE_NO_ANSWER]="注册表无响应：缺少模式与 DLL",
+        [S_SHARE_TOO_LONG]="内容过长无法生成二维码：请使用文件",[S_SHARE_NOT_READ]="未读取",[S_SHARE_MODE]="运行方式",[S_SHARE_BITS]="架构",
+        [S_SHARE_DLLS]="DLL 覆盖",[S_SHARE_VERSION]="版本",[S_SHARE_NA]="不适用（64 位）",[S_SHARE_SCOPE]="所选配置：只读",
+        [S_ITEM_EXEC]="运行方式",
+        [S_HELP_EXEC]="此 EXE 如何运行，与 WINECFG 相同：自动、在桌面内、独立进程（GOLDHEN 加载器）、独占（重启桌面）或独占并使用 X86 转换器（32 位）。",
+        [S_EXEC_AUTO]="自动",[S_EXEC_GUEST]="桌面内",[S_EXEC_SEPARATE]="独立进程",[S_EXEC_EXCLUSIVE]="独占",
+        [S_EXEC_TRANSLATOR]="独占 X86",[S_EXEC_SHORT_AUTO]="自动",[S_EXEC_SHORT_GUEST]="桌面",
+        [S_EXEC_SHORT_SEPARATE]="独立",[S_EXEC_SHORT_EXCLUSIVE]="独占",[S_EXEC_SHORT_TRANSLATOR]="X86",
+        [S_ITEM_PRESET]="DLL 覆盖",
+        [S_HELP_PRESET]="打开此 EXE 的 DLL 覆盖，与 WINECFG 的库设置相同：每个 DLL 用 WINE 还是原生，并用预设作快捷方式。D3D8 与 D3D9 在渲染器中设置。",
+        [S_PRESET_WINE]="WINE 默认",[S_PRESET_D3D11]="DXVK D3D11",[S_PRESET_D3D12]="VKD3D-PROTON D3D12",
+        [S_PRESET_DDRAW]="硬件 DIRECTDRAW",[S_PRESET_DINPUT]="ORBISDESK DIRECTINPUT",[S_PRESET_OPENGL]="原生 OPENGL",
+        [S_PRESET_DINPUT8]="优先其 DINPUT8",[S_PRESET_CUSTOM]="自定义",[S_DLLS_SUBTITLE]="此 EXE 使用且已安装的 DLL，以及其他覆盖",
+        [S_DLLS_WINE]="WINE",[S_DLLS_NATIVE]="原生",[S_DLLS_NONE]="此 EXE 未使用带预设的 DLL。",
+        [S_DLLS_HELP]="每个 DLL 用 WINE 或原生，与 WINECFG 的库设置相同。预设一次填好列表，其他为自定义。+ 添加 DLL 再加一个。D3D8/D3D9 在渲染器中选择。",
+        [S_DLLS_FOOT]="< >: 选择     O: 返回",[S_DLLS_FOOT_DIRTY]="< >: 选择     X: 保存     O: 放弃",
+        [S_DLLS_OK]="%s 遵循这些覆盖。",[S_DLLS_TO_SEPARATE]="%s 不遵循这些覆盖：保存会将该 EXE 切换为独立进程。",[S_DLLS_SAVING]="保存中...",
+        [S_DLLS_READING]="正在读取注册表...",[S_DLLS_RETRY]="注册表无响应。按 O 返回后重试。",[S_DLLS_ADD]="+ 添加 DLL",
+        [S_DLLS_ADD_TITLE]="添加 DLL",[S_DLLS_ADD_TYPE]="输入名称...",
+        [S_DLLS_ADD_HELP]="先列 EXE 自带的，再列 WINE 与系统的（同 WINECFG）。以原生方式添加。",[S_DLLS_ADD_NONE]="无建议：请输入名称。",
+        [S_DLLS_ADD_FOOT]="X: 选择     左右: 翻页     O: 返回",[S_DLLS_FOOT_ADD]="X: 添加     O: 返回",
+        [S_DLLS_FOOT_ADD_DIRTY]="X: 添加     O: 放弃",[S_DLL_NAME]="DLL 名称",
+        [S_DLL_NAME_HELP]="仅名称，例如 dinput8。末尾按 R1 补全建议。D3D8/D3D9：渲染器。",[S_T_DLL_INVALID]="不是 DLL 名称",
+        [S_T_DLL_RENDERER]="D3D8/D3D9：在渲染器",[S_T_DLL_FULL]="列表已满：12 个 DLL",[S_PRESET_KNOWN]="已知",
+        [S_DLLS_KNOWN_NOTE]="%s 的已知预设：同时选择 %s 模式。",[S_DLLS_PRESET_MODE]="预设同时选择此模式；%s 遵循这些覆盖。",
+        [S_DLLS_FOOT_PRESET]="< >: 选择     X: 列表     O: 返回",[S_DLLS_PICK_TITLE]="选择预设",[S_DLLS_PICK_KNOWN]="已知游戏",
+        [S_DLLS_PICK_IMPORTS]="来自 %s 的导入",[S_DLLS_PICK_OWN]="(推荐)",[S_DLLS_PICK_CURRENT]="当前列表",
+        [S_DLLS_PICK_FOOT]="X: 应用     O: 返回",[S_DLLS_PICK_HELP]="预设填充列表（游戏预设也填充模式）；在 DLL 覆盖页按 X 前不会保存。",
+        [S_SEC_STEAM]="STEAM",[S_ITEM_STEAMMODE]="启动模式",
+        [S_HELP_STEAMMODE]="用于从大屏幕、其快捷方式或图块启动的 STEAM 库游戏。其他程序没有启动模式。",[S_STEAM_SCOPE]="STEAM 游戏：下次启动",
+        [S_STEAM_REC]=" 推荐用于此游戏。",[S_STEAM_APPLY]=" 游戏关闭后应用，如同大屏幕按三角：开始、快捷方式与图块均使用。",
+        [S_STEAM_SAVED_NOW]=" 这就是游戏当前使用的模式。",[S_STEAM_DIRECT]="直接",[S_STEAM_API]="STEAM API 模拟",
+        [S_STEAM_COLD]="完全模拟",[S_STEAM_COMPAT]="COLDCLIENT + STEAMSTUB",[S_STEAM_ONLINE]="VALVE STEAM（在线）",
+        [S_STEAM_DESC_DIRECT]="直接：使用游戏自带的 STEAM 文件。",
+        [S_STEAM_DESC_API]="STEAM API 模拟：用 GBE_FORK 的 STEAM_API 替代 STEAM 的。",
+        [S_STEAM_DESC_COLD]="完全模拟，实验性：使用 GBE_FORK 的 COLDCLIENT 加载器与客户端。无在线功能。",
+        [S_STEAM_DESC_COMPAT]="COLDCLIENT + STEAMSTUB，实验性：完全模拟并在内存中加入启动兼容层。",
+        [S_STEAM_DESC_ONLINE]="VALVE STEAM（在线）：VALVE 客户端与游戏并行运行，大屏幕已登录。",[S_T_STEAM_NEXT]="模式已保存：游戏关闭后应用",
+        [S_T_STEAM_KEEP]="模式保持不变",[S_T_STEAM_NONE]="不是 STEAM 库游戏",
+        [S_STEAM_APPLY_CLOSED]=" 游戏已关闭：下次从大屏幕、快捷方式或图块启动时应用。",[S_T_STEAM_NEXT_CLOSED]="模式已保存：下次启动时应用",
+        [S_T_EXEC_SAVED]="模式：下次启动生效",[S_T_EXEC_NEEDS_SEPARATE]="模式：其 DLL 需要独立进程",[S_T_PRESET_SAVED]="覆盖：下次启动生效",
+        [S_T_PRESET_SEPARATE]="覆盖已保存。模式：独立进程",[S_T_WINE_FAILED]="设置未保存",[S_T_WINE_NO_ANSWER]="注册表无响应",
+        [S_T_WINE_NO_PROGRAM]="未选择程序",[S_WINE_WAIT]="等待注册表响应",[S_ITEM_CPUPROFILE]="游戏 CPU",
+        [S_HELP_CPUPROFILE]="为此 32 位 EXE 选择 CPUID 身份。原生或转换 CPU 均可，不修改游戏文件。自动保持真实 CPU。编辑 C:\\ORBIS\\CPU-PROFILES.TXT。",
+        [S_CPU_AUTO]="自动",[S_CPU_HOST]="真实 CPU",[S_CPU_ONLY32]="仅 32 位",[S_CPU_SAVED]="CPU 配置已保存：下次启动",
+    }
+};
+
 
 /* 04.31: what each item is: its name, its help, and how it is changed (a choice of values, on/off, or an action) */
 enum {KIND_CHOICE,KIND_TOGGLE,KIND_ACTION,KIND_CHOICE_COMPACT};
@@ -3439,7 +3568,10 @@ static const char *const map_labels[LANGS][MAPS]={
     [LANG_TR]={"ÇARPI","DAİRE","KARE","ÜÇGEN","YÖN TUŞU YUKARI","YÖN TUŞU AŞAĞI","YÖN TUŞU SOL","YÖN TUŞU SAĞ","L1",
                "R1","L2","R2","L3 (SOL STICK TIK)","R3 (SAĞ STICK TIK)","SOL STICK YUKARI","SOL STICK AŞAĞI",
                "SOL STICK SOL","SOL STICK SAĞ","SAĞ STICK YUKARI","SAĞ STICK AŞAĞI","SAĞ STICK SOL","SAĞ STICK SAĞ",
-               "OPTIONS","TOUCHPAD TIKLAMA","SHARE"}};
+               "OPTIONS","TOUCHPAD TIKLAMA","SHARE"},
+    [LANG_ZH]={"十字","圆圈","方块","三角","十字键上","十字键下","十字键左","十字键右","L1","R1","L2","R2",
+               "L3(左摇杆按下)","R3(右摇杆按下)","左摇杆上","左摇杆下","左摇杆左","左摇杆右","右摇杆上",
+               "右摇杆下","右摇杆左","右摇杆右","OPTIONS","触摸板按下","SHARE"}};
 /* the key picker, a keyboard of 13 columns: each key's profile name, its label (a string id, or text when -1) and
  * its width in columns; every row fills the 13. The last two rows are the mouse's buttons and wheel */
 enum {PICK_COLS=13,PICK_ROWS=11,PICK_ROW_KEYS=14};
@@ -4710,23 +4842,41 @@ static void box(const struct surface *s,int x,int y,int w,int h,uint32_t color,u
 {
     fill(s,x,y,w,h,edge);fill(s,x+2,y+2,w-4,h-4,color);
 }
-/* W294: the next character of UTF-8 text: one byte (ASCII) or two (up to U+07FF, Latin-1 included); a longer or
- * broken sequence is one "?" */
+/* W294: the next character of UTF-8 text: one byte (ASCII), two (up to U+07FF, Latin-1 included) or three (CJK,
+ * up to U+FFFF); a longer or broken sequence is one "?" */
 static unsigned next_char(const char **t)
 {
     const unsigned char *p=(const unsigned char *)*t;
     if(p[0]<0x80) {*t+=1;return p[0];}
     if((p[0]&0xe0)==0xc0 && (p[1]&0xc0)==0x80) {*t+=2;return (unsigned)(p[0]&0x1f)<<6|(p[1]&0x3f);}
+    if((p[0]&0xf0)==0xe0 && (p[1]&0xc0)==0x80 && (p[2]&0xc0)==0x80) {
+        *t+=3;
+        return (unsigned)(p[0]&0x0f)<<12|(unsigned)(p[1]&0x3f)<<6|(unsigned)(p[2]&0x3f);
+    }
     p++;
     while((*p&0xc0)==0x80) p++;
     *t=(const char *)p;
     return '?';
 }
+/* 简中：CJK 用 16x16 点阵（native/hw_text_cjk.h），一个字 17 像素宽；拉丁仍走 5x7 */
+enum {CJK_ADV=17,CJK_LIMIT=0x2e80};
+static void cjk_rows(const struct surface *s,int x,int y,int gi,uint32_t color)
+{
+    if(gi<0) return;
+    for(int r=0;r<HW_CJK_SIZE;r++) {
+        unsigned v=(unsigned)hw_cjk16[gi][r*2]<<8|hw_cjk16[gi][r*2+1];
+        for(int col=0;col<HW_CJK_SIZE;col++) if(v&(1u<<(HW_CJK_SIZE-1-col))) fill(s,x+col,y+r,1,1,color);
+    }
+}
+/* 像素宽度：拉丁每字 6*scale，汉字 17，去掉末尾 1 像素间隙（居中/右对齐据此算） */
 static int text_width(const char *t,int scale)
 {
-    int n=0;
-    while(*t) {next_char(&t);n++;}
-    return n?(n*6-1)*scale:0;
+    int w=0;
+    while(*t) {
+        unsigned c=next_char(&t);
+        w+=c>=CJK_LIMIT?CJK_ADV:6*scale;
+    }
+    return w>1?w-1:0;
 }
 static void glyph_rows(const struct surface *s,int x,int y,const unsigned char *rows,int first,int count,uint32_t color,int scale)
 {
@@ -4735,8 +4885,9 @@ static void glyph_rows(const struct surface *s,int x,int y,const unsigned char *
 }
 static void text(const struct surface *s,int x,int y,const char *t,uint32_t color,int scale)
 {
-    for(;*t;x+=6*scale) {
+    while(*t) {
         unsigned c=next_char(&t);
+        if(c>=CJK_LIMIT) {cjk_rows(s,x,y,hw_cjk_find(c),color);x+=CJK_ADV;continue;}
         const unsigned char *g=glyph(c),*mark=NULL;
         int lower=0,under=0;
         for(unsigned i=0;i<sizeof(marked_glyphs)/sizeof(marked_glyphs[0]);i++)
@@ -4745,10 +4896,12 @@ static void text(const struct surface *s,int x,int y,const char *t,uint32_t colo
                 under=marked_glyphs[i].mark==MARK_CEDILLA;
                 lower=!under && marked_glyphs[i].base>='a' && marked_glyphs[i].base!='g';
             }
-        if(!g) continue;
-        if(lower) glyph_rows(s,x,y,g+2,2,5,color,scale);  /* the mark takes the top rows */
-        else glyph_rows(s,x,y,g,0,7,color,scale);
-        if(mark) glyph_rows(s,x,y,mark,under?7:lower?-1:-2,2,color,scale);  /* a lowercase one: rows -1 and 0, row 1 left free */
+        if(g) {
+            if(lower) glyph_rows(s,x,y,g+2,2,5,color,scale);  /* the mark takes the top rows */
+            else glyph_rows(s,x,y,g,0,7,color,scale);
+            if(mark) glyph_rows(s,x,y,mark,under?7:lower?-1:-2,2,color,scale);  /* a lowercase one: rows -1 and 0, row 1 left free */
+        }
+        x+=6*scale;
     }
 }
 /* one glyph's rows into a grid of thirds of a source pixel: each lit pixel is 3x3 cells, row -2 first (rows -2..8) */
@@ -4763,8 +4916,9 @@ static void glyph_cells(unsigned char cells[33][15],const unsigned char *rows,in
  * 9 pixels a character. The help band's text, a little smaller than scale 2 (2026-12-08 console capture) */
 static void text_small(const struct surface *s,int x,int y,const char *t,uint32_t color)
 {
-    for(;*t;x+=9) {
+    while(*t) {
         unsigned c=next_char(&t);
+        if(c>=CJK_LIMIT) {cjk_rows(s,x,y-2,hw_cjk_find(c),color);x+=CJK_ADV;continue;}  /* 16 像素高，基线对齐 11 像素的拉丁行 */
         const unsigned char *g=glyph(c),*mark=NULL;
         int lower=0,under=0;
         for(unsigned i=0;i<sizeof(marked_glyphs)/sizeof(marked_glyphs[0]);i++)
@@ -4773,7 +4927,7 @@ static void text_small(const struct surface *s,int x,int y,const char *t,uint32_
                 under=marked_glyphs[i].mark==MARK_CEDILLA;
                 lower=!under && marked_glyphs[i].base>='a' && marked_glyphs[i].base!='g';
             }
-        if(!g) continue;
+        if(!g) {x+=9;continue;}
         unsigned char cells[33][15]={{0}};
         if(lower) glyph_cells(cells,g+2,2,5);
         else glyph_cells(cells,g,0,7);
@@ -4795,25 +4949,34 @@ static void text_small(const struct surface *s,int x,int y,const char *t,uint32_
                 }
                 *p=out;
             }
+        x+=9;
     }
 }
-/* words wrapped to columns characters (W294: characters, not bytes); returns the y below the last line.
- * scale 0 is text_small's 1.5x, 15 pixels a line */
+/* 按像素宽度换行（columns 仍是拉丁字符数：每字 6*scale 或 9 像素），汉字每字 17 像素、可在任意处断行；
+ * 返回最后一行下方的 y。scale 0 是 text_small 的 1.5x，15 像素一行 */
 static int wrapped(const struct surface *s,int x,int y,int columns,const char *t,uint32_t color,int scale,int bottom)
 {
-    char line[160];
-    int height=scale?7*scale:11,step=scale?7*scale+5:15;
+    char line[192];
+    int height=scale?7*scale:11,step=scale?7*scale+5:15,unit=scale?6*scale:9;
+    int max_px=columns*unit;
     while(*t && y+height<=bottom) {
-        const char *at=t,*cut=NULL;
-        int n=0;
-        while(*at && n<columns) {if(*at==' ') cut=at;next_char(&at);n++;}
-        if(*at && cut) at=cut;
-        size_t bytes=(size_t)(at-t);
+        const char *at=t,*cut=NULL,*end=t;
+        int w=0;
+        while(*at) {
+            const char *before=at;
+            unsigned c=next_char(&at);
+            int adv=c>=CJK_LIMIT?CJK_ADV:unit;
+            if(w && w+adv>max_px) {at=before;break;}
+            w+=adv;end=at;
+            if(c==' ') cut=at;
+        }
+        if(*at && cut) end=cut;
+        size_t bytes=(size_t)(end-t);
         if(bytes>=sizeof(line)) bytes=sizeof(line)-1;
         memcpy(line,t,bytes);line[bytes]=0;
         if(scale) text(s,x,y,line,color,scale);
         else text_small(s,x,y,line,color);
-        t+=bytes;while(*t==' ') t++;
+        t=end;while(*t==' ') t++;
         y+=step;
     }
     return y;

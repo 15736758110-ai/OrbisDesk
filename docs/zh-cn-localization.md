@@ -10,8 +10,11 @@
 - GOG：`gog_ui.inc.cpp`、`gog_account.cpp`、`gog_details.cpp`、`gog_install.cpp`、`gog_signin.cpp`。
 - 字体：子集化 Noto Sans SC（glyf 轮廓），在仓库内以纯 ASCII 的 base64 分片存放于 `assets/fonts/orbis-cjk.b64-*`，哈希记在 `assets/fonts/orbis-cjk.lock.json`；构建时由 `tools/wine_fonts.py` 的 `stage_cjk_font` 解码还原为 `drive_c/windows/Fonts/orbis-cjk.ttf` 并在注册表登记。`steam_ui.c` 的 `load_fonts` 优先加载该 CJK 字体，Tahoma 保留为拉丁回退。
 
-### 第二批（覆盖层点阵引擎，尚未落地）
-- 原生覆盖层 `hw_overlay.c` 的手写 5×7 点阵不支持中文，需改造为可渲染 CJK（接 stb_truetype + 内嵌 CJK 字体，或内嵌子集点阵），再翻译约 292 个覆盖层字符串并加 zh 语言列（枚举 / lang_words / lang_names / lang_codes / 配置解析）。
+### 第二批（覆盖层点阵引擎，已落地）
+- 覆盖层是裸机手写 5×7 点阵（`native/hw_overlay.c` 的 `text()` / `text_small()` / `wrapped()`），画不了中文。改造方式：不引入 TrueType 运行时，直接把中文栅格化成 **16×16 点阵**编进 `native/hw_text_cjk.h`（`tools/gen-hw-cjk.py` 从源码字符串里收集实际用字生成，当前 432 字形，约 72 KB）。
+- 引擎改动：`next_char()` 支持 3 字节 UTF-8；`text()` / `text_small()` 遇到 CJK 走 `hw_cjk_find()` 查点阵绘制，一个字 17 像素宽（拉丁仍是 6×scale / 9）；`text_width()` 改为按像素累加（CJK 17、拉丁 6×scale），居中/右对齐据此计算；`wrapped()` 由"按字符数换行"改为"按像素宽度换行"，中文可在任意字间断行。
+- 语言列：`LANGS` 增加 `LANG_ZH`（`lang=zh`），`lang_words/lang_names/lang_codes` 与 `map_labels` 补第 8 列；`strings[LANG_ZH]` 覆盖全部 **292** 个键，与英文列一一对应。
+- 字体来源 Noto Sans CJK SC Bold（SIL OFL 1.1），只收录实际用字；数据以 C 数组随源码编译，不新增运行时依赖，也不进 Wine 前缀。
 
 ## 保留英文（不纳入汉化）
 - 后台调试日志（`note(...)`、`trace_note(...)`、`summary`、`stderr`）、include 路径、配置键名、DLL 名、注册表属性名、URL 查询串、错误码与状态枚举、游戏名、语言原名、按键标识（L1/R1/OPTIONS/X/O 等）。
