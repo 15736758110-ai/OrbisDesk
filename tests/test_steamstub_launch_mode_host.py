@@ -235,21 +235,21 @@ int main(int argc,char** argv){
   valve_folder=std::string(argv[1])+"/valve";
   orbisdesk::installed_record=orbisdesk::InstalledRecord{};orbisdesk::emulated=false;
   std::string page=SteamStubInstallLines(game,fresh);
-  assert(has(page,"STEAMSTUB DRM")&&has(page,"LAUNCH MODE SET TO VALVE STEAM (ONLINE)")&&CurrentLaunchMode(fresh)==kModeOnline);
-  assert(has(page,"VALVE'S STEAM CLIENT IS NOT ON THE CONSOLE YET"));
+  assert(has(page,"SteamStub DRM 保护")&&has(page,"启动模式已设为 Valve Steam（在线）")&&CurrentLaunchMode(fresh)==kModeOnline);
+  assert(has(page,"本机尚未安装 Valve 的 Steam 客户端"));
   page=SteamStubInstallLines(game,fresh);  /* a verify later: Online stays, nothing set again */
-  assert(has(page,"LAUNCH MODE: VALVE STEAM (ONLINE). PLAY STARTS IT.")&&!has(page,"SET TO"));
+  assert(has(page,"启动模式：Valve Steam（在线）")&&!has(page,"已设为"));
   /* chosen by hand before: kept, with how to change it */
   assert(ApplyLaunchMode(game,orbisdesk::installed_record,kModeDirect)&&UserChoseLaunchMode(fresh));
   page=SteamStubInstallLines(game,fresh);
-  assert(has(page,"YOUR CHOICE, KEPT")&&has(page,"CANNOT START THIS GAME")&&CurrentLaunchMode(fresh)==kModeDirect);
+  assert(has(page,"你的选择已保留")&&has(page,"无法启动此游戏")&&CurrentLaunchMode(fresh)==kModeDirect);
   fs::remove(fresh+"/"+kLaunchModeFile);fs::create_directories(valve_folder);  /* client there: no client line */
   std::ofstream(valve_folder+"/steamclient64.dll")<<"x";std::ofstream(valve_folder+"/steamclient.dll")<<"x";
   page=SteamStubInstallLines(game,fresh);
-  assert(has(page,"SET TO VALVE STEAM (ONLINE)")&&!has(page,"NOT ON THE CONSOLE"));
+  assert(has(page,"已设为 Valve Steam（在线）")&&!has(page,"尚未安装"));
   fs::remove(fresh+"/"+kLaunchModeFile);orbisdesk::record_readable=false;  /* no record: nothing changed */
   page=SteamStubInstallLines(game,fresh);
-  assert(has(page,"WAS NOT CHANGED")&&CurrentLaunchMode(fresh)==kModeDirect);
+  assert(has(page,"启动模式未更改")&&CurrentLaunchMode(fresh)==kModeDirect);
   orbisdesk::record_readable=true;
   game_root=kept;}
  assert(!fs::exists(std::string(argv[1])+"/two/game.exe"+PW_STEAMSTUB_SUFFIX));
