@@ -264,3 +264,4 @@ Regenerar ambos idiomas: `python3 tools/build-doc-index.py`.
 - [WINE_MONO-es.md](WINE_MONO-es.md) — Wine Mono: programas .NET
 - [WMA_DECODER-es.md](WMA_DECODER-es.md) — Decodificación WMA: wmadmod.dll con FFmpeg
 - [WOW64_TRANSLATOR_MODE-es.md](WOW64_TRANSLATOR_MODE-es.md) — Modo con traductor de 32 bits y ajustes del reinicio
+- [zh-cn-localization-es.md](zh-cn-localization-es.md) — Localización al chino simplificado de OrbisDesk

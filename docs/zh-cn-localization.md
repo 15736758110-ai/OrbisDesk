@@ -1,5 +1,7 @@
 # OrbisDesk 简体中文汉化说明
 
+[English](zh-cn-localization.md) | [Español](zh-cn-localization-es.md)
+
 本分支 `zh-cn` 在上游 `dev`（17f3f2d）基础上做简体中文本地化，分三批落地。
 
 ## 范围
@@ -30,5 +32,7 @@
 
 ## 构建
 - fork 仓库由 OWNER 在 Actions 页面手动触发 `product-release`（workflow_dispatch），从本分支跑纯构建，不需要合并到 main。
-- 若 fork 新建仓库 Actions 默认关闭，需先在 Actions 页 Enable workflows。
+- fork 的 Actions 默认被停用：`GET /repos/{owner}/{repo}/actions/workflows` 返回空列表，`workflow run` 报 "could not find any workflows"，GitHub 只提供 Actions 页的 "I understand my workflows, go ahead and enable them" 按钮，REST 没有对应开关（`actions/permissions` 已是 enabled=true 也不生效）。
+- 不点按钮也能跑 CI 的办法：把分支推到一个 **非 fork** 仓库（fork 才会被停用）。注意 `git push` 含 `.github/workflows/*` 的动作需要 `workflow` 作用域，只带 `repo` 的令牌会被拒（"refusing to allow an OAuth App to create or update workflow ... without workflow scope"）；可先用不含工作流的快照提交建库，再通过具备该作用域的接口补上工作流文件。
+- `PR checks` 的 `metadata` 与 `host` 任务不依赖 PR 上下文，`workflow_dispatch` 也会跑（`Matrix scope`、`Steam`、`Platform matrix` 只在 PR 时执行），因此可用来做"改动是否破坏构建脚本/文档/主机测试"的快速验证；完整产物构建要跑 `product-release`，耗时以小时计。
 - 首次构建可能暴露问题，按 CI 日志迭代；中文显示效果需真机截图复核。
