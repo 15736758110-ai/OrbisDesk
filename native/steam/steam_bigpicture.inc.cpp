@@ -876,7 +876,7 @@ bool StartSteamHost(Shell& shell, const Game& game) {
   // the client installed and whole, checked on the console only: Play never downloads it
   if (!orbisdesk::PathExists(kValveHostExe)) {
     note("PWSTEAM valve_host exe_present=0");
-    StorageMessage("Steam 在线\nOrbisDesk 的 Steam 宿主不在 C:\orbis\steam 中。请重新安装 OrbisDesk 运行时。");
+    StorageMessage("Steam 在线\nOrbisDesk 的 Steam 宿主不在 C:\\orbis\\steam 中。请重新安装 OrbisDesk 运行时。");
     return false;
   }
   // a host that stayed from the last game: no client check, handoff or sign-in again (its client was checked when
@@ -1402,7 +1402,7 @@ LaunchPlan PlanLaunch(std::uint32_t app, const orbisdesk::InstalledRecord& recor
   const auto entry = orbisdesk::ChooseLaunchEntry(record.launches, record.checks, root, record.language, full_emulation);
   plan.chosen = entry.chosen;
   if (!entry.ok) {
-    plan.message = "没有可启动的 Windows 可执行文件（"" + entry.skipped + ").";
+    plan.message = "没有可启动的 Windows 可执行文件（" + entry.skipped + "）。";
     return plan;
   }
   if (!ColdClientCompatibilityProfile(entry, full_emulation && cold.compatibility)) {
