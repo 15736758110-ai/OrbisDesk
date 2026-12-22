@@ -1,6 +1,6 @@
 # OrbisDesk 简体中文汉化说明
 
-本分支 `zh-cn` 在上游 `dev`（17f3f2d）基础上做简体中文本地化，分两批落地。
+本分支 `zh-cn` 在上游 `dev`（17f3f2d）基础上做简体中文本地化，分三批落地。
 
 ## 范围
 
@@ -16,9 +16,17 @@
 - 语言列：`LANGS` 增加 `LANG_ZH`（`lang=zh`），`lang_words/lang_names/lang_codes` 与 `map_labels` 补第 8 列；`strings[LANG_ZH]` 覆盖全部 **292** 个键，与英文列一一对应。
 - 字体来源 Noto Sans CJK SC Bold（SIL OFL 1.1），只收录实际用字；数据以 C 数组随源码编译，不新增运行时依赖，也不进 Wine 前缀。
 
+### 第三批（来宾端 Wine 弹窗 + 覆盖层零散英文）
+- 来宾端 Wine 的 `MessageBox` 弹窗（32 位程序无法在桌面打开、内存地址冲突、需单独重启运行、程序已打开等 8 处）原本只有 ES/EN/PT/FR/DE/IT/TR 七种文本。改法：`tools/build-guest-hw.py` 里的补丁把 `ps4_ui_lang()` 的语言码表扩到 8 个（追加 `zh`）、`PS4_UI` 宏由 7 参改为 8 参，并给每处弹窗补一段简体中文；覆盖层在 `SYSTEM > LANGUAGE` 选「简体中文」时写入 `lang=zh`，来宾弹窗即自动改用中文。未选语言或旧配置仍回落英文。
+- 覆盖层零散英文：DLL 覆盖页的行标签 `PRESET` 改为「预设」。
+- 覆盖层 HUD（MangoHud 风格读数）的 `GPU / CPU / VRAM / RAM / Frametime / min / max` 保持英文：HUD 行距只有 9 像素，16×16 中文字模会压到下一行；这些是技术读数而非选项，按上述边界保留。
+- 开发自检程序（`native/hardware_boot.c`、`native/pop_separate_window.h`，分别由 `tools/build-hardware-boot.py`、`tools/build-pop-wine-child.py` 单独构建，不随正式应用发布）仍是 5×7 英文字模的调试画面，不纳入汉化。
+
+
 ## 保留英文（不纳入汉化）
 - 后台调试日志（`note(...)`、`trace_note(...)`、`summary`、`stderr`）、include 路径、配置键名、DLL 名、注册表属性名、URL 查询串、错误码与状态枚举、游戏名、语言原名、按键标识（L1/R1/OPTIONS/X/O 等）。
-- 第三方内置程序界面（VLC、SeaMonkey、内置 Steam 客户端本体、ReactOS 纸牌），其代码不在本仓库内。
+- 第三方内置程序界面（VLC、SeaMonkey、内置 Steam 客户端本体、ReactOS 纸牌、winecfg / regedit 等 Wine 自带 GUI），其代码不在本仓库内。
+- 开发自检画面与覆盖层 HUD 技术读数（见第三批说明）。
 
 ## 构建
 - fork 仓库由 OWNER 在 Actions 页面手动触发 `product-release`（workflow_dispatch），从本分支跑纯构建，不需要合并到 main。

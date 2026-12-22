@@ -5724,7 +5724,7 @@ static void draw_dlls(const struct surface *s)
         /* 05.82: an arrow only toward a preset there is (custom: both ends) */
         int before=offered && (now<0 || now>0),after=offered && (now<0 || now<offered-1);
         if(!dll_cursor) fill(s,x-8,y-10,right-x+16,ROW-4,C_SELECTED);
-        text(s,x,y,"PRESET",C_TEXT,2);
+        text(s,x,y,"预设",C_TEXT,2);
         snprintf(line,sizeof(line),"%s  %s  %s",before?"<":" ",preset,after?">":" ");
         text(s,cx+(3*CHOICE_W-text_width(line,2))/2,y,line,dll_cursor?C_TEXT:C_EDGE,2);
         if(pw_dll_preset_known(known)) {  /* issue 216 */

@@ -6413,16 +6413,16 @@ _target.write_text(_text.replace(_old,'L"This program is already open. Wait for 
 revisions.append({'path':sources['kernelbase']['process'],'module':'kernelbase','why':'The already-open dialog in English (W293).'})
 
 # #319's SYSTEM > LANGUAGE for the guest model's dialogs: the overlay keeps it as "lang=xx" in C:\orbis\overlay.ini
-# (native/hw_overlay.c). Each dialog has a text per overlay language (ES EN PT FR DE IT TR, the overlay's order);
+# (native/hw_overlay.c). Each dialog has a text per overlay language (ES EN PT FR DE IT TR ZH, the overlay's order);
 # no file, no lang= line or an unknown code gets English. Read at each dialog, so a change applies at once.
 revise('kernelbase','process','#include "ps4_guest.h"','''#include "ps4_guest.h"
 
 /* #319: the overlay's SYSTEM > LANGUAGE, "lang=xx" in C:\\\\orbis\\\\overlay.ini (native/hw_overlay.c, lang_words).
- * The index into a dialog's texts, in the overlay's order: es en pt fr de it tr. No file, no lang= line or an unknown
+ * The index into a dialog's texts, in the overlay's order: es en pt fr de it tr zh. No file, no lang= line or an unknown
  * code is English, the overlay's default. */
 static int ps4_ui_lang( void )
 {
-    static const char codes[][3] = { "es", "en", "pt", "fr", "de", "it", "tr" };
+    static const char codes[][3] = { "es", "en", "pt", "fr", "de", "it", "tr", "zh" };
     HANDLE file = CreateFileW( L"C:\\\\orbis\\\\overlay.ini", GENERIC_READ,
                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL );
     DWORD size, got = 0;
@@ -6457,7 +6457,7 @@ static const WCHAR *ps4_ui_pick( const WCHAR *const *texts )
 {
     return texts[ps4_ui_lang()];
 }
-#define PS4_UI( es, en, pt, fr, de, it, tr ) ps4_ui_pick( (const WCHAR *const[7]){ es, en, pt, fr, de, it, tr } )''','The dialogs follow the overlay language (#319).')
+#define PS4_UI( es, en, pt, fr, de, it, tr, zh ) ps4_ui_pick( (const WCHAR *const[8]){ es, en, pt, fr, de, it, tr, zh } )''','The dialogs follow the overlay language (#319).')
 for old, new in (
     ('''                          L"This 32-bit program could not be opened inside the desktop (error %lu: thread %04lx holds "
                           L"the 32-bit loader lock and has not released it, so 32-bit programs cannot start until "
@@ -6503,7 +6503,8 @@ for old, new in (
                                   L"bit yükleyici kilidini tutuyor ve bırakmadı, bu yüzden OrbisDesk yeniden "
                                   L"başlayana kadar 32 bit programlar başlatılamaz).\\n\\nAçmak için OrbisDesk "
                                   L"yeniden başlar ve programı tek başına çalıştırır; kapattığınızda "
-                                  L"masaüstüne dönersiniz. Açık programlar kapatılacak. Devam edilsin mi?" ), error, ps4_world_loader_owner );'''),
+                                  L"masaüstüne dönersiniz. Açık programlar kapatılacak. Devam edilsin mi?" ,
+                                  L"此程序无法在桌面内打开（错误 %lu：线程 %04lx 持有 32 位加载器锁且未释放，因此 OrbisDesk 重启之前 32 位程序都无法启动）。\\n\\n要打开它，OrbisDesk 将重启并单独运行它；关闭它后即回到桌面。已打开的程序会被关闭。是否继续？" ), error, ps4_world_loader_owner );'''),
     ('''                          L"This 32-bit program could not be opened inside the desktop (error %lu).\\n\\n"
                           L"To open it, OrbisDesk restarts and runs it on its own; when you close it, you return to the "
                           L"desktop. Open programs will be closed. Continue?", error );''',
@@ -6531,7 +6532,8 @@ for old, new in (
                                   L"chiudi, torni al desktop. I programmi aperti verranno chiusi. Continuare?",
                                   L"Bu 32 bit program masaüstünde açılamadı (hata %lu).\\n\\nAçmak için OrbisDesk "
                                   L"yeniden başlar ve programı tek başına çalıştırır; kapattığınızda "
-                                  L"masaüstüne dönersiniz. Açık programlar kapatılacak. Devam edilsin mi?" ), error );'''),
+                                  L"masaüstüne dönersiniz. Açık programlar kapatılacak. Devam edilsin mi?" ,
+                                  L"无法在桌面内打开此 32 位程序（错误 %lu）。\\n\\n要打开它，OrbisDesk 将重启并单独运行它；关闭它后即回到桌面。已打开的程序会被关闭。是否继续？" ), error );'''),
     ('''                      L"This 32-bit program needs the same memory address as another program open on the "
                       L"desktop, and it cannot be moved.\\n\\n"
                       L"To open it, OrbisDesk restarts and runs it on its own, with the same arguments; when you close "
@@ -6565,7 +6567,8 @@ for old, new in (
                               L"Bu 32 bit program, masaüstünde açık başka bir programla aynı bellek adresine "
                               L"ihtiyaç duyuyor ve taşınamıyor.\\n\\nAçmak için OrbisDesk yeniden başlar ve "
                               L"programı aynı argümanlarla tek başına çalıştırır; kapattığınızda masaüstüne "
-                              L"dönersiniz. Açık programlar kapatılacak. Devam edilsin mi?" ) );'''),
+                              L"dönersiniz. Açık programlar kapatılacak. Devam edilsin mi?" ,
+                              L"此 32 位程序需要与桌面上另一个已打开程序相同的内存地址，且无法挪开。\\n\\n要打开它，OrbisDesk 将重启并单独运行它，参数不变；关闭它后即回到桌面。已打开的程序会被关闭。是否继续？" ) );'''),
     ('''                          L"Este programa necesita una dirección de memoria que todavía ocupa otro programa del "
                           L"escritorio, y no se puede mover.\\n\\n"
                           L"Para abrirlo, OrbisDesk se reinicia y lo ejecuta solo; al cerrarlo vuelve al escritorio. "
@@ -6597,7 +6600,8 @@ for old, new in (
                                   L"Bu program, masaüstündeki başka bir programın hâlâ kullandığı bir bellek "
                                   L"adresine ihtiyaç duyuyor ve taşınamıyor.\\n\\nAçmak için OrbisDesk yeniden "
                                   L"başlar ve programı tek başına çalıştırır; kapattığınızda masaüstüne "
-                                  L"dönersiniz. Açık programlar kapatılacak. Devam edilsin mi?" ) );'''),
+                                  L"dönersiniz. Açık programlar kapatılacak. Devam edilsin mi?" ,
+                                  L"此程序需要一块仍被桌面上另一个程序占用的内存地址，且无法挪开。\\n\\n要打开它，OrbisDesk 将重启并单独运行它；关闭它后即回到桌面。已打开的程序会被关闭。是否继续？" ) );'''),
     ('''                    L"This is a 32-bit program. To open it, OrbisDesk restarts and runs it on its own; "
                     L"when you close it, you return to the desktop.\\n\\nOpen programs will be closed. Continue?" :
                     L"This program runs on its own: OrbisDesk restarts to open it, and when you close it, you return "
@@ -6622,7 +6626,8 @@ for old, new in (
                             L"Continuare?",
                             L"Bu 32 bit bir program. Açmak için OrbisDesk yeniden başlar ve programı tek "
                             L"başına çalıştırır; kapattığınızda masaüstüne dönersiniz.\\n\\nAçık programlar "
-                            L"kapatılacak. Devam edilsin mi?" ) :
+                            L"kapatılacak. Devam edilsin mi?" ,
+                            L"这是一个 32 位程序。要打开它，OrbisDesk 将重启并单独运行它；关闭它后即回到桌面。\\n\\n已打开的程序会被关闭。是否继续？" ) :
                     PS4_UI( L"Este programa se ejecuta solo: OrbisDesk se reinicia para abrirlo y al cerrarlo "
                             L"vuelve al escritorio.\\n\\nSe cerrarán los programas abiertos. ¿Continuar?",
                             L"This program runs on its own: OrbisDesk restarts to open it, and when you close "
@@ -6641,7 +6646,8 @@ for old, new in (
                             L"Continuare?",
                             L"Bu program tek başına çalışır: OrbisDesk onu açmak için yeniden başlar ve "
                             L"kapattığınızda masaüstüne dönersiniz.\\n\\nAçık programlar kapatılacak. Devam "
-                            L"edilsin mi?" ),'''),
+                            L"edilsin mi?" ,
+                            L"此程序需单独运行：OrbisDesk 将重启以打开它，关闭它后即回到桌面。\\n\\n已打开的程序会被关闭。是否继续？" ),'''),
     ('''L"This program cannot be opened now: it uses its own %s, and another one is "
                       L"already loaded (%s).\\n\\nRestart OrbisDesk and open this program before the other one.", clash, loaded );''',
      '''PS4_UI( L"Este programa no puede abrirse ahora: usa su propia %s y ya hay otra cargada "
@@ -6663,7 +6669,8 @@ for old, new in (
                               L"dell'altro.",
                               L"Bu program şu anda açılamaz: kendi %s dosyasını kullanıyor ve başka bir tanesi "
                               L"zaten yüklü (%s).\\n\\nOrbisDesk'i yeniden başlatın ve bu programı diğerinden önce "
-                              L"açın." ),
+                              L"açın." ,
+                              L"此程序现在无法打开：它要用自己的 %s，而另一个已经加载（%s）。\\n\\n请重启 OrbisDesk，并先于另一个程序打开它。" ),
                       clash, loaded );'''),
 ):
     revise('kernelbase','process',old,new,'A dialog in the overlay language (#319).')
@@ -6683,7 +6690,8 @@ _target.write_text(_text.replace(_old,'''PS4_UI( L"Este programa ya está abiert
                 L"bevor du es erneut öffnest.",
                 L"Questo programma è già aperto. Attendi che appaia la sua finestra, oppure chiudilo prima di "
                 L"riaprirlo.",
-                L"Bu program zaten açık. Penceresinin görünmesini bekleyin veya yeniden açmadan önce kapatın." )'''))
+                L"Bu program zaten açık. Penceresinin görünmesini bekleyin veya yeniden açmadan önce kapatın." ,
+                L"此程序已经打开。请等它的窗口出现，或先关闭它再重新打开。" )'''))
 revisions.append({'path':sources['kernelbase']['process'],'module':'kernelbase','why':'The already-open dialog in the overlay language (#319).'})
 
 # W235 (pe32-en-explorer-plan.md P6): the same modules, built for x86_64 (out/guest-hw) and for i386
